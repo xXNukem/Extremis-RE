@@ -124,6 +124,23 @@ For installation and troubleshooting, see the [distribution instructions](docs/d
 
 This is a beta release. Complete campaign verification and native Windows gameplay testing remain outstanding.
 
+## Original DOS continuation passwords
+
+Select **LOAD GAME** in the main menu and enter one of the following **eight-character** passwords. These are the 16 original DOS continuation checkpoints (not a password for every individual level). They restore predefined equipment and status, rather than a saved game in progress.
+
+| Level | Password | Level | Password |
+|---:|:---|---:|:---|
+| 3 | `ATILAHUN` | 18 | `EPSILON4` |
+| 5 | `ZENDOR56` | 21 | `RUBISCOP` |
+| 6 | `STRADIUS` | 22 | `NEAREND1` |
+| 8 | `TERRAC12` | 23 | `CENTRAL7` |
+| 10 | `CARTOON0` | 26 | `ARKETYPE` |
+| 11 | `GOREXZ73` | 27 | `PRACTIX4` |
+| 12 | `ALTEA117` | 29 | `ANTARES5` |
+| 15 | `RAMDAC38` | 30 | `CLEENEND` |
+
+**Note:** Six-letter access codes used at in-game terminals are a different system. For the original tables, implementation and code research, see [password continuation](docs/reference/exe/password-continuation.md) and [code terminals](docs/reference/exe/code-terminals.md).
+
 ## Build and run
 
 ### Requirements

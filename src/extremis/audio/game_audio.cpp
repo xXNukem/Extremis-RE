@@ -101,9 +101,10 @@ void GameAudio::interfaceMotor()
     player_->play(11,false,audio::Playback::Once);
 }
 
-void GameAudio::update(const game_lab::Level& level, const std::vector<doors::Door>& doors, unsigned footsteps, bool active)
+void GameAudio::update(const game_lab::Level& level, const std::vector<doors::Door>& doors,
+                       unsigned footsteps, bool active, std::optional<unsigned> listenerSector)
 {
-    updateDoors(level,doors,active);
+    updateDoors(level,doors,active,listenerSector);
     updateFootsteps(footsteps);
 }
 
@@ -116,10 +117,18 @@ void GameAudio::updateFootsteps(unsigned footsteps)
     }
 }
 
-void GameAudio::updateDoors(const game_lab::Level& level, const std::vector<doors::Door>& doors, bool active)
+void GameAudio::updateDoors(const game_lab::Level& level, const std::vector<doors::Door>& doors,
+                            bool active, std::optional<unsigned> listenerSector)
 {
     const bool moving = active && std::any_of(doors.begin(),doors.end(),[&](const auto& door) {
         if (door.stateIndex>=level.connectionStates.size()) return false;
+        if (listenerSector) {
+            if (*listenerSector>=level.sectors.size()) return false;
+            const auto& walls=level.sectors[*listenerSector].walls;
+            if (std::none_of(walls.begin(),walls.end(),[&](const auto& wall) {
+                    return (wall.type&0xf000)==0x1000 && wall.extra==door.stateIndex;
+                })) return false;
+        }
         const auto phase=doors::dos::phase(level.connectionStates[door.stateIndex]);
         return phase>0 && phase<60;
     });

@@ -734,6 +734,11 @@ void navigation()
     check(point && point->x==500 && point->y==500,"Polygon connection waypoint ignored");
     point=enemies::waypoint(level,*from,{480,500},*target,{800,500});
     check(point && point->x==800,"Enemy stopped at a reached polygon portal");
+    // With two direct portals, choose the one closest to the actor, not the first listed.
+    sector.polygons[0].connections={{1,500,900},{1,500,300}};
+    point=enemies::waypoint(level,*from,{200,300},*target,{800,500});
+    check(point && point->x==500 && point->y==300,
+          "Direct polygon portal ignored distance to the actor");
     sector.polygons[0].connections.clear();
     check(!enemies::waypoint(level,*from,{200,500},*target,{800,500}),"Missing route invented");
     // Two adjoining original-style sectors, with the sector waypoint on the shared edge.
@@ -743,6 +748,10 @@ void navigation()
     level.sectors[1].routes={{0,1000,500}};
     point=enemies::waypoint(level,{0,0},{800,500},{1,0},{1500,500});
     check(point && point->x==1000,"Sector waypoint ignored");
+    level.sectors[0].routes={{1,1000,900},{1,1000,500}};
+    point=enemies::waypoint(level,{0,0},{800,500},{1,0},{1500,500});
+    check(point && point->x==1000 && point->y==500,
+          "Direct sector portal ignored distance to the actor");
     point=enemies::waypoint(level,{0,0},{980,500},{1,0},{1500,500});
     check(point && point->x==1500,"Sector boundary caused a permanent waypoint stop");
 
@@ -768,6 +777,18 @@ void sharedMovement(const std::filesystem::path& directory)
                 system.update(level,camera,walls,vitals,1./18,true);
             }
         };
+        // A door request is now emitted only by a real inter-sector movement attempt.
+        level.enemies[0].behavior=2; system.load(level,directory);
+        run({1600,500,0},1);
+        check(system.doorRequestCandidates().empty(),"Dormant enemy emitted an opening request");
+        level.enemies[0].behavior=3; system.load(level,directory);
+        run({800,500,0},1);
+        check(system.doorRequestCandidates().empty(),"Same-sector pursuit emitted an opening request");
+        level.enemies[0].behavior=3; system.load(level,directory);
+        run({1600,500,0},1);
+        check(!system.doorRequestCandidates().empty(),"Moving inter-sector pursuer emitted no door request");
+        system.update(level,{1600,500,0},walls,vitals,0,true);
+        check(system.doorRequestCandidates().empty(),"Door requests leaked across frames without a step");
         level.enemies[0].behavior=1; system.load(level,directory);
         run({800,500,0},10);
         check(system.scene().objects[0].x>250,"Behavior 1 failed to pursue in same sector");

@@ -173,6 +173,59 @@ void DoorControl::updateDoors(Time now)
     if (active_) doors::dos::updateTable(level_.connectionStates,counter_.value());
     rebuildWorld();
 }
+void DoorControl::requestEnemyDoors(const std::vector<doors::EnemyDoorAttempt>& attempts, const Camera& player)
+{
+    const auto playerLocation=collision::locate(level_,{player.x,player.y},player.sector);
+    if (!playerLocation) return;
+    for (const auto& attempt:attempts) {
+        const auto& enemy=attempt.enemy;
+        if (!std::isfinite(attempt.distance) || attempt.distance<=0 ||
+            enemy.health==0xffff || enemy.state==5 || enemy.behavior<3 ||
+            enemy.sector>=level_.sectors.size() || enemy.sector==playerLocation->sector) continue;
+        const auto& sector=level_.sectors[enemy.sector];
+        const double angle=double(enemy.angle)*vortex::math::pi/360.;
+        // Use the attempted movement's real distance (MONS9=10, common=30,
+        // MONS5 varies), matching the DOS old/proposed position gate.
+        const int x=word(int(std::lround(double(enemy.x)+attempt.distance*std::cos(angle))));
+        const int y=word(int(std::lround(double(enemy.y)+attempt.distance*std::sin(angle))));
+        for (std::size_t i=0;i<sector.neighbors.size() && i<sector.walls.size();++i) {
+            const auto& wall=sector.walls[i];
+            if ((wall.type&0xf000)!=0x1000 || (wall.type&0x0800) ||
+                wall.extra>=level_.connectionStates.size() ||
+                wall.vertexA>=sector.vertices.size() || wall.vertexB>=sector.vertices.size() ||
+                sector.neighbors[i]>=level_.sectors.size()) continue;
+            if (std::none_of(doors_.begin(),doors_.end(),[&](const auto& door) {
+                return door.stateIndex==wall.extra;
+            })) continue;
+            auto& state=level_.connectionStates[wall.extra];
+            if (state&doors::dos::locked) continue;
+            const auto a=sector.vertices[wall.vertexA],b=sector.vertices[wall.vertexB];
+            const int dx=word(int(b.x)-a.x),dy=word(int(b.y)-a.y);
+            if (!(dx||dy) || int(a.x)<x-300 || int(b.x)<x-300 ||
+                int(a.x)>x+300 || int(b.x)>x+300 ||
+                int(a.y)<y-300 || int(b.y)<y-300 || int(a.y)>y+300 || int(b.y)>y+300) continue;
+            const int rotation=(900-wallAngle(dx,dy))%720;
+            const auto old=rotate(word(int(enemy.x)-a.x),word(int(enemy.y)-a.y),rotation);
+            const auto next=rotate(word(x-a.x),word(y-a.y),rotation);
+            // Require a genuine approach from the source side, not a nearby idle actor.
+            // The forward proposal may already be beyond the portal while
+            // the actor's center is still on the source side. Keep the request
+            // until the center crosses; otherwise slow enemies hit phase 90.
+            if (next.normal>=old.normal || old.normal<0 || !nearDoor(old,next)) continue;
+            // Re-requesting at the 90-phase peak keeps the door at 0x005a forever:
+            // DOS update immediately clears the opening bit again.
+            if (doors::dos::phase(state)>=90) continue;
+            state|=doors::dos::opening;
+            // Like the player's passable connection branch, keep the 0x0140
+            // phase while an approaching actor is within the 180-unit threshold.
+            // Without this, slow enemies cannot finish crossing before closure.
+            if (doors::dos::passageBranchEnabled(state) && old.normal<=180 &&
+                old.normal>=-180 && next.normal>=-180)
+                state=(state&doors::dos::locked)|0x0140;
+        }
+    }
+}
+
 void DoorControl::resetCounter(Time now)
 {
     counter_.advance(now); counter_.reset();

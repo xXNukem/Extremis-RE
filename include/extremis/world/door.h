@@ -37,6 +37,9 @@ struct Door {
     std::array<Face, 2> faces;
 };
 
+// Snapshot of a real inter-sector movement attempt, not a fixed-length probe.
+struct EnemyDoorAttempt { game_lab::EnemyRecord enemy; double distance; };
+
 bool connectionEnabled(const game_lab::Level& level, std::uint16_t stateIndex);
 std::vector<bool> connectedSectors(const game_lab::Level& level, std::size_t start);
 // Both faces obtain their phase from the same table entry.

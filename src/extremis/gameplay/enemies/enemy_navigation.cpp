@@ -22,7 +22,7 @@ Choice sectorRoute(const game_lab::Level& level, unsigned from, unsigned target,
         if (visited[link.sector]) continue;
         const Point p{double(link.x),double(link.y)};
         const auto tail=link.sector==target ? 0 : sectorRoute(level,link.sector,target,p,visited).cost;
-        const auto cost=link.sector==target ? 0 : distance(start,p)+tail;
+        const auto cost=distance(start,p)+tail;
         if (cost<best.cost) best={i,cost};
     }
     visited[from]=false; return best;
@@ -37,7 +37,7 @@ Choice polygonRoute(const game_lab::Sector& sector, unsigned from, unsigned targ
         if (visited[link.polygon]) continue;
         const Point p{double(link.x)+sector.gx,double(link.y)+sector.gy};
         const auto tail=link.polygon==target ? 0 : polygonRoute(sector,link.polygon,target,p,visited).cost;
-        const auto cost=link.polygon==target ? 0 : distance(start,p)+tail;
+        const auto cost=distance(start,p)+tail;
         if (cost<best.cost) best={i,cost};
     }
     visited[from]=false; return best;

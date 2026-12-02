@@ -34,6 +34,8 @@ void System::displace5(std::size_t i, const game_lab::Level& level,
     auto& e=records_[i];
     const collision::Point p{origins_[i].x+e.x,origins_[i].y+e.y};
     const double angle=e.angle*pi/360;
+    // MONS5 uses its own displacement routine, but the same real-move gate.
+    if (connectionMode && distance>0) doorRequestCandidates_.push_back({e,distance});
     auto moved=doors::moveEnemy(level,dynamicDoors,walls,e.sector,p,
                                 {distance*std::cos(angle),distance*std::sin(angle)},connectionMode);
     // Commit only a representable, physically located position, also while airborne.

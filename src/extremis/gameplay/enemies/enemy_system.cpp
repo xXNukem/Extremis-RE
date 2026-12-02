@@ -82,6 +82,7 @@ void System::load(const game_lab::Level& level, const std::filesystem::path& dir
     baseHeight_=profile.height; speed_=profile.speed; baseElevation_=profile.elevation;
     recoil5_.assign(level.enemies.size(),0);
     records_=level.enemies; origins_=std::move(origins); masks_=std::move(masks);
+    doorRequestCandidates_.clear();
     scene_.bank=std::move(bank); accumulator_=0; reaction_=attackSound_=ticks_=0; wasActive_=false;
     sounds_.clear(); effects_.reset(); rebuildScene();
 }
@@ -113,6 +114,7 @@ void System::update(const game_lab::Level& level, const Camera& camera, const co
                     const std::function<void()>& recoilPlayer,
                     const std::vector<doors::Door>& dynamicDoors, const sprites::Scene* objets)
 {
+    doorRequestCandidates_.clear();
     if (!active || !vitals.alive() || !std::isfinite(seconds) || seconds<0) {
         wasActive_=false; accumulator_=0; return;
     }
@@ -243,6 +245,8 @@ void System::move(std::size_t i, const game_lab::Level& level, collision::Point 
     }
     if (std::abs(turn)<180) {
         const double angle=e.angle*pi/360;
+        // Request an ordinary door only when the AI actually attempts this pursuit step.
+        if (connectionMode) doorRequestCandidates_.push_back({e,speed_});
         auto moved=doors::moveEnemy(level,dynamicDoors,walls,e.sector,p,
                                     {speed_*std::cos(angle),speed_*std::sin(angle)},connectionMode);
         auto next=collision::locate(level,moved,e.sector);

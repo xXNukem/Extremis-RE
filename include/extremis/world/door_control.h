@@ -29,6 +29,8 @@ public:
     // Returns whether the ordinary request encountered an access lock.
     bool constrainPlayer(const Camera& before, Camera& proposed);
     void updateDoors(Time now = Clock::now());
+    // Native connection-mode enemy approach may request the same opening state as the player.
+    void requestEnemyDoors(const std::vector<doors::EnemyDoorAttempt>& attempts, const Camera& player);
     void resetCounter(Time now = Clock::now());
     // Share the gameplay PIT word without changing its reset/suspension lifecycle.
     std::uint16_t gameplayTicks(Time now = Clock::now());

@@ -30,7 +30,8 @@ public:
     void destructionAlarm(bool requested);
     void load(const std::filesystem::path& directory);
     void update(const game_lab::Level& level, const std::vector<doors::Door>& doors,
-                unsigned footsteps = 0, bool active = true);
+                unsigned footsteps = 0, bool active = true,
+                std::optional<unsigned> listenerSector = std::nullopt);
     void bombExplosion();
     void beginDeath(DeathSound cause);
     void endDeath();
@@ -55,6 +56,7 @@ private:
     bool effectsMuted_ = false;
     float masterGain_ = 1.f;
     std::optional<DeathSound> death_;
-    void updateDoors(const game_lab::Level& level, const std::vector<doors::Door>& doors, bool active);
+    void updateDoors(const game_lab::Level& level, const std::vector<doors::Door>& doors,
+                     bool active, std::optional<unsigned> listenerSector);
     void updateFootsteps(unsigned footsteps);
 };

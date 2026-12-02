@@ -83,6 +83,100 @@ void requests()
     check(w.level.connectionStates[0]==0,"Special wall accepted ordinary request");
     check(next.x==318,"Closed connection clearance correction");
 }
+void enemyDoorRequests()
+{
+    for (bool reverse:{false,true}) {
+        World w;
+        game_lab::EnemyRecord enemy{};
+        enemy.health=20; enemy.behavior=3; enemy.sector=reverse?1:0;
+        enemy.x=reverse?180:320; enemy.y=200; enemy.angle=reverse?360:0;
+        const auto player=camera(reverse?300:700,200,0,reverse?0:1);
+        w.control.requestEnemyDoors({{enemy,30.}},player);
+        check(w.level.connectionStates[0]==0x100,"Pursuing enemy failed to request a door from its side");
+        w.level.connectionStates[0]=59;
+        w.control.requestEnemyDoors({{enemy,30.}},player);
+        check(w.level.connectionStates[0]==0x13b,"Pursuing enemy failed to reopen a closing door");
+        w.level.connectionStates[0]=0x400;
+        w.control.requestEnemyDoors({{enemy,30.}},player);
+        check(w.level.connectionStates[0]==0x400,"Enemy bypassed a card-locked door");
+        w.level.connectionStates[0]=0;
+        enemy.behavior=2;
+        w.control.requestEnemyDoors({{enemy,30.}},player);
+        check(w.level.connectionStates[0]==0,"Dormant enemy opened a door");
+        enemy.behavior=3; enemy.angle=reverse?0:360;
+        w.control.requestEnemyDoors({{enemy,30.}},player);
+        check(w.level.connectionStates[0]==0,"Enemy moving away opened a door");
+        enemy.angle=reverse?360:0;
+        w.control.requestEnemyDoors({{enemy,30.}},camera(reverse?700:300,200,0,enemy.sector));
+        check(w.level.connectionStates[0]==0,"Same-sector pursuit opened an unrelated door");
+        w.level.sectors[enemy.sector].walls[0].type|=0x0800;
+        w.control.requestEnemyDoors({{enemy,30.}},player);
+        check(w.level.connectionStates[0]==0,"Enemy requested a special non-opening wall");
+        w.level.sectors[enemy.sector].walls[0].type&=~std::uint16_t(0x0800);
+        enemy.health=0xffff;
+        w.control.requestEnemyDoors({{enemy,30.}},player);
+        check(w.level.connectionStates[0]==0,"Dead enemy opened a door");
+    }
+}
+void enemyDoorActualDistance()
+{
+    // The DOS tests old and proposed coordinates. A 10-unit step from 205
+    // units away does NOT reach the 180-unit request boundary; a 30-unit
+    // step from the same location DOES. Both must preserve the same door.
+    for (bool reverse:{false,true}) {
+        World w;
+        game_lab::EnemyRecord enemy{};
+        enemy.health=20; enemy.behavior=3; enemy.sector=reverse?1:0;
+        enemy.x=reverse?205:295; enemy.y=200; enemy.angle=reverse?360:0;
+        const auto player=camera(reverse?300:700,200,0,reverse?0:1);
+        w.control.requestEnemyDoors({{enemy,10.}},player);
+        check(w.level.connectionStates[0]==0,
+              "10-unit enemy step requested a door before reaching its DOS boundary");
+        w.control.requestEnemyDoors({{enemy,30.}},player);
+        check(w.level.connectionStates[0]==0x100,
+              "30-unit enemy step failed to request a door at its DOS boundary");
+    }
+}
+void enemyDoorCrossing()
+{
+    // Regression from the beta trace: continuously requesting at 0x005a
+    // trapped enemies exactly 180 units from a visually open door.
+    for (bool reverse:{false,true}) {
+        World w;
+        auto player=camera(reverse?300:700,200,0,reverse?0:1);
+        game_lab::EnemyRecord enemy{};
+        enemy.health=20; enemy.behavior=3; enemy.sector=reverse?1:0;
+        enemy.x=reverse?180:320; enemy.y=200; enemy.angle=reverse?360:0;
+        w.level.connectionStates[0]=0x005a;
+        w.control.requestEnemyDoors({{enemy,30.}},player);
+        check(w.level.connectionStates[0]==0x005a,"Phase-90 enemy request froze the door at its peak");
+        w.level.connectionStates[0]=doors::dos::update(w.level.connectionStates[0],8);
+        check(w.level.connectionStates[0]==0x0052,"Door failed to descend from phase 90");
+        w.control.requestEnemyDoors({{enemy,30.}},player);
+        check(w.level.connectionStates[0]==0x0140,"Enemy did not retain the passable connection state");
+        collision::Point position{reverse?680.:320.,200.};
+        for (unsigned tick=0;tick<22;++tick) {
+            w.control.rebuildWorld();
+            // The port's provisional 30-unit body must clear the door plane;
+            // after its center is >=30 units beyond, ordinary closure is valid.
+            if (reverse ? position.x>470 : position.x<530)
+                check(doors::dos::passageBranchEnabled(w.level.connectionStates[0]),
+                      "Passage closed before the enemy finished crossing");
+            const auto next=doors::moveEnemy(w.level,w.doors,w.control.movementWorld(),enemy.sector,
+                                             position,{reverse?-10.:10.,0.},true);
+            const auto location=collision::locate(w.level,next,enemy.sector);
+            check(bool(location),"Enemy left the navigable door fixture");
+            position=next;enemy.sector=std::uint16_t(location->sector);
+            const auto& sector=w.level.sectors[enemy.sector];
+            enemy.x=std::uint16_t(std::lround(position.x-sector.gx));
+            enemy.y=std::uint16_t(std::lround(position.y-sector.gy));
+            w.control.requestEnemyDoors({{enemy,30.}},player);
+            w.level.connectionStates[0]=doors::dos::update(w.level.connectionStates[0],8);
+        }
+        check(reverse?position.x<500:position.x>500,
+              "10-unit-per-tick enemy failed to cross the open door");
+    }
+}
 void diagonal()
 {
     World w;
@@ -475,7 +569,7 @@ void originalSecurity(const std::filesystem::path& path)
 int main(int argc,char** argv)
 {
     try {
-        projectileDoors(); projectileUpdates(); requests(); diagonal(); blockedCrossing();
+        projectileDoors(); projectileUpdates(); requests(); enemyDoorRequests(); enemyDoorActualDistance(); enemyDoorCrossing(); diagonal(); blockedCrossing();
         chainedCrossing(); enemyClosingAgainstStaticWall(); movementApproach(); movementDirections();
         fractionalPassage(); crossing(); access(); timing();
         if (argc==2) { originalSecurity(argv[1]); originalDoorCampaign(argv[1]); }

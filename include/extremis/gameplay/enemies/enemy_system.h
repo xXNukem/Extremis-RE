@@ -44,6 +44,8 @@ public:
     const DeathEffects& effects() const;
     const sprites::Scene& scene() const;
     const std::vector<game_lab::EnemyRecord>& records() const;
+    // Only actors that attempted a real inter-sector pursuit step this frame.
+    const std::vector<doors::EnemyDoorAttempt>& doorRequestCandidates() const { return doorRequestCandidates_; }
     const std::vector<std::uint16_t>& sceneRecordIds() const { return objectRecords_; }
 private:
     sprites::Scene scene_;
@@ -51,6 +53,7 @@ private:
     std::vector<std::uint16_t> objectRecords_;
     DeathEffects effects_;
     std::vector<game_lab::EnemyRecord> records_;
+    std::vector<doors::EnemyDoorAttempt> doorRequestCandidates_;
     std::vector<collision::Point> origins_;
     std::vector<std::uint8_t> masks_;
     std::vector<unsigned> sounds_;

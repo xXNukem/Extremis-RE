@@ -265,6 +265,8 @@ void AppSession::run(SDL_Window* window, SDL_Renderer* renderer, const LaunchOpt
                     playerInput.recoil(*camera);
                     activeEnemies->constrainPlayer(data->level,before,*camera,doorControl.staticWorld());
                 },levelDoors,spriteScene ? &*spriteScene : nullptr);
+        if (doorReady && activeEnemies && camera)
+            doorControl.requestEnemyDoors(activeEnemies->doorRequestCandidates(),*camera);
         if(activeEnemies && activeEnemies->terminalDefeated()) {
             const auto result=victory.update(true,[&]() {
                 return playVictory(window,renderer,options.labPath,firstPerson,
@@ -356,7 +358,11 @@ void AppSession::run(SDL_Window* window, SDL_Renderer* renderer, const LaunchOpt
                 activeEnemies->simulationTicks(),survival.inventory().detectorEnabled());
         }
         hudState.firing=weaponFire.firing(); hudState.barrelPhase=weaponFire.barrelPhase();
-        gameAudio.update(data ? data->level : emptyLevel, levelDoors, playerInput.footsteps(),doorReady);
+        // A door cue belongs to the room the player occupies, not to the entire level.
+        // Invalid sector deliberately silences door movement (the audio tests retain the legacy default).
+        const unsigned listenerSector=data && camera && camera->sector ? *camera->sector :
+                                      data ? unsigned(data->level.sectors.size()) : 0u;
+        gameAudio.update(data ? data->level : emptyLevel, levelDoors, playerInput.footsteps(),doorReady,listenerSector);
         doorControl.resetCounter(); // Separate from the earlier read; rendering belongs to the next interval.
         if (!presentFrame(renderer,firstPerson,hudState,activeEnemies,
                           show3D,showPolygons,modalBlocked,extremis::ambientTint(lamp,powerSurge.tint(),

@@ -338,6 +338,36 @@ void doorEvents(const std::filesystem::path& directory)
           "Consecutive closing effect repeated or was cut off at endpoint");
 }
 
+void localDoorEvents(const std::filesystem::path& directory)
+{
+    const auto folder=directory/"local-door-events";
+    writeBank(folder/"BANK.DSS",30,255);
+    game_lab::Level level;
+    level.sectors.resize(3);
+    level.connectionStates={0,0x011e};
+    level.sectors[0].walls.push_back({0,0,0x1000,0});
+    level.sectors[1].walls.push_back({0,0,0x1000,0});
+    level.sectors[1].walls.push_back({0,0,0x1000,1});
+    level.sectors[2].walls.push_back({0,0,0x1000,1});
+    std::vector<doors::Door> doors(2);
+    doors[0].stateIndex=0; doors[1].stateIndex=1;
+    GameAudio game; game.load(folder);
+    game.update(level,doors,0,true,0);
+    check(game.doorStatistics()->requests==0,"A remote door sounded inside another room");
+    level.connectionStates[0]=0x011e;
+    game.update(level,doors,0,true,0);
+    check(game.doorStatistics()->requests==1,"The current room's door made no sound");
+    level.connectionStates[0]=0;
+    game.update(level,doors,0,true,0);
+    check(game.doorStatistics()->requests==1 && game.doorStatistics()->stopped==0,
+          "A remote moving door retriggered or cut off the local sound");
+    GameAudio other; other.load(folder);
+    other.update(level,doors,0,true,2);
+    check(other.doorStatistics()->requests==1,"A door in the new room made no sound");
+    other.update(level,doors,0,true,3);
+    check(other.doorStatistics()->requests==1 && other.doorStatistics()->stopped==0,
+          "An invalid listener sector retriggered or interrupted door audio");
+}
 void footstepEvents(const std::filesystem::path& directory)
 {
     const auto folder = directory / "step-events";
@@ -616,7 +646,7 @@ int main(int argc,char* argv[])
         decoding(); mixing();
         { auto fixture=audio::decodeBank(bankBytes()); fixture[0].sample.loopFlag=65535;
           fixture[0].sample.loopBegin=0; fixture[0].sample.loopEnd=127; boundedInterface(fixture,0); } exactCompletion(); simultaneousEffects(); loopLifecycle(); playback(argv[1]);
-        formatConversion(); weaponSounds(argv[1]); doorEvents(argv[1]); footstepEvents(argv[1]); noOverlappingSteps();
+        formatConversion(); weaponSounds(argv[1]); doorEvents(argv[1]); localDoorEvents(argv[1]); footstepEvents(argv[1]); noOverlappingSteps();
         const auto volumeFixture=std::filesystem::path(argv[1])/"master-volume";
         writeBank(volumeFixture/"BANK.DSS",30);
         masterVolumeOutput(volumeFixture,argc==3 ? std::filesystem::path(argv[2]) : volumeFixture);
