@@ -1,5 +1,8 @@
 #include "extremis/render/first_person/presentation/first_person_view.h"
 #include "platform/sdl/video/render_state.h"
+#ifdef EXTREMIS_VORTEX_GPU
+#include "vortex/gpu/diagnostics.h"
+#endif
 #include <cstddef>
 #include <functional>
 #include <filesystem>
@@ -365,13 +368,32 @@ PortMenuResult showPortMenu(SDL_Window* window, SDL_Renderer*& renderer,
                 appliedPreference=settings.backend;
                 const bool wantsGpu=request!=platform::sdl::RenderBackend::CPU;
                 if (oldRequest!=request && wantsGpu!=(state.activeApi()!=nullptr)) {
+#ifdef EXTREMIS_VORTEX_GPU
+                    const auto traceSwitch=[&](const char* operation) {
+                        vortex::gpu::traceOperation(operation,vortex::gpu::presenterDevice(renderer));
+                    };
+                    traceSwitch("switch: release menu font");
+#endif
                     font.reset();
+#ifdef EXTREMIS_VORTEX_GPU
+                    traceSwitch("switch: release scene");
+#endif
                     if (releaseScene) releaseScene();
+#ifdef EXTREMIS_VORTEX_GPU
+                    traceSwitch("switch: destroy SDL renderer");
+#endif
                     SDL_DestroyRenderer(renderer);
+#ifdef EXTREMIS_VORTEX_GPU
+                    vortex::gpu::traceOperation("switch: renderer destroyed; recreate");
+#endif
                     renderer=createPortRenderer(window,settings);
                     restore.r=renderer;
                     state.setRenderer(renderer);
                     rendererReady=renderer && configureMenu();
+#ifdef EXTREMIS_VORTEX_GPU
+                    vortex::gpu::traceOperation("switch: configure replacement",vortex::gpu::presenterDevice(renderer),
+                                                rendererReady ? nullptr : SDL_GetError());
+#endif
                     if (!rendererReady) { restore.saved=false; return; }
                     applyPreferredVSync(renderer,settings);
                     loadFont();

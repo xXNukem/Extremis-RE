@@ -1,3 +1,11 @@
+// SDL D3D12 exposes storage as raw SRVs. HLSL loads use byte offsets.
+#if defined(__METAL_VERSION__) || defined(__spirv__)
+#define READ_UI(i) ui[(i)]
+#define READ_COORDS(i) coords[(i)]
+#else
+#define READ_UI(i) ui.Load(uint(i) * 4u)
+#define READ_COORDS(i) asint(coords.Load4(uint(i) * 16u))
+#endif
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 using namespace metal;
@@ -20,8 +28,16 @@ Texture2D world:register(t0,space2);
 [[vk::combinedImageSampler]]
 #endif
 SamplerState pointSampler:register(s0,space2);
+#ifdef __spirv__
 StructuredBuffer<uint> ui:register(t1,space2);
+#else
+ByteAddressBuffer ui:register(t1,space2);
+#endif
+#ifdef __spirv__
 StructuredBuffer<int4> coords:register(t2,space2);
+#else
+ByteAddressBuffer coords:register(t2,space2);
+#endif
 float4 fs(float4 pos:SV_Position):SV_Target {
 #endif
     int2 p=int2(pos.xy);
@@ -31,11 +47,11 @@ float4 fs(float4 pos:SV_Position):SV_Target {
     uint2 worldPos=uint2(p.x,min(p.y,int(h)-1));
     uint base=w+f.dims.w;
     if(f.dims.z!=0) {
-        int4 xs=coords[p.x];
-        y=f.flags.y!=0?p.y:coords[w+p.y].x;
+        int4 xs=READ_COORDS(p.x);
+        y=f.flags.y!=0?p.y:READ_COORDS(w+p.y).x;
         if(f.flags.y!=0) {
             x=p.x;
-            worldPos=uint2(coords[base+x].x,coords[base+min(y,149)].y);
+            worldPos=uint2(READ_COORDS(base+x).x,READ_COORDS(base+min(y,149)).y);
         } else if(y>=150) x=xs.w;
         else {
             int n=y<10?y:149-y;
@@ -45,8 +61,8 @@ float4 fs(float4 pos:SV_Position):SV_Target {
             else if(xs.z>=320-corner) x=xs.z;
             else if(xs.x>=corner && xs.x<320-corner) x=xs.x;
         }
-        if(y>=150 && (x<0 || x>=320)) packed=ui[64000+2*(y-150)+uint(x>=320)];
-        else if(x>=0 && x<320) packed=ui[y*320+x];
+        if(y>=150 && (x<0 || x>=320)) packed=READ_UI(64000+2*(y-150)+uint(x>=320));
+        else if(x>=0 && x<320) packed=READ_UI(y*320+x);
     }
 #ifdef __METAL_VERSION__
 #define SAMPLE(q) world.read(q)
@@ -55,12 +71,12 @@ float4 fs(float4 pos:SV_Position):SV_Target {
 #endif
     float4 color=SAMPLE(worldPos);
     if(y<150 && packed!=0 && x>=0 && x<320) {
-        uint2 center=uint2(coords[base+x].x,coords[base+y].y);
+        uint2 center=uint2(READ_COORDS(base+x).x,READ_COORDS(base+y).y);
         uint3 c=uint3(round(SAMPLE(center).rgb*255));
         uint reference=(c.r<<24)|(c.g<<16)|(c.b<<8)|255u;
         if(packed==1u) {
             uint3 dac=(c*63u+127u)/255u;
-            packed=ui[64100+dac.r+dac.g+dac.b];
+            packed=READ_UI(64100+dac.r+dac.g+dac.b);
         }
         if(f.flags.y==0 && packed==reference) packed=0;
     }

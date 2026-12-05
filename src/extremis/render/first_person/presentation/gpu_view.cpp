@@ -1,5 +1,6 @@
 #include "vortex/gpu/presenter.h"
 #include "gpu_view.h"
+#include "vortex/gpu/diagnostics.h"
 #include "game_compose.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -135,7 +136,11 @@ bool GpuView::prepareSprites(const fp::SceneStyle& style) {
     }
     if(changed) {
         sprites=std::make_unique<gpu::Sprites>(device);
-        if(!sprites->initialize(format,merged)) return false;
+        gpu::traceOperation("initialize merged sprite atlas",device);
+        if(!sprites->initialize(format,merged)) {
+            gpu::traceOperation("sprite atlas initialization failed",device,SDL_GetError());
+            return false;
+        }
     }
     objects.clear();
     for(size_t i=0;i<style.layerCount;++i) {
@@ -161,12 +166,16 @@ bool GpuView::world(const fp::View& v,const fp::SceneStyle& style,const WallMate
     if(sprites && !sprites->prepare(v.camera,{width,height,v.planeAndSpriteFocal,p.eyeHeight,depths.data()},objects)) return false;
     if(style.decals) {
         palette.assign(style.decalMaterials,style.decalMaterials+style.decalMaterialCount);
-        if(!paint.prepare(v,*style.decals,palette,depths)) return false;
+        if(!paint.prepare(v,*style.decals,palette,depths)) {
+            gpu::traceOperation("paint preparation failed",device,SDL_GetError());
+            return false;
+        }
     }
     if(!post.prepare(format,width,height,{5.0/6.0,style.fisheye?0.20:0.0})) return false;
     auto* cmd=SDL_AcquireGPUCommandBuffer(device);
     if(!cmd) return false;
     if(!walls.upload(cmd) || (sprites && !sprites->upload(cmd)) || (style.decals && !paint.upload(cmd))) {
+        gpu::traceOperation("world upload failed",device,SDL_GetError());
         SDL_CancelGPUCommandBuffer(cmd);return false;
     }
     SDL_GPUColorTargetInfo color{};
@@ -181,7 +190,7 @@ bool GpuView::world(const fp::View& v,const fp::SceneStyle& style,const WallMate
     if(sprites) sprites->draw(cmd,pass);
     SDL_EndGPURenderPass(pass);
     post.composite(cmd,worldColor);
-    return SDL_SubmitGPUCommandBuffer(cmd);
+    return gpu::submitCommands(device,cmd,"submit world");
 }
 // Match the CPU layout's double arithmetic once per resize, including exact
 // lround span boundaries and the floor sampling used by the instrument panel.
@@ -284,7 +293,7 @@ bool GpuView::present(const std::vector<Uint32>& overlay,const hud::Renderer* hu
     Uint32 frame[]={Uint32(width),Uint32(height),hud!=nullptr || entry,Uint32(std::lround(height*200./150)),tint.dac[0],tint.dac[1],tint.dac[2],std::min(tint.percent,100u),tint.optics,entry,fade,entry};
     SDL_PushGPUFragmentUniformData(cmd,0,frame,sizeof(frame));
     SDL_DrawGPUPrimitives(pass,3,1,0,0);SDL_EndGPURenderPass(pass);
-    if(!SDL_SubmitGPUCommandBuffer(cmd)) return false;
+    if(!gpu::submitCommands(device,cmd,"submit composition")) return false;
     if(first!=last) uploadedUi=uiData;
     if(logical || (!hud && !entry)) return SDL_RenderTexture(renderer,output.get(),nullptr,nullptr);
     float aspect=entry?4.f/3:(4.f/3)*(width/(320.f*(height/150.f)));
