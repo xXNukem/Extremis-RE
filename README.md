@@ -60,7 +60,7 @@ The project has now entered its **public testing phase**. Community feedback wil
 
 Future development will also explore **gameplay improvements**, including more advanced enemy AI and many other potential enhancements. These features are not yet defined or scheduled and will be planned separately from beta bug fixes.
 
-### New in v0.2.0-beta.1
+### New in v0.2.0
 
 - **Hardware-accelerated rendering:** Vortex GPU, powered by SDL3 GPU, with Metal, Direct3D 12 and Vulkan backends.
 - **Hybrid rendering:** choose Automatic, Vortex CPU or Vortex GPU directly from the video menu.
@@ -73,7 +73,9 @@ Future development will also explore **gameplay improvements**, including more a
 
 Enhanced gore is disabled by default to preserve the original experience. Both rendering backends support the graphical enhancements, although Vortex GPU is recommended for optimal performance.
 
-Metal has been validated natively on macOS. Direct3D 12 and Vulkan remain pending native validation.
+Metal has been validated natively on macOS. Native Direct3D 12 testing identified storage buffer and window presentation incompatibilities addressed in beta.2 and beta.3.
+
+The current public release is [v0.2.0-beta.3](https://github.com/xXNukem/Extremis-RE/releases/tag/v0.2.0-beta.3). Extended gameplay and cross-platform validation remain ongoing.
 
 ### Feature status
 

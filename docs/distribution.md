@@ -33,8 +33,10 @@ no estén dañados. No cambies los nombres de los archivos.
 
 Validación de Windows: el workflow `.github/workflows/windows-package.yml`
 compila en `windows-2022`, ejecuta CTest y publica
-`Extremis-RE-Windows.zip` como artefacto. La prueba nativa y la
-comprobación visual del icono siguen pendientes hasta ejecutar el workflow.
+`Extremis-RE-Windows.zip` como artefacto. La compilación, las pruebas
+automatizadas y el empaquetado Windows han finalizado correctamente.
+Las betas 0.2.0 incorporan correcciones derivadas de pruebas nativas
+con Direct3D 12.
 
 Construcción de paquetes desde el código fuente
 -----------------------------------------------
@@ -57,8 +59,8 @@ En Windows, usa PowerShell, Visual Studio 2022 con C++, CMake 3.21 o posterior y
     cmake --build build/package-windows --config Release --target InExtremisPort
     cpack --config build/package-windows/CPackConfig.cmake -C Release -B build/package-windows
 
-El ZIP previsto incluye EXTREMIS-RE.exe, SDL3.dll y README.txt.
-Esta ruta de compilación y su arranque todavía requieren una prueba
-nativa en Windows.
+El ZIP incluye EXTREMIS-RE.exe, SDL3.dll y README.txt.
+La validación de compatibilidad y estabilidad durante partidas
+prolongadas continúa durante la fase beta.
 
 Los paquetes oficiales incluyen Vortex GPU y Vortex CPU. Automatic intenta iniciar la GPU y recurre a CPU si la inicialización falla. En Windows, la función pública `vortex_embed_shader` de Vortex compila los shaders con DXC a DXIL y SPIR-V y los incorpora al binario. En macOS incorpora el código Metal. Para una distribución exclusivamente CPU, configura otro directorio de compilación con `-DVORTEX_ENABLE_GPU=OFF`; en Windows basta instalar SDL y omitir `-DVORTEX_DXC`.
