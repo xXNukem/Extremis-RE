@@ -172,7 +172,7 @@ void DeathPresentation::compose()
 {
     if(stage_==Stage::Tint) {
         pixels_=background_;
-        const unsigned amount=cause_==DeathCause::Oxygen?75+step_:step_*4;
+        const unsigned amount=tintPercent();
         for(auto& p:pixels_) {
             if(cause_!=DeathCause::Health) p=color(p,amount,63);
             else {

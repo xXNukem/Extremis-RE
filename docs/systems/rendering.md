@@ -1,31 +1,12 @@
 # Drawing a 1993 world on a modern screen
 
-A lot of the reconstruction starts with a deceptively simple question: *which texture should this wall have?* Then comes the harder one: *why is it rotated, mirrored, stretched or bleeding onto the next wall?*
+Extremis supplies the level geometry, camera, materials, animated objects and HUD to either Vortex backend. Ray intersections and gameplay simulation run on the CPU in both modes.
 
-The port has a software rendering pipeline for a world built from sectors, walls, doors, animated materials, sprites, floors and ceilings. The original file formats are odd by today's standards — which is exactly why we document them.
+**Vortex CPU** rasterizes the scene with software workers, composes the HUD and uploads the finished frame to SDL. **Vortex GPU** keeps textures and the rendered world on the graphics device. SDL GPU draws walls, floors, ceilings, decals, sprites and particles, applies the optional fisheye pass, then composes the weapon, HUD and overlays. Metal has been verified natively on macOS. The Windows build targets Direct3D 12 and Vulkan, and the engine also has a Vulkan path for Linux. Native execution on Windows and Linux remains pending.
 
-## From level data to pixels
+In **Options → Video**, Automatic (the default) tries GPU and falls back to CPU if initialization fails. Selecting Vortex GPU explicitly also falls back and displays a warning. Vortex CPU selects software rendering directly. The menu shows the active backend and graphics API. Changes apply between frames from the main or pause menu and preserve the current game, including particles and accumulated paint. The saved preference survives restart, and `EXTREMIS_RENDER_BACKEND` can override it for diagnostics.
 
-```text
-GAME.LAB sector walls + door state
-            |
-            v
-  wall material / geometry
-            |
-            v
-      ray / projection
-            |
-            v
-    software framebuffer
-            +-- SOL floors and ceilings
-            +-- OBJET / MONS / projectiles with depth
-            +-- HUD and original modal screens
-            |
-            v
-        SDL3 display
-```
-
-The important bit is that SDL3 is mainly the **modern presentation and input layer**. Calculating the scene remains CPU-side, and that has implications for performance. See [Performance](../reference/performance.md).
+**Options → Graphics** contains fisheye, floor and ceiling rendering, colored lights and Enhanced Gore. Both backends support these effects. Fisheye distorts the world before HUD composition. Enhanced Gore defaults off, can be toggled during play, and adds simulated particles and persistent surface paint. Turning it off clears the accumulated effects.
 
 ## Video settings and applied mode
 
@@ -33,7 +14,7 @@ The application owns the video state for the lifetime of its menu and first-pers
 
 `FirstPersonRenderer` borrows only the published render settings. The requested selector size is reported in the resize diagnostic alongside the actual SDL drawable size and the internal 3D size. The renderer can also use immutable defaults when a caller has no video menu.
 
-The renderer owns the world, logical HUD and extended composition buffers. The CPU composition code selects the upload buffer, extends the HUD using the selected scaling mode and supplies the display aspect. The SDL video module owns the streaming texture operations and fits the composed image to the drawable. Neither path requires an extra framebuffer copy.
+The software renderer owns the world, logical HUD and extended composition buffers. The CPU composition code selects the upload buffer, extends the HUD using the selected scaling mode and supplies the display aspect. The SDL video module owns the streaming texture operations and fits the composed image to the drawable. Neither path requires an extra framebuffer copy.
 
 ## Vortex CPU raster modules
 

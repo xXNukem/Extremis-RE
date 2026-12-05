@@ -74,7 +74,7 @@ void Renderer::image(std::vector<std::uint32_t>& pixels, const spr_format::Image
             if (index) pixels[(y+row)*320+x+col]=colors_[index];
         }
 }
-bool Renderer::draw(std::vector<std::uint32_t>& pixels, const State& state) const
+bool Renderer::draw(std::vector<std::uint32_t>& pixels, const State& state,bool preserveWorld) const
 {
     if (pixels.size()!=320*200 || state.zone>=levelCount) return false;
     const auto& map=resources_.maps[state.zone];
@@ -83,10 +83,11 @@ bool Renderer::draw(std::vector<std::uint32_t>& pixels, const State& state) cons
     // EXE 0xa6d1: 255-floor((R6+G6+B6)/6), with 255 replaced by 254.
     // The existing port frame is RGBA: quantize its components to VGA for this backdrop only.
     for (auto& pixel:pixels) {
+        if(preserveWorld && pixel==0) {pixel=1;continue;}
         const unsigned r=((pixel>>24)*63+127)/255;
         const unsigned g=(((pixel>>16)&255)*63+127)/255;
         const unsigned b=(((pixel>>8)&255)*63+127)/255;
-        pixel=colors_[std::min(254u,255-(r+g+b)/6)];
+        pixel=backdropColor(r+g+b);
     }
     image(pixels,map,p->x,p->y);
     if (state.markerVisible) image(pixels,resources_.compass[9],p->markerX,p->markerY);

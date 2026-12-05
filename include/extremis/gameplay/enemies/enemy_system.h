@@ -10,6 +10,8 @@
 #include "extremis/gameplay/player/player_vitals.h"
 #include "extremis/gameplay/player/camera.h"
 #include "extremis/gameplay/enemies/enemy_effects.h"
+#include "extremis/gameplay/enemies/enhanced_gore.h"
+#include "vortex/effects/particle_visuals.h"
 #include "extremis/world/door.h"
 #include <functional>
 
@@ -26,7 +28,8 @@ public:
                 const sprites::Scene* objets = nullptr);
     std::optional<ShotHit> trace(const Camera& view, collision::Point origin,
                                 collision::Point direction, double range) const;
-    void hit(std::size_t enemy, unsigned weapon, double angle);
+    void hit(std::size_t enemy, unsigned weapon, double angle,
+             std::optional<vortex::effects::Vec3> impact = {});
     void updateGenerators(const game_lab::Level& level, const Camera& camera, std::uint16_t ticks,
                           std::uint16_t& campaignAccumulator);
     std::vector<unsigned> blast(game_lab::Level& level, game_lab::Vertex origin);
@@ -42,6 +45,10 @@ public:
     bool reacting() const;
     unsigned simulationTicks() const;
     const DeathEffects& effects() const;
+    const std::vector<vortex::effects::Decal>& goreDecals() const { return gore_.decals(); }
+    const vortex::effects::ParticleVisuals& goreVisuals() const { return goreVisuals_; }
+    void setEnhancedGore(bool enabled);
+    void syncGoreSurfaces(const game_lab::Level& level, const std::vector<doors::Door>& doors);
     const sprites::Scene& scene() const;
     const std::vector<game_lab::EnemyRecord>& records() const;
     // Only actors that attempted a real inter-sector pursuit step this frame.
@@ -53,6 +60,10 @@ private:
     std::vector<std::uint16_t> objectRecords_;
     DeathEffects effects_;
     std::vector<game_lab::EnemyRecord> records_;
+    vortex::effects::System gore_{vortex::effects::Limits{160,1024,true,static_cast<std::size_t>(-1)}};
+    collision::World goreWorld_;
+    vortex::effects::ParticleVisuals goreVisuals_;
+    bool enhancedGore_ = false;
     std::vector<doors::EnemyDoorAttempt> doorRequestCandidates_;
     std::vector<collision::Point> origins_;
     std::vector<std::uint8_t> masks_;
@@ -67,6 +78,7 @@ private:
     bool directionalCycle_=false;
     double baseHeight_=270;
     void rebuildScene();
+    void spawnEnhancedGore(std::size_t index, const Camera& camera);
     void advance5(std::size_t index, const game_lab::Level& level, const Camera& camera,
                   const collision::World& walls, std::optional<collision::Location> playerLocation,
                   const std::vector<doors::Door>& dynamicDoors, const sprites::Scene* objets);

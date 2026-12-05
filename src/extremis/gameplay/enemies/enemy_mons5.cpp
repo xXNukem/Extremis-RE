@@ -75,6 +75,7 @@ void System::advance5(std::size_t i, const game_lab::Level& level, const Camera&
             e.health=0xffff; sounds_.push_back(17);
             effects_.begin({origins_[i].x+e.x,origins_[i].y+e.y},e.elevation&255,
                            camera,baseHeight_,true,bank_);
+            spawnEnhancedGore(i,camera);
         }
         return;
     }

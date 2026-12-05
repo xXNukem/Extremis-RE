@@ -78,6 +78,7 @@ bool AppSession::presentFrame(SDL_Renderer* renderer, FirstPersonRenderer& first
             (shuttle::doorFade(data->level,camera->sector.value_or(~0u)) +
              communication::doorFade(data->level,camera->sector.value_or(~0u))):0;
         if(!amount) return true;
+        if(firstPerson.hasResidentFrame()) return firstPerson.drawResidentEntry({},amount);
         auto faded=firstPerson.frame();
         for(auto& c:faded) c=(((c>>24)*(100-amount)/100)<<24)|
             ((((c>>16)&255)*(100-amount)/100)<<16)|((((c>>8)&255)*(100-amount)/100)<<8)|255;
@@ -94,7 +95,9 @@ bool AppSession::presentFrame(SDL_Renderer* renderer, FirstPersonRenderer& first
                                weaponGraphicsReady?&weaponFire.scene():nullptr,
                                activeEnemies?&activeEnemies->scene():nullptr,
                                activeEnemies?&activeEnemies->effects().objects():nullptr,
-                               originalMap?&*originalMap:nullptr,mapSession.state(),modalBlocked ? extremis::PaletteTint{} : tint, bombScene.objects.empty() ? nullptr : &bombScene)
+                               originalMap?&*originalMap:nullptr,mapSession.state(),modalBlocked ? extremis::PaletteTint{} : tint, bombScene.objects.empty() ? nullptr : &bombScene,
+                               activeEnemies ? &activeEnemies->goreDecals() : nullptr,
+                               activeEnemies ? &activeEnemies->goreVisuals() : nullptr)
             : drawMap(renderer, data->level, showPolygons, camera ? &*camera : nullptr))) ||
         !shuttleDoorFade()
 #ifdef EXTREMIS_DEBUG_MENU

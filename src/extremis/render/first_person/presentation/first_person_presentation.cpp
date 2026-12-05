@@ -14,7 +14,7 @@
 bool FirstPersonRenderer::resizeFrame(int width, int height, bool withHud)
 {
     const bool nativeView=withHud && video_.mode.nativeMax;
-    if (width == width_ && height == height_ && withHud == withHud_ && nativeView==nativeComposed_) {
+    if (uploadTexture_ && width == width_ && height == height_ && withHud == withHud_ && nativeView==nativeComposed_) {
         return true;
     }
     auto texture=platform::sdl::createFrameTexture(renderer_,
@@ -76,6 +76,7 @@ bool FirstPersonRenderer::drawFrame(const std::vector<std::uint32_t>& pixels)
 {
     if(pixels.size()!=64000) return SDL_SetError("Invalid presentation framebuffer");
     if(!resizeFrame(320,150,true)) return false;
+    residentFrame_=false;
     composed_=pixels;
     int width,height;
     return SDL_GetRenderOutputSize(renderer_,&width,&height) && presentFrame(true,width,height);

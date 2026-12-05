@@ -22,7 +22,7 @@ audio::Bank loadVoices(const std::filesystem::path& directory)
 } // namespace
 
 StartupCreditsResult showOriginalEnding(SDL_Window* window,SDL_Renderer* renderer,
-    const std::filesystem::path& directory,original_ending::EntryImage entry,float gain) {
+    const std::filesystem::path& directory,original_ending::EntryImage entry,float gain,std::function<bool(unsigned)> drawEntry) {
     try {
         original_ending::Presentation ending(original_ending::loadResources(directory),std::move(entry));
         platform::sdl::RenderState restore(renderer);
@@ -50,9 +50,11 @@ StartupCreditsResult showOriginalEnding(SDL_Window* window,SDL_Renderer* rendere
             const auto now=SDL_GetTicksNS();
             if(focused) ending.advance(double(now-previous)/1e9);
             previous=now;audio.cues(ending.takeCues());
-            if(!SDL_UpdateTexture(texture.get(),nullptr,ending.pixels().data(),320*sizeof(std::uint32_t)) ||
+            const bool resident=drawEntry && (ending.scene()==original_ending::Scene::Gold ||
+                (ending.scene()==original_ending::Scene::Fseq1 && ending.phase()==original_ending::Phase::Frame && ending.pass()==1 && ending.frame()==0));
+            if((!resident && !SDL_UpdateTexture(texture.get(),nullptr,ending.pixels().data(),320*sizeof(std::uint32_t))) ||
                !SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
-               !SDL_RenderTexture(renderer,texture.get(),nullptr,nullptr) || !SDL_RenderPresent(renderer))
+               !(resident?drawEntry(ending.displayedEntryTint()):SDL_RenderTexture(renderer,texture.get(),nullptr,nullptr)) || !SDL_RenderPresent(renderer))
                 throw std::runtime_error(SDL_GetError());
             SDL_Delay(1);
         }

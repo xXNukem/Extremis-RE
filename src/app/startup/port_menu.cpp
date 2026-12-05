@@ -1,3 +1,5 @@
+#include "extremis/render/first_person/presentation/first_person_view.h"
+#include "platform/sdl/video/render_state.h"
 #include <cstddef>
 #include <functional>
 #include <filesystem>
@@ -250,6 +252,31 @@ static void configureVideoModes(SDL_Window* window, PortMenuState& state)
     state.restoreResolution();
 }
 
+SDL_Renderer* createPortRenderer(SDL_Window* window, const UserSettings& settings)
+{
+    std::string fallback;
+    SDL_Renderer* renderer=platform::sdl::createBackendRenderer(window,settings.backend,
+#ifdef EXTREMIS_VORTEX_GPU
+        validateFirstPersonGpu,
+#else
+        nullptr,
+#endif
+        &fallback);
+    if (!renderer) return nullptr;
+    const char* api=platform::sdl::activeGpuApi(renderer);
+    SDL_Log("Vortex renderer: %s (%s)",api?"GPU":"CPU",api?api:"CPU");
+    if(!fallback.empty()) {
+        auto message=std::string(localization::byId("options.gpu_fallback",settings.language))+"\n"+fallback;
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING,"Extremis RE",message.c_str(),window);
+    }
+
+#ifdef SDL_PLATFORM_MACOS
+    platform::sdl::configureMetalFullscreenPresentation(renderer);
+#endif
+
+    return renderer;
+}
+
 void initializePortVideo(SDL_Window* window, SDL_Renderer* renderer, UserSettings& settings)
 {
     PortMenuState state(false,settings,renderer);
@@ -258,25 +285,29 @@ void initializePortVideo(SDL_Window* window, SDL_Renderer* renderer, UserSetting
     applyPreferredVSync(renderer,settings);
 }
 
-PortMenuResult showPortMenu(SDL_Window* window,SDL_Renderer* renderer,
+PortMenuResult showPortMenu(SDL_Window* window, SDL_Renderer*& renderer,
                             const std::filesystem::path& dataDirectory,bool inGame,
                             UserSettings& settings, const std::filesystem::path& settingsPath,
-                            const std::function<void(float)>& onVolumeChanged)
+                            const std::function<void(float)>& onVolumeChanged,
+                            const std::function<void()>& releaseScene)
 {
     if (!window || !renderer) return PortMenuChoice::Error;
     RenderRestore restore(renderer);
-    if (!restore.saved ||
-        !SDL_SetRenderLogicalPresentation(renderer,640,400,SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
-        !SDL_SetRenderScale(renderer,1.f,1.f) ||
-        !SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND))
+    const auto configureMenu=[&] { return restore.saved &&
+        SDL_SetRenderLogicalPresentation(renderer,640,400,SDL_LOGICAL_PRESENTATION_LETTERBOX) &&
+        SDL_SetRenderScale(renderer,1.f,1.f) &&
+        SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND); };
+    if (!configureMenu())
         return PortMenuChoice::Error;
 
     InputReset resetInput;
     std::unique_ptr<original_font::Font> font;
-    if (!dataDirectory.empty()) {
+    const auto loadFont=[&] {
+        if (dataDirectory.empty()) return;
         try {font=std::make_unique<original_font::Font>(renderer,dataDirectory/"CASQUE.SPR");}
         catch (const std::exception& e) {SDL_Log("Port menu font fallback: %s",e.what());}
-    }
+    };
+    loadFont();
     MenuAudio audio(dataDirectory,settings.audioGain());
     const auto windowId=SDL_GetWindowID(window);
     PortMenuState state(inGame,settings,renderer);
@@ -300,6 +331,8 @@ PortMenuResult showPortMenu(SDL_Window* window,SDL_Renderer* renderer,
         }
         return labels;
     };
+    auto appliedPreference=settings.backend;
+    bool rendererReady=true;
     const auto selectionChanged=[&](PortMenuPage previousPage,unsigned previousSelection,
                                     const std::string& previousValues) {
         const bool changedPage=state.page()!=previousPage;
@@ -325,6 +358,25 @@ PortMenuResult showPortMenu(SDL_Window* window,SDL_Renderer* renderer,
                 if (onVolumeChanged) onVolumeChanged(settings.audioGain());
             }
             saveUserSettings(settingsPath,settings);
+            if (settings.backend!=appliedPreference) {
+                const auto* overrideValue=SDL_getenv("EXTREMIS_RENDER_BACKEND");
+                const auto oldRequest=platform::sdl::requestedBackend(appliedPreference,overrideValue);
+                const auto request=platform::sdl::requestedBackend(settings.backend,overrideValue);
+                appliedPreference=settings.backend;
+                const bool wantsGpu=request!=platform::sdl::RenderBackend::CPU;
+                if (oldRequest!=request && wantsGpu!=(state.activeApi()!=nullptr)) {
+                    font.reset();
+                    if (releaseScene) releaseScene();
+                    SDL_DestroyRenderer(renderer);
+                    renderer=createPortRenderer(window,settings);
+                    restore.r=renderer;
+                    state.setRenderer(renderer);
+                    rendererReady=renderer && configureMenu();
+                    if (!rendererReady) { restore.saved=false; return; }
+                    applyPreferredVSync(renderer,settings);
+                    loadFont();
+                }
+            }
         }
         if (!changedPage && !changedValue && state.selection()==previousSelection) return;
         selectionChangedAt=seconds;
@@ -397,6 +449,7 @@ PortMenuResult showPortMenu(SDL_Window* window,SDL_Renderer* renderer,
                     passwordInput.set(state.page()==PortMenuPage::Password && !state.passwordSubmitted());
                 }
             }
+            if (!rendererReady) return PortMenuChoice::Error;
         }
         const auto now=SDL_GetTicksNS();
         if (state.passwordSubmitted()) {

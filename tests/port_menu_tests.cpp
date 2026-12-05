@@ -1,4 +1,5 @@
 #undef NDEBUG
+#include "extremis/render/first_person/presentation/first_person_view.h"
 #include <string_view>
 #include <cstddef>
 #include <filesystem>
@@ -86,6 +87,28 @@ static void gameplayTranslations(SDL_Renderer* renderer, SDL_Surface* surface, c
             assert(!settings.ignoreLockerCodes);
             choose(menu,1);
             assert(menu.page()==PortMenuPage::Options);
+            choose(menu,5);
+            assert(menu.page()==PortMenuPage::Graphics);
+            assert(menu.rowCount()==5 && menu.label(4)==text.back);
+            choose(menu,3);
+            assert(settings.render.preferences.enhancedGore);
+            menu.key(SDL_SCANCODE_LEFT);
+            assert(!settings.render.preferences.enhancedGore);
+            assert(renderPortMenu(renderer,font,menu,0.,1.,0,0));
+            for (int line=0; line<2; ++line) {
+                unsigned ink=0;
+                for (int y=339+13*line; y<352+13*line; ++y)
+                    for (int x=0; x<surface->w; ++x) {
+                        Uint8 r,g,b,a;
+                        assert(SDL_ReadSurfacePixel(surface,x,y,&r,&g,&b,&a));
+                        if (r<100) continue;
+                        assert(x>submenuLeft && x<submenuRight);
+                        ++ink;
+                    }
+                assert(ink>0);
+            }
+            menu.key(SDL_SCANCODE_ESCAPE);
+            assert(menu.page()==PortMenuPage::Options);
             menu.key(SDL_SCANCODE_ESCAPE);
             assert(menu.page()==PortMenuPage::Main);
         }
@@ -115,6 +138,7 @@ static void persistence(const std::filesystem::path& directory)
     std::ofstream(lab,std::ios::binary) << labContents;
     const auto defaults = loadUserSettings(path);
     assert(!defaults.ignoreLockerCodes);
+    assert(defaults.backend==platform::sdl::RenderBackend::Automatic);
     assert(defaults.masterVolume == 80 && !defaults.classicControls && !defaults.vsync);
     assert(defaults.render.preferences.aspectChoice == 3 && !defaults.render.preferences.fisheyeEnabled &&
            defaults.render.preferences.floorAndCeiling && defaults.render.preferences.coloredLights);
@@ -151,20 +175,21 @@ static void persistence(const std::filesystem::path& directory)
     SDL_FlushEvents(SDL_EVENT_FIRST,SDL_EVENT_LAST);
     queueClick(window,273); // OPTIONS from pause
     queueClick(window,110); // VIDEO
-    queueClick(window,98); // AUTO -> 4:3
-    queueClick(window,137); // 1x -> 2x
-    queueClick(window,174); // Fisheye on
-    queueClick(window,212); // Planes off
-    queueClick(window,251); // Lamps off
-    queueClick(window,290); // VSync on
+    queueClick(window,133); // aspect
+    queueClick(window,179); // resolution
+    queueClick(window,225); // backend
+    queueClick(window,271); // VSync
+    queueKey(window,SDL_SCANCODE_ESCAPE);
+    queueClick(window,294); // Graphics
+    for(int y:{133,179,225,271}) queueClick(window,float(y));
     queueKey(window,SDL_SCANCODE_ESCAPE);
     queueClick(window,156); // AUDIO
     for (int i=0; i<5; ++i) queueKey(window,SDL_SCANCODE_LEFT);
     queueKey(window,SDL_SCANCODE_ESCAPE);
-    queueClick(window,202); // CONTROLS
+    queueClick(window,180); // CONTROLS
     queueKey(window,SDL_SCANCODE_RETURN);
     queueKey(window,SDL_SCANCODE_ESCAPE);
-    queueClick(window,294); // GAMEPLAY
+    queueClick(window,255); // GAMEPLAY
     queueKey(window,SDL_SCANCODE_RIGHT);
     for (int i=0; i<3; ++i) queueKey(window,SDL_SCANCODE_ESCAPE);
     std::vector<float> liveGains;
@@ -175,6 +200,12 @@ static void persistence(const std::filesystem::path& directory)
 
     SDL_DestroyRenderer(renderer);
     settings = loadUserSettings(path,cfg);
+    assert(settings.render.preferences.enhancedGore);
+    assert(!settings.render.preferences.effectiveGore("0"));
+    assert(settings.render.preferences.effectiveGore(nullptr));
+    assert(!defaults.render.preferences.effectiveGore(nullptr));
+    assert(defaults.render.preferences.effectiveGore("1"));
+    assert(settings.backend==platform::sdl::RenderBackend::CPU);
     assert(settings.ignoreLockerCodes);
     assert(settings.render.preferences.aspectChoice == 0 && settings.render.preferences.fisheyeEnabled &&
            !settings.render.preferences.floorAndCeiling && !settings.render.preferences.coloredLights);
@@ -187,6 +218,21 @@ static void persistence(const std::filesystem::path& directory)
     int interval = 0;
     assert(SDL_GetRenderVSync(renderer,&interval) && interval == 1);
     assert(settings.render.mode.requestedSize.width == 640 && settings.render.mode.requestedSize.height == 400);
+
+    // Change CPU to Automatic on the dummy video driver. GPU initialization
+    // falls back to software and the current menu keeps processing its input.
+    for (auto key : {SDL_SCANCODE_DOWN,SDL_SCANCODE_DOWN,SDL_SCANCODE_RETURN,
+                     SDL_SCANCODE_RETURN,SDL_SCANCODE_DOWN,SDL_SCANCODE_DOWN,
+                     SDL_SCANCODE_LEFT,SDL_SCANCODE_ESCAPE,SDL_SCANCODE_ESCAPE})
+        queueKey(window,key);
+    queueClick(window,176);
+    unsigned releases=0;
+    assert(showPortMenu(window,renderer,{},false,settings,path,{},[&] { ++releases; }).choice
+           ==PortMenuChoice::NewGame);
+    assert(releases==1 && renderer==SDL_GetRenderer(window));
+    assert(std::string_view(SDL_GetRendererName(renderer))=="software");
+    assert(loadUserSettings(path).backend==platform::sdl::RenderBackend::Automatic);
+    assert(SDL_GetRenderVSync(renderer,&interval) && interval==1);
 
     // Main menu still accepts the keyboard and pointer in Classic.
     queueClick(window,176);
@@ -205,7 +251,7 @@ static void persistence(const std::filesystem::path& directory)
     assert(SDL_GetRenderVSync(renderer,&interval) && interval == 1);
 
     queueClick(window,273); // OPTIONS from pause
-    queueClick(window,294); // GAMEPLAY
+    queueClick(window,255); // GAMEPLAY
     queueKey(window,SDL_SCANCODE_RETURN);
     for (int i=0; i<3; ++i) queueKey(window,SDL_SCANCODE_ESCAPE);
     assert(showPortMenu(window,renderer,{},true,settings,path).choice==PortMenuChoice::Resume);
@@ -248,6 +294,38 @@ static void persistence(const std::filesystem::path& directory)
 
 int main(int argc,char** argv)
 {
+#ifdef EXTREMIS_VORTEX_GPU
+    // Explicit native-device check, separate from the headless menu test.
+    if(argc==2 && std::string_view(argv[1])=="--backend-startup") {
+        using namespace platform::sdl;
+        assert(SDL_Init(SDL_INIT_VIDEO));
+        auto* window=SDL_CreateWindow("Backend startup test",32,32,SDL_WINDOW_HIDDEN);
+        assert(window);
+        SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(),"EXTREMIS_RENDER_BACKEND");
+        UserSettings saved;
+        for(auto choice:{RenderBackend::Automatic,RenderBackend::GPU}) {
+            std::string reason;
+            auto* fallback=createBackendRenderer(window,choice,
+                [](SDL_Renderer*) {return SDL_SetError("Rejected test initialization");},&reason);
+            assert(fallback && !activeGpuApi(fallback));
+            assert(reason==(choice==RenderBackend::GPU?"Rejected test initialization":""));
+            SDL_DestroyRenderer(fallback);
+        }
+        auto* selected=createBackendRenderer(window,saved.backend,validateFirstPersonGpu);
+        assert(selected && activeGpuApi(selected));
+#ifdef __APPLE__
+        assert(std::string_view(activeGpuApi(selected))=="Metal");
+#endif
+        SDL_DestroyRenderer(selected);
+        SDL_SetEnvironmentVariable(SDL_GetEnvironment(),"EXTREMIS_RENDER_BACKEND","cpu",true);
+        selected=createBackendRenderer(window,saved.backend,validateFirstPersonGpu);
+        assert(selected && std::string_view(SDL_GetRendererName(selected))=="software" && !activeGpuApi(selected) && saved.backend==RenderBackend::Automatic);
+        SDL_DestroyRenderer(selected);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 0;
+    }
+#endif
     for (const auto& entry:localization::entries) {
         assert(!entry.id.empty() && !entry.en.empty() && !entry.es.empty() && !entry.fr.empty());
         assert(localization::byId(entry.id,UserLanguage::Spanish)==entry.es);
@@ -304,7 +382,7 @@ int main(int argc,char** argv)
     assert(!start.pointerMove(320.f,217.f));
     assert(start.pointerClick(320.f,258.f)==PortMenuChoice::None);
     assert(start.page()==PortMenuPage::Options && start.selection()==0);
-    assert(start.rowCount()==6 && std::string(start.pageTitle())=="OPTIONS");
+    assert(start.rowCount()==7 && std::string(start.pageTitle())=="OPTIONS");
     // The submenu is wider and higher than the main-menu selector.
     assert(start.pointerMove(96.f,110.f)==false); // Already on VIDEO.
     assert(start.pointerMove(96.f,156.f));
@@ -312,41 +390,41 @@ int main(int argc,char** argv)
     assert(start.pointerMove(320.f,110.f));
     assert(start.label(0)=="VIDEO" && start.label(1)=="AUDIO");
     assert(start.label(2)=="CONTROLS" && start.label(3)=="LANGUAGE");
-    assert(start.label(4)=="GAMEPLAY" && start.label(5)=="BACK");
+    assert(start.label(4)=="GAMEPLAY" && start.label(5)=="GRAPHICS" && start.label(6)=="BACK");
 
-    // Seven VIDEO rows: the effect is independent of resolution and aspect.
-    assert(start.pointerClick(320.f,110.f)==PortMenuChoice::None);
-    assert(start.page()==PortMenuPage::Video && start.rowCount()==7);
+    choose(start,0);
+    assert(start.page()==PortMenuPage::Video && start.rowCount()==5);
     assert(start.label(0)=="ASPECT RATIO : AUTO (16:9)");
-    assert(start.videoDimensions()==std::make_pair(320,200));
     assert(start.label(1)=="RESOLUTION : 320 X 200 (ORIGINAL)");
-    assert(start.label(2)=="FISHEYE EFFECT : OFF");
-    assert(!start.fisheyeEnabled());
-    assert(start.label(3)=="FLOOR AND CEILING : ON");
-    assert(start.label(4)=="COLORED LIGHTS : ON");
     start.key(SDL_SCANCODE_RIGHT);
     assert(start.label(0)=="ASPECT RATIO : 4:3");
     start.key(SDL_SCANCODE_LEFT);
-    assert(start.label(0)=="ASPECT RATIO : AUTO (16:9)");
-    assert(start.pointerClick(320.f,154.f)==PortMenuChoice::None);
+    choose(start,1);
     assert(start.label(1)=="RESOLUTION : 853 X 480");
-    assert(start.pointerClick(320.f,197.f)==PortMenuChoice::None);
-    assert(start.label(2)=="FISHEYE EFFECT : ON");
+    assert(start.label(2)=="RENDERER : AUTOMATIC");
+    choose(start,2);
+    assert(start.label(2)=="RENDERER : VORTEX CPU");
+    start.key(SDL_SCANCODE_RIGHT);
+    assert(start.label(2)=="RENDERER : VORTEX GPU");
+    start.key(SDL_SCANCODE_RIGHT);
+    assert(start.label(2)=="RENDERER : AUTOMATIC");
+    assert(start.label(3)=="VSYNC : UNAVAILABLE");
+    choose(start,4);
+    choose(start,5);
+    assert(start.page()==PortMenuPage::Graphics && start.rowCount()==5);
+    assert(start.label(0)=="FISHEYE EFFECT : OFF");
+    choose(start,0);
     assert(start.fisheyeEnabled());
+    choose(start,1);
+    assert(start.label(1)=="FLOOR AND CEILING : OFF");
+    choose(start,2);
+    assert(start.label(2)=="COLORED LIGHTS : OFF");
+    assert(start.label(3)=="ENHANCED GORE : OFF");
+    choose(start,3);
+    assert(start.label(3)=="ENHANCED GORE : ON");
     start.key(SDL_SCANCODE_LEFT);
-    assert(start.label(2)=="FISHEYE EFFECT : OFF");
-    start.key(SDL_SCANCODE_RETURN);
-    assert(start.label(2)=="FISHEYE EFFECT : ON");
-    assert(start.pointerClick(320.f,220.f)==PortMenuChoice::None);
-    assert(start.label(3)=="FLOOR AND CEILING : OFF");
-    assert(start.pointerClick(320.f,255.f)==PortMenuChoice::None);
-    assert(start.label(4)=="COLORED LIGHTS : OFF");
-    assert(start.label(5)=="VSYNC : UNAVAILABLE");
-    assert(start.pointerClick(320.f,298.f)==PortMenuChoice::None);
-    assert(start.selection()==5 && start.label(5)=="VSYNC : UNAVAILABLE");
-    assert(start.pointerClick(320.f,338.f)==PortMenuChoice::None);
-    assert(start.page()==PortMenuPage::Options);
-
+    assert(start.label(3)=="ENHANCED GORE : OFF");
+    choose(start,4);
     choose(start,1);
     assert(start.page()==PortMenuPage::Audio && start.rowCount()==2);
     assert(start.label(0)=="MASTER VOLUME : 80");
@@ -380,7 +458,7 @@ int main(int argc,char** argv)
     assert(startSettings.language==UserLanguage::English);
     start.key(SDL_SCANCODE_ESCAPE);
     assert(start.page()==PortMenuPage::Options);
-    choose(start,5);
+    choose(start,6);
     assert(start.page()==PortMenuPage::Main);
     assert(start.key(SDL_SCANCODE_ESCAPE)==PortMenuChoice::None);
     assert(start.pointerClick(320.f,298.f)==PortMenuChoice::Exit);
@@ -500,8 +578,8 @@ int main(int argc,char** argv)
     UserSettings unsupportedSettings;
     PortMenuState unsupported(true,unsupportedSettings,renderer);
     openVideo(unsupported);
-    assert(unsupported.pointerClick(320.f,294.f)==PortMenuChoice::None);
-    assert(unsupported.label(5)=="VSYNC : OFF" && unsupported.vsyncChangeFailed());
+    assert(unsupported.pointerClick(320.f,269.f)==PortMenuChoice::None);
+    assert(unsupported.label(3)=="VSYNC : OFF" && unsupported.vsyncChangeFailed());
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);
 
@@ -510,6 +588,20 @@ int main(int argc,char** argv)
     auto* window=SDL_CreateWindow("Video test",640,400,0);
     assert(window);
     assert(SDL_SetWindowFullscreen(window,true));
+    using platform::sdl::RenderBackend;
+    using platform::sdl::requestedBackend;
+    assert(requestedBackend(RenderBackend::GPU,"cpu")==RenderBackend::CPU);
+    assert(requestedBackend(RenderBackend::CPU,"gpu")==RenderBackend::GPU);
+    assert(requestedBackend(RenderBackend::GPU,nullptr)==RenderBackend::GPU);
+    assert(requestedBackend(RenderBackend::CPU,"invalid")==RenderBackend::CPU);
+    SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(),"EXTREMIS_RENDER_BACKEND");
+    for(auto preference:{RenderBackend::Automatic,RenderBackend::CPU,RenderBackend::GPU}) {
+        std::string reason;
+        auto* selected=platform::sdl::createBackendRenderer(window,preference,nullptr,&reason);
+        assert(selected && !platform::sdl::activeGpuApi(selected));
+        assert((preference==RenderBackend::GPU)==!reason.empty());
+        SDL_DestroyRenderer(selected);
+    }
     renderer=SDL_CreateRenderer(window,"software");
     assert(renderer);
     assert(SDL_SetRenderVSync(renderer,0));
@@ -520,23 +612,23 @@ int main(int argc,char** argv)
     openVideo(sync);
     int interval=-99;
     assert(SDL_GetRenderVSync(renderer,&interval));
-    assert(sync.label(5)==(interval?"VSYNC : ON":"VSYNC : OFF"));
-    assert(sync.pointerMove(320.f,294.f) && sync.selection()==5);
-    assert(!sync.pointerMove(320.f,313.f)); // Gap before BACK.
+    assert(sync.label(3)==(interval?"VSYNC : ON":"VSYNC : OFF"));
+    assert(sync.pointerMove(320.f,269.f) && sync.selection()==3);
+    assert(!sync.pointerMove(320.f,292.f)); // Gap before BACK.
     sync.key(SDL_SCANCODE_RIGHT);
     assert(SDL_GetRenderVSync(renderer,&interval) && interval==1);
-    assert(sync.label(5)=="VSYNC : ON" && syncSettings.vsync);
+    assert(sync.label(3)=="VSYNC : ON" && syncSettings.vsync);
     assert(sync.key(SDL_SCANCODE_ESCAPE)==PortMenuChoice::None);
     assert(sync.key(SDL_SCANCODE_ESCAPE)==PortMenuChoice::None);
     assert(sync.key(SDL_SCANCODE_ESCAPE)==PortMenuChoice::Resume);
     PortMenuState reopened(true,syncSettings,renderer);
     openVideo(reopened);
-    assert(reopened.label(5)=="VSYNC : ON");
-    assert(reopened.pointerClick(320.f,294.f)==PortMenuChoice::None);
+    assert(reopened.label(3)=="VSYNC : ON");
+    assert(reopened.pointerClick(320.f,269.f)==PortMenuChoice::None);
     assert(SDL_GetRenderVSync(renderer,&interval) && interval==0);
-    assert(reopened.label(5)=="VSYNC : OFF");
-    assert(reopened.label(2)=="FISHEYE EFFECT : OFF" && !syncSettings.vsync);
-    assert(reopened.label(3)=="FLOOR AND CEILING : ON");
+    assert(reopened.label(3)=="VSYNC : OFF");
+    assert(reopened.label(2)=="RENDERER : AUTOMATIC" && !syncSettings.vsync);
+    assert(reopened.label(4)=="BACK");
     assert(reopened.videoDimensions()==std::make_pair(320,200));
     int width=0, height=0;
     assert(SDL_GetRenderOutputSize(renderer,&width,&height));

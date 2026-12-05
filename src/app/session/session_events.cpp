@@ -18,10 +18,11 @@
 #include "platform/sdl/video/frame_profiler.h"
 #endif
 
+#include "extremis/render/first_person/presentation/first_person_view.h"
 #include <SDL3/SDL.h>
 
 namespace app {
-AppSession::EventBatch AppSession::pollEvents(SDL_Window* window, SDL_Renderer* renderer,
+AppSession::EventBatch AppSession::pollEvents(SDL_Window* window, SDL_Renderer*& renderer, std::optional<FirstPersonRenderer>& view,
     [[maybe_unused]] const LaunchOptions& options, const std::filesystem::path& dataDirectory,
     UserSettings& settings, const std::filesystem::path& settingsPath, int& exitCode, std::uint64_t& previousTicks,
     PlayerInput& playerInput, GameAudio& gameAudio, const DoorControl& doorControl,
@@ -71,7 +72,7 @@ AppSession::EventBatch AppSession::pollEvents(SDL_Window* window, SDL_Renderer* 
         const bool keypad=panel && panel->screen==interaction::Screen::Code;
         if (pressed && ((event.key.scancode==SDL_SCANCODE_ESCAPE && !keypad) ||
             (classicGameplay && event.key.scancode==SDL_SCANCODE_P))) {
-            openMenu(window,renderer,dataDirectory,settings,settingsPath,exitCode,previousTicks,playerInput,gameAudio,true,result);
+            openMenu(window,renderer,view,dataDirectory,settings,settingsPath,exitCode,previousTicks,playerInput,gameAudio,true,result);
 #ifdef EXTREMIS_DEBUG_MENU
             profiler.reset();
             fps.resetInterval();
@@ -167,7 +168,7 @@ AppSession::EventBatch AppSession::pollEvents(SDL_Window* window, SDL_Renderer* 
     return result;
 }
 
-void AppSession::openMenu(SDL_Window* window, SDL_Renderer* renderer,
+void AppSession::openMenu(SDL_Window* window, SDL_Renderer*& renderer, std::optional<FirstPersonRenderer>& view,
     const std::filesystem::path& dataDirectory, UserSettings& settings, const std::filesystem::path& settingsPath,
     int& exitCode, std::uint64_t& previousTicks, PlayerInput& playerInput,
     GameAudio& gameAudio, bool canResume, EventBatch& result)
@@ -180,7 +181,7 @@ void AppSession::openMenu(SDL_Window* window, SDL_Renderer* renderer,
     gameAudio.pause(true);
     playerInput.releaseRelativeMouse();
     const auto menu=showPortMenu(window,renderer,dataDirectory,canResume,settings,settingsPath,
-        [&](float gain) { gameAudio.setMasterGain(gain); });
+        [&](float gain) { gameAudio.setMasterGain(gain); }, [&] { view.reset(); });
     const auto choice=menu.choice;
     gameAudio.setMasterGain(settings.audioGain());
     gameAudio.pause(false);

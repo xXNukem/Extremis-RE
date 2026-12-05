@@ -8,6 +8,8 @@
 #include "extremis/world/door.h"
 #include "extremis/render/first_person/camera/camera_start.h"
 #include "extremis/render/first_person/sprites/sprite_scene.h"
+#include "vortex/effects/effect_system.h"
+#include "vortex/effects/particle_visuals.h"
 #include "extremis/ui/original_hud.h"
 #include "extremis/ui/original_interactions.h"
 #include "extremis/ui/original_map.h"
@@ -21,9 +23,14 @@
 
 struct SDL_Renderer;
 struct SDL_Texture;
-namespace extremis::render_detail { class StaticRayGrid; }
+namespace extremis::render_detail { class StaticRayGrid; class GpuView; }
 namespace platform::sdl::video_profiling { class FrameProfiler; }
 namespace vortex::first_person { class RenderWorkers; }
+
+#ifdef EXTREMIS_VORTEX_GPU
+// Check world, composition and postprocess initialization on a candidate SDL renderer.
+bool validateFirstPersonGpu(SDL_Renderer*);
+#endif
 
 // Draws background and projected wall columns at the current output size.
 // Borrows the renderer; the caller owns clearing, presenting and SDL resources.
@@ -42,8 +49,11 @@ public:
     ~FirstPersonRenderer();
     void enableRenderWorkers();
     // Call when replacing the active level or its static geometry.
+    void clearSurfacePaint();
     void setRaycastLevel(const game_lab::Level& level);
     const std::vector<std::uint32_t>& frame() const;
+    bool hasResidentFrame() const { return residentFrame_; }
+    bool drawResidentEntry(extremis::PaletteTint,unsigned fade=0,bool logical=false);
     bool drawFrame(const std::vector<std::uint32_t>& pixels);
     bool draw(const game_lab::Level& level, const Camera& camera,
               const wall_textures::Texture* provisionalTexture = nullptr,
@@ -58,7 +68,9 @@ public:
               const sprites::Scene* enemies = nullptr,
               const std::vector<sprites::Instance>* enemyEffects = nullptr,
               const original_map::Renderer* map = nullptr, const original_map::State* mapState = nullptr,
-              extremis::PaletteTint tint = {}, const sprites::Scene* bomb = nullptr);
+              extremis::PaletteTint tint = {}, const sprites::Scene* bomb = nullptr,
+              const std::vector<vortex::effects::Decal>* enhancedDecals = nullptr,
+              const vortex::effects::ParticleVisuals* particleVisuals = nullptr);
 
 private:
     bool resizeFrame(int width, int height, bool withHud);
@@ -69,6 +81,9 @@ private:
     const VideoRenderSettings& video_;
     [[maybe_unused]] platform::sdl::video_profiling::FrameProfiler* profiler_;
     std::unique_ptr<extremis::render_detail::StaticRayGrid> rayGrid_;
+#ifdef EXTREMIS_VORTEX_GPU
+    std::unique_ptr<extremis::render_detail::GpuView> gpu_;
+#endif
     platform::sdl::FrameTexture uploadTexture_;
     platform::sdl::FrameTexture pickupTexture_;
     std::vector<std::uint32_t> pixels_;
@@ -82,6 +97,7 @@ private:
     std::vector<std::uint32_t> mapBackground_;
     bool showingMap_ = false, frameReady_ = false;
     int width_ = 0, height_ = 0;
+    bool residentFrame_=false;
     bool withHud_ = false;
     bool nativeComposed_ = false; // Native device output vs integer DOS scaling.
     std::unique_ptr<vortex::first_person::RenderWorkers> renderWorkers_;

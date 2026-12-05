@@ -25,8 +25,8 @@ using app::menu_detail::submenuRight;
 
 constexpr std::array<std::string_view,4> mainLabels{{"NEW GAME","LOAD GAME","OPTIONS","EXIT"}};
 constexpr std::array<std::string_view,5> inGameLabels{{"BACK TO GAME","NEW GAME","LOAD GAME","OPTIONS","EXIT"}};
-constexpr std::array<std::string_view,6> optionsLabels{{
-    "options.video","options.audio","options.controls","options.language","options.gameplay","options.back"
+constexpr std::array<std::string_view,7> optionsLabels{{
+    "options.video","options.audio","options.controls","options.language","options.gameplay","options.graphics","options.back"
 }};
 constexpr std::array<std::string_view,4> aspectValues{{"4:3","16:9","21:9","AUTO"}};
 constexpr std::array<std::string_view,3> languageLabels{{"ENGLISH","ESPAÑOL","FRANÇAIS"}};
@@ -123,7 +123,7 @@ unsigned PortMenuState::rowCount() const
     switch(page_) {
     case PortMenuPage::Main: return inGame_?5:4;
     case PortMenuPage::Options: return unsigned(optionsLabels.size());
-    case PortMenuPage::Video: return 7;
+    case PortMenuPage::Video: case PortMenuPage::Graphics: return 5;
     case PortMenuPage::Audio: case PortMenuPage::Controls: case PortMenuPage::Gameplay: return 2;
     case PortMenuPage::Language: return 4;
     case PortMenuPage::Password: return 3;
@@ -136,6 +136,7 @@ const char* PortMenuState::pageTitle() const
     switch(page_) {
     case PortMenuPage::Options: return localization::byEnglish("OPTIONS",settings_.language).data();
     case PortMenuPage::Video: return localization::byEnglish("VIDEO",settings_.language).data();
+    case PortMenuPage::Graphics: return localization::byId("options.graphics",settings_.language).data();
     case PortMenuPage::Audio: return localization::byEnglish("AUDIO",settings_.language).data();
     case PortMenuPage::Controls: return localization::byEnglish("CONTROLS",settings_.language).data();
     case PortMenuPage::Gameplay: return localization::byId("options.gameplay",settings_.language).data();
@@ -163,14 +164,25 @@ std::string PortMenuState::label(unsigned row) const
                 (resolution_==0 ? " (ORIGINAL)" :
                  (selectedVideoMode() && selectedVideoMode()->nativeMax ? " (MAX)":""));
         }
-        case 2: return std::string(localization::byId("options.fisheye",settings_.language))+" : "+(video.fisheyeEnabled?std::string(localization::byId("options.on",settings_.language)):std::string(localization::byId("options.off",settings_.language)));
-        case 3: return std::string(localization::byId("options.floor_ceiling",settings_.language))+" : "+(video.floorAndCeiling?std::string(localization::byId("options.on",settings_.language)):std::string(localization::byId("options.off",settings_.language)));
-        case 4: return std::string(localization::byId("options.colored_lights",settings_.language))+" : "+(video.coloredLights?std::string(localization::byId("options.on",settings_.language)):std::string(localization::byId("options.off",settings_.language)));
-        case 5:
+        case 3:
             if (!vsyncInterval_) return "VSYNC : "+std::string(localization::byId("options.unavailable",settings_.language));
             return "VSYNC : "+std::string(localization::byId(*vsyncInterval_ == SDL_RENDERER_VSYNC_DISABLED?"options.off":"options.on",settings_.language));
+        case 2: {
+            const auto backend=settings_.backend;
+            const auto value=backend==platform::sdl::RenderBackend::CPU?"VORTEX CPU":
+                backend==platform::sdl::RenderBackend::GPU?"VORTEX GPU":localization::byId("options.automatic",settings_.language);
+            return std::string(localization::byId("options.renderer",settings_.language))+" : "+std::string(value);
+        }
         default: return std::string(localization::byId("options.back",settings_.language));
         }
+    }
+    case PortMenuPage::Graphics: {
+        const auto& v=settings_.render.preferences;
+        const std::string_view names[]{"options.fisheye","options.floor_ceiling","options.colored_lights","options.enhanced_gore"};
+        const bool values[]{v.fisheyeEnabled,v.floorAndCeiling,v.coloredLights,v.enhancedGore};
+        if(row==4) return std::string(localization::byId("options.back",settings_.language));
+        return std::string(localization::byId(names[row],settings_.language))+" : "+
+               std::string(localization::byId(values[row]?"options.on":"options.off",settings_.language));
     }
     case PortMenuPage::Audio:
         return row==0?std::string(localization::byId("options.master_volume",settings_.language))+" : "+std::to_string(settings_.masterVolume):std::string(localization::byId("options.back",settings_.language));
@@ -209,10 +221,10 @@ void PortMenuState::changeValue(int delta)
             resolution_=unsigned((int(resolution_)+delta+choices)%choices);
             break;
         }
-        case 2: video.fisheyeEnabled=!video.fisheyeEnabled; break;
-        case 3: video.floorAndCeiling=!video.floorAndCeiling; break;
-        case 4: video.coloredLights=!video.coloredLights; break;
-        case 5:
+        case 2:
+            settings_.backend=static_cast<platform::sdl::RenderBackend>((int(settings_.backend)+delta+3)%3);
+            break;
+        case 3:
             refreshVSync();
             if (vsyncInterval_) {
                 const int requested = *vsyncInterval_ == SDL_RENDERER_VSYNC_DISABLED
@@ -224,6 +236,14 @@ void PortMenuState::changeValue(int delta)
                 if (!vsyncChangeFailed_) settings_.vsync = requested != SDL_RENDERER_VSYNC_DISABLED;
             }
             break;
+        }
+        break;
+    case PortMenuPage::Graphics:
+        switch(selection_) {
+        case 0: video.fisheyeEnabled=!video.fisheyeEnabled; break;
+        case 1: video.floorAndCeiling=!video.floorAndCeiling; break;
+        case 2: video.coloredLights=!video.coloredLights; break;
+        case 3: video.enhancedGore=!video.enhancedGore; break;
         }
         break;
     case PortMenuPage::Audio:
@@ -269,8 +289,8 @@ PortMenuChoice PortMenuState::activate()
             }
         }
         break;
-    case PortMenuPage::Video:
-        if(selection_==6) back(); else changeValue(1);
+    case PortMenuPage::Video: case PortMenuPage::Graphics:
+        if(selection_==4) back(); else changeValue(1);
         break;
     case PortMenuPage::Audio: case PortMenuPage::Controls: case PortMenuPage::Gameplay:
         if(selection_==1) back(); else changeValue(1);
@@ -450,8 +470,7 @@ namespace app::menu_detail {
 
 float rowTop(unsigned row,unsigned count,bool submenu)
 {
-    // Seven VIDEO rows fit above the status line; all other pages are unchanged.
-    if (submenu && count==7) return 88.f+float(row)*38.f;
+    if (submenu && count==7) return 87.f+float(row)*38.f;
     if (submenu)
         return submenuFirstRow+(5.f-float(count))*submenuRowSpacing*.5f+
                float(row)*submenuRowSpacing;

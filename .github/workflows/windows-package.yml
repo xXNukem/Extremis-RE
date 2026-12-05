@@ -20,18 +20,18 @@ jobs:
           path: |
             vcpkg/downloads
             vcpkg-binary-cache
-          key: vcpkg-windows-x64-${{ hashFiles('vcpkg/versions/baseline.json', 'vcpkg/ports/sdl3/vcpkg.json') }}
+          key: vcpkg-windows-x64-${{ hashFiles('vcpkg/versions/baseline.json', 'vcpkg/ports/sdl3/vcpkg.json', 'vcpkg/ports/directx-dxc/vcpkg.json') }}
           restore-keys: vcpkg-windows-x64-
-      - name: Install SDL3
+      - name: Install SDL3 and DXC
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force vcpkg-binary-cache | Out-Null
           $env:VCPKG_DEFAULT_BINARY_CACHE = "${{ github.workspace }}/vcpkg-binary-cache"
           .\vcpkg\bootstrap-vcpkg.bat -disableMetrics
-          .\vcpkg\vcpkg.exe install sdl3:x64-windows
+          .\vcpkg\vcpkg.exe install sdl3:x64-windows directx-dxc:x64-windows
       - name: Configure
         shell: pwsh
-        run: cmake -S . -B build/package-windows -G "Visual Studio 17 2022" -A x64 -DCMAKE_TOOLCHAIN_FILE="${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake" -DBUILD_TESTING=ON
+        run: cmake -S . -B build/package-windows -G "Visual Studio 17 2022" -A x64 -DCMAKE_TOOLCHAIN_FILE="${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake" -DBUILD_TESTING=ON -DVORTEX_ENABLE_GPU=ON -DVORTEX_DXC="${{ github.workspace }}/vcpkg/installed/x64-windows/tools/directx-dxc/dxc.exe"
       - name: Build Release
         run: cmake --build build/package-windows --config Release --parallel 4
       - name: CTest

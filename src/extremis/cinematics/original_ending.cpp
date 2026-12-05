@@ -99,6 +99,7 @@ void Presentation::colors(bool blend,bool gold) {
         }
         return (rgb<<8)|255;
     };
+    if(scene_==Scene::Gold) entryTint_=amount_;
     if(scene_==Scene::Gold && !entryPixels_.empty()) {
         for(unsigned i=0;i<64000;++i) pixels_[i]=convert(entryPixels_[i]);
         return;

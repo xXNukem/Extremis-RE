@@ -1,3 +1,4 @@
+#include "platform/sdl/video/backend_renderer.h"
 #include <cstddef>
 #include <array>
 #include <cstdint>
@@ -19,6 +20,8 @@
 #include <stdexcept>
 #include <string>
 
+#include "level_presentation_validation.h"
+
 namespace {
 using namespace extremis::render_detail;
 namespace profiling = platform::sdl::video_profiling;
@@ -33,7 +36,7 @@ void require(bool ok)
 void printPercentiles(std::vector<double> samples)
 {
     std::sort(samples.begin(), samples.end());
-    for (double p : {0.50, 0.95})
+    for (double p : {0.50, 0.95, 0.99})
         std::cout << ',' << samples[std::size_t(std::ceil(p * samples.size())) - 1];
 }
 
@@ -81,10 +84,11 @@ void measure(SDL_Renderer* renderer, const game_lab::Level& level, const Camera&
              const std::vector<doors::Door>& doors, const wall_textures::Bank& walls,
              const wall_textures::PlaneBank* planes, const sprites::Scene& objects,
              const enemies::System& enemies, const hud::Renderer& hud, const VideoRenderSettings& settings,
-             const std::string& preset, const char* view, int frames, bool profile)
+             const std::string& preset, const char* view, int frames, bool profile,extremis::PaletteTint tint={})
 {
     profiling::FrameProfiler profiler;
     FirstPersonRenderer firstPerson(renderer, &settings, profile ? &profiler : nullptr);
+    firstPerson.enableRenderWorkers();
     firstPerson.setRaycastLevel(level);
     int width=0, height=0, sync=0;
     require(SDL_GetRenderOutputSize(renderer,&width,&height) && SDL_GetRenderVSync(renderer,&sync));
@@ -100,7 +104,8 @@ void measure(SDL_Renderer* renderer, const game_lab::Level& level, const Camera&
         const auto start=SDL_GetTicksNS();
         require(SDL_SetRenderDrawColor(renderer,0,0,0,255) && SDL_RenderClear(renderer));
         require(firstPerson.draw(level,camera,nullptr,&walls,&doors,planes,&objects,&hud,{},
-                                 nullptr,nullptr,nullptr,&enemies.scene(),&enemies.effects().objects()));
+                                 nullptr,nullptr,nullptr,&enemies.scene(),&enemies.effects().objects(),nullptr,nullptr,tint,nullptr,
+                                 &enemies.goreDecals(),&enemies.goreVisuals()));
         const auto queued=SDL_GetTicksNS();
         require(SDL_RenderPresent(renderer));
         const auto presented=SDL_GetTicksNS();
@@ -111,6 +116,38 @@ void measure(SDL_Renderer* renderer, const game_lab::Level& level, const Camera&
         if (profile)
             for (std::size_t stage=0; stage<stages.size(); ++stage)
                 samples[3+stage].push_back(profiler.frameSamplesNs()[stages[stage]]*1e-6);
+    }
+
+    if(SDL_getenv("EXTREMIS_COMPARE_GPU")) {
+        auto capture=[&](FirstPersonRenderer& presenter) {
+            require(SDL_SetRenderDrawColor(renderer,0,0,0,255) && SDL_RenderClear(renderer));
+            require(presenter.draw(level,camera,nullptr,&walls,&doors,planes,&objects,&hud,{},
+                                 nullptr,nullptr,nullptr,&enemies.scene(),&enemies.effects().objects(),nullptr,nullptr,tint,nullptr,
+                                 &enemies.goreDecals(),&enemies.goreVisuals()));
+            SDL_Surface* read=SDL_RenderReadPixels(renderer,nullptr);
+            require(read!=nullptr);
+            auto* rgba=SDL_ConvertSurface(read,SDL_PIXELFORMAT_RGBA32);
+            SDL_DestroySurface(read);
+            require(rgba!=nullptr);
+            return rgba;
+        };
+        FirstPersonRenderer cpu(renderer,&settings);
+        auto* expected=capture(cpu);
+        auto* actual=capture(firstPerson);
+        size_t differences=0;
+        for(int y=0;y<actual->h;++y) for(int x=0;x<actual->w;++x) {
+            auto* a=static_cast<Uint8*>(actual->pixels)+y*actual->pitch+x*4;
+            auto* b=static_cast<Uint8*>(expected->pixels)+y*expected->pitch+x*4;
+            differences+=SDL_memcmp(a,b,3)!=0;
+        }
+        std::cerr<<"COMPARE "<<preset<<" "<<view<<" "<<bool(planes)<<" "<<settings.preferences.fisheyeEnabled
+                 <<" differences="<<differences<<"/"<<actual->w*actual->h<<"\n";
+        if(differences && SDL_getenv("EXTREMIS_CAPTURE_DIR")) {
+            auto base=std::filesystem::path(SDL_getenv("EXTREMIS_CAPTURE_DIR"))/(preset+"-"+view+"-"+std::to_string(bool(planes))+"-"+std::to_string(settings.preferences.fisheyeEnabled));
+            SDL_SaveBMP(expected,(base.string()+"-cpu.bmp").c_str());
+            SDL_SaveBMP(actual,(base.string()+"-gpu.bmp").c_str());
+        }
+        SDL_DestroySurface(actual);SDL_DestroySurface(expected);
     }
 
     // Inspect candidates outside the timed presentation loop.
@@ -146,7 +183,7 @@ void measure(SDL_Renderer* renderer, const game_lab::Level& level, const Camera&
 int main(int argc,char** argv)
 {
     if (argc!=7) {
-        std::cerr << "Usage: level_render_benchmark GAME.LAB software|window|fullscreen LEVEL FRAMES REPEATS throughput|profile|sync\n";
+        std::cerr << "Usage: level_render_benchmark GAME.LAB software|window|fullscreen LEVEL FRAMES REPEATS throughput|profile|sync|integration|presentation|audit\n";
         return 1;
     }
     try {
@@ -155,10 +192,10 @@ int main(int argc,char** argv)
         const bool windowed=fullscreen || target=="window";
         const int zone=std::stoi(argv[3])-1, frames=std::stoi(argv[4]), repeats=std::stoi(argv[5]);
         const std::string mode=argv[6];
-        if ((zone!=0 && zone!=22) || frames<1 || repeats<1)
-            throw std::runtime_error("Use level 1 or 23 and positive frame and repeat counts");
+        if ((zone<0 || zone>=30) || frames<1 || repeats<1)
+            throw std::runtime_error("Use a level from 1 to 30 and positive frame and repeat counts");
         if ((!windowed && target!="software") ||
-            (mode!="profile" && mode!="throughput" && mode!="sync"))
+            (mode!="profile" && mode!="throughput" && mode!="sync" && mode!="integration" && mode!="presentation" && mode!="audit"))
             throw std::runtime_error("Unknown benchmark target or measurement mode");
         const bool profile=mode=="profile";
 #ifndef EXTREMIS_DEBUG_MENU
@@ -170,7 +207,7 @@ int main(int argc,char** argv)
         if (windowed) require(window!=nullptr);
         auto* surface=windowed?nullptr:SDL_CreateSurface(1920,1080,SDL_PIXELFORMAT_RGBA8888);
         if (!windowed) require(surface!=nullptr);
-        auto* renderer=windowed?SDL_CreateRenderer(window,nullptr):SDL_CreateSoftwareRenderer(surface);
+        auto* renderer=windowed?platform::sdl::createBackendRenderer(window):SDL_CreateSoftwareRenderer(surface);
         require(renderer!=nullptr);
         int defaultSync=0;
         require(SDL_GetRenderVSync(renderer,&defaultSync));
@@ -206,7 +243,7 @@ int main(int argc,char** argv)
         enemies::System enemies;
         enemies.load(level,directory);
         std::cerr << "Camera " << camera.x << ',' << camera.y << ',' << camera.angle << '\n';
-        const auto open=mode=="sync"?camera:openView(level,doors);
+        const auto open=(mode=="sync" || mode=="integration" || mode=="presentation" || mode=="audit")?camera:openView(level,doors);
         std::cerr << "Open camera " << open.x << ',' << open.y << ',' << open.angle
                   << " sector=" << open.sector.value_or(0) << '\n';
         if (profile) {
@@ -234,12 +271,50 @@ int main(int argc,char** argv)
         }
         std::cout << std::fixed << std::setprecision(4)
                   << "level,preset,world_w,world_h,view,planes,fisheye,vsync,static,dynamic,static_candidates_per_ray,grid,grid_bytes,"
-                     "wall_distance_p50,objects,enemies,enemy_sprites,queue_p50,queue_p95,present_p50,present_p95,total_p50,total_p95";
-        if (profile) std::cout << ",geometry_p50,geometry_p95,ray_p50,ray_p95,wall_p50,wall_p95,planes_p50,planes_p95,sprite_fish_p50,"
-                                  "sprite_fish_p95,hud_p50,hud_p95,compose_p50,compose_p95,upload_queue_p50,upload_queue_p95";
+                     "wall_distance_p50,objects,enemies,enemy_sprites,queue_p50,queue_p95,queue_p99,present_p50,present_p95,present_p99,total_p50,total_p95,total_p99";
+        if (profile) std::cout << ",geometry_p50,geometry_p95,geometry_p99,ray_p50,ray_p95,ray_p99,wall_p50,wall_p95,wall_p99,planes_p50,planes_p95,planes_p99,sprite_fish_p50,"
+                                  "sprite_fish_p95,sprite_fish_p99,hud_p50,hud_p95,hud_p99,compose_p50,compose_p95,compose_p99,upload_queue_p50,upload_queue_p95,upload_queue_p99";
         std::cout << '\n';
         VideoRenderSettings settings;
-        if (mode=="sync") {
+        if(mode=="audit") {
+            if(!doors.empty()) level.connectionStates.at(doors.front().stateIndex)=doors::dos::opening|30;
+            settings.preferences.fisheyeEnabled=true;
+            measure(renderer,level,camera,doors,walls,&planes,objects,enemies,hud,settings,"audit","arrival",frames,false);
+        } else if(mode=="presentation") {
+            require(verifyLevelPresentation(renderer,level,camera,doors,walls,objects,enemies,hud,directory));
+        } else if (mode=="integration") {
+            require(SDL_SetRenderVSync(renderer,0));
+            enemies.setEnhancedGore(true);
+            auto world=collision::staticWorld(level);
+            player::Vitals vitals;
+            if(zone==17) {
+                // Place the camera near a real actor, in its sector, and face it.
+                const auto actor=enemies.scene().objects.front();
+                camera.x=actor.x;camera.y=actor.y-150;camera.angle=pi/2;
+                camera.sector=enemies.records()[enemies.sceneRecordIds().front()].sector;
+            }
+            for(int stage=0;stage<3;++stage) {
+                if(stage) {
+                    const unsigned ticks=stage==1?240:180;
+                    for(unsigned tick=0;tick<ticks;++tick) {
+                        if(stage==1 && tick%4==0 && !enemies.sceneRecordIds().empty())
+                            enemies.hit(enemies.sceneRecordIds()[(tick/12)%enemies.sceneRecordIds().size()],2,camera.angle);
+                        enemies.update(level,camera,world,vitals,1./60.,true,{},{},doors,&objects);
+                    }
+                }
+                std::cerr<<"STATE "<<stage<<" decals="<<enemies.goreDecals().size()<<" particles="<<enemies.goreVisuals().instances().size()<<'\n';
+                for(auto size:{SDL_Point{320,200},SDL_Point{1920,1080},SDL_Point{maxW,maxH}}) {
+                    settings.preferences.aspectChoice=size.x==320?0:3;
+                    settings.mode={1,size.x!=320,size.x,size.y,{size.x,size.y}};
+                    for(bool fish:{false,true}) {
+                        settings.preferences.fisheyeEnabled=fish;
+                        measure(renderer,level,camera,doors,walls,&planes,objects,enemies,hud,settings,
+                           std::to_string(size.x)+"x"+std::to_string(size.y),stage==0?"clean":stage==1?"impact":"settled",
+                           frames,false,stage==1?extremis::PaletteTint{23,{63,0,0},false}:extremis::PaletteTint{0,{},stage==2});
+                    }
+                }
+            }
+        } else if (mode=="sync") {
             settings.preferences.aspectChoice=0;
             for (int i=0;i<repeats;++i) for (int interval:{defaultSync,1,0}) {
                 require(SDL_SetRenderVSync(renderer,interval));

@@ -7,6 +7,7 @@
 #include <SDL3/SDL.h>
 
 #include "extremis/render/first_person/presentation/first_person_view.h"
+#include "vortex/render/first_person/decals/decal_material.h"
 #include "platform/sdl/input/player_input.h"
 #include "app/diagnostics/debug_menu.h"
 #ifdef EXTREMIS_DEBUG_MENU
@@ -28,20 +29,26 @@
 #include <utility>
 
 namespace app {
-void AppSession::run(SDL_Window* window, SDL_Renderer* renderer, const LaunchOptions& options,
+void AppSession::run(SDL_Window* window, SDL_Renderer*& renderer, const LaunchOptions& options,
     const std::filesystem::path& dataDirectory, UserSettings& settings, const std::filesystem::path& settingsPath, int& exitCode,
     const continuation::Checkpoint* checkpoint)
 {
 #ifdef EXTREMIS_DEBUG_MENU
     platform::sdl::video_profiling::FrameProfiler profiler;
-    FirstPersonRenderer firstPerson(renderer,&settings.render,&profiler);
-#else
-    FirstPersonRenderer firstPerson(renderer,&settings.render);
 #endif
-    if (data) {
-        firstPerson.enableRenderWorkers();
-        firstPerson.setRaycastLevel(data->level);
-    }
+    std::optional<FirstPersonRenderer> view;
+    const auto buildView=[&] {
+        view.emplace(renderer,&settings.render
+#ifdef EXTREMIS_DEBUG_MENU
+            ,&profiler
+#endif
+        );
+        if (data) {
+            view->enableRenderWorkers();
+            view->setRaycastLevel(data->level);
+        }
+    };
+    buildView();
     game_lab::Level emptyLevel;
     DoorControl doorControl(collisionWorld, levelDoors, data ? data->level : emptyLevel);
     PlayerInput playerInput(window, doorControl);
@@ -69,6 +76,11 @@ void AppSession::run(SDL_Window* window, SDL_Renderer* renderer, const LaunchOpt
     bool showPolygons = false;
     bool show3D = camera.has_value();
     const bool traceSurge=SDL_getenv("EXTREMIS_SURGE_TRACE")!=nullptr;
+    const char* goreFlag=SDL_getenv("EXTREMIS_ENHANCED_GORE");
+    bool goreMasksPrepared=false;
+    if (data && settings.render.preferences.effectiveGore(goreFlag)) {
+        vortex::decals::warmupMasks(); goreMasksPrepared=true;
+    }
     bool lastSurgeActive=false;
     Uint64 previousTicks = SDL_GetTicks();
 #ifdef EXTREMIS_DEBUG_MENU
@@ -88,7 +100,7 @@ void AppSession::run(SDL_Window* window, SDL_Renderer* renderer, const LaunchOpt
         profiler.beginFrame();
 #endif
         if (pendingDisclosure) {
-            if (!presentFrame(renderer,firstPerson,survival.hudState(),enemySystem?&*enemySystem:nullptr,
+            if (!presentFrame(renderer,*view,survival.hudState(),enemySystem?&*enemySystem:nullptr,
                               show3D,showPolygons,true,{}
 #ifdef EXTREMIS_DEBUG_MENU
                               ,debugMenu,fps.value(),profiler
@@ -135,14 +147,14 @@ void AppSession::run(SDL_Window* window, SDL_Renderer* renderer, const LaunchOpt
             events.checkpoint=std::exchange(checkpoint,nullptr);
             events.restartRequested=true;
         } else if (terminalMenu) {
-            openMenu(window,renderer,dataDirectory,settings,settingsPath,exitCode,previousTicks,playerInput,gameAudio,false,events);
+            openMenu(window,renderer,view,dataDirectory,settings,settingsPath,exitCode,previousTicks,playerInput,gameAudio,false,events);
             terminalMenu=false;
 #ifdef EXTREMIS_DEBUG_MENU
             profiler.reset();
             fps.resetInterval();
 #endif
         } else if (!shuttleTravel) {
-            events=pollEvents(window,renderer,options,dataDirectory,settings,settingsPath,exitCode,previousTicks,
+            events=pollEvents(window,renderer,view,options,dataDirectory,settings,settingsPath,exitCode,previousTicks,
                 playerInput,gameAudio,doorControl,deathPresentation ? &*deathPresentation : nullptr,
                 victory,show3D,events
 #ifdef EXTREMIS_DEBUG_MENU
@@ -159,11 +171,12 @@ void AppSession::run(SDL_Window* window, SDL_Renderer* renderer, const LaunchOpt
             break;
         }
 
+        if (!view) buildView();
         const Uint64 ticks = SDL_GetTicks();
         const double elapsedSeconds = double(ticks - previousTicks) / 1000.0;
         previousTicks = ticks;
         if (deathPresentation && deathPresentation->active() && !restartRequested) {
-            const auto death=advanceDeathPresentation(window,renderer,firstPerson,*deathPresentation,
+            const auto death=advanceDeathPresentation(window,renderer,*view,*deathPresentation,
                 gameAudio,playerInput,doorControl,victory,elapsedSeconds,events.deathKey);
             if (death==DeathFrame::Error) { exitCode=1; break; }
             if (death==DeathFrame::Finished) terminalMenu=true;
@@ -208,7 +221,7 @@ void AppSession::run(SDL_Window* window, SDL_Renderer* renderer, const LaunchOpt
         }
         if (travel) {
             transferLevel(window, renderer, options, *travel, restartRequested, arrivingByShuttle,
-                running, firstPerson, doorControl, playerInput, gameAudio,
+                running, *view, doorControl, playerInput, gameAudio,
                 deathPresentation ? &*deathPresentation : nullptr, victory,events.checkpoint
 #ifdef EXTREMIS_DEBUG_MENU
                 , debugMenu
@@ -247,6 +260,15 @@ void AppSession::run(SDL_Window* window, SDL_Renderer* renderer, const LaunchOpt
             break;
         }
 
+        if (enemySystem) {
+            const bool enabled=settings.render.preferences.effectiveGore(goreFlag);
+            if (enabled && !goreMasksPrepared) {
+                vortex::decals::warmupMasks(); goreMasksPrepared=true;
+            }
+            // The simulation is about to delete world paint. Visibility never invalidates it.
+            if (!enabled && !enemySystem->goreDecals().empty()) view->clearSurfacePaint();
+            enemySystem->setEnhancedGore(enabled);
+        }
         const bool doorReady=doorControl.beginFrame(simulationActive && survival.alive() && playerInput.fireReady());
         const auto gameplayTicks=doorReady?doorControl.gameplayTicks():std::uint16_t(0);
         if (doorReady && activeEnemies && camera && data)
@@ -269,7 +291,7 @@ void AppSession::run(SDL_Window* window, SDL_Renderer* renderer, const LaunchOpt
             doorControl.requestEnemyDoors(activeEnemies->doorRequestCandidates(),*camera);
         if(activeEnemies && activeEnemies->terminalDefeated()) {
             const auto result=victory.update(true,[&]() {
-                return playVictory(window,renderer,options.labPath,firstPerson,
+                return playVictory(window,renderer,options.labPath,*view,
                     gameAudio,playerInput,doorControl,*activeEnemies);
             },[&]() { terminalMenu=true; });
             previousTicks=SDL_GetTicks();
@@ -316,7 +338,7 @@ void AppSession::run(SDL_Window* window, SDL_Renderer* renderer, const LaunchOpt
         if(simulationActive && survival.alive() && !items.busy() && data && camera &&
            communication::trigger(data->level,camera->sector.value_or(~0u))) {
             const auto result=playCommunication(window,renderer,options.labPath,
-                firstPerson,gameAudio,playerInput,doorControl,previousTicks);
+                *view,gameAudio,playerInput,doorControl,previousTicks);
             if(result!=StartupCreditsResult::Continue) {
                 if(result==StartupCreditsResult::Error) exitCode=1;
                 break;
@@ -334,7 +356,7 @@ void AppSession::run(SDL_Window* window, SDL_Renderer* renderer, const LaunchOpt
             }
             continue;
         }
-        const auto death=beginDeathPresentation(renderer,options.labPath,firstPerson,
+        const auto death=beginDeathPresentation(renderer,options.labPath,*view,
             deathPresentation ? &*deathPresentation : nullptr,gameAudio,playerInput,doorControl);
         if (death==DeathFrame::Error) { exitCode=1; break; }
         if (death==DeathFrame::Finished) terminalMenu=true;
@@ -364,7 +386,10 @@ void AppSession::run(SDL_Window* window, SDL_Renderer* renderer, const LaunchOpt
                                       data ? unsigned(data->level.sectors.size()) : 0u;
         gameAudio.update(data ? data->level : emptyLevel, levelDoors, playerInput.footsteps(),doorReady,listenerSector);
         doorControl.resetCounter(); // Separate from the earlier read; rendering belongs to the next interval.
-        if (!presentFrame(renderer,firstPerson,hudState,activeEnemies,
+        // Resolve moving decals after the DOS door state has advanced,
+        // even on frames without an enemy simulation tick.
+        if (activeEnemies && data) activeEnemies->syncGoreSurfaces(data->level,levelDoors);
+        if (!presentFrame(renderer,*view,hudState,activeEnemies,
                           show3D,showPolygons,modalBlocked,extremis::ambientTint(lamp,powerSurge.tint(),
                               survival.inventory().batteryMode()==player::BatteryMode::Optics)
 #ifdef EXTREMIS_DEBUG_MENU

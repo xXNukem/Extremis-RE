@@ -27,6 +27,7 @@ public:
     DeathCause cause() const;
     void advance(double seconds, bool keyPressed=false, bool keyHeld=false);
     Stage stage() const;
+    unsigned tintPercent() const { return cause_==DeathCause::Oxygen?75+step_:step_*4; }
     bool active() const;
     bool takeSoundStart();
     bool takeSoundStop();

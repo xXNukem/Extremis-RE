@@ -76,8 +76,10 @@ StartupCreditsResult AppSession::playVictory(SDL_Window* window, SDL_Renderer* r
     doorControl.beginFrame(false);
     mapSession=original_map::Session{};
     original_ending::EntryImage entry;
-    entry.rgba=firstPerson.frame();
+    std::function<bool(unsigned)> drawEntry;
+    if(firstPerson.hasResidentFrame()) drawEntry=[&](unsigned amount) { return firstPerson.drawResidentEntry({amount,{63,48,0}},0,true); };
+    else entry.rgba=firstPerson.frame();
     return showOriginalEnding(window,renderer,
-        std::filesystem::u8path(labPath).parent_path()/"DATA",std::move(entry),gameAudio.outputGain());
+        std::filesystem::u8path(labPath).parent_path()/"DATA",std::move(entry),gameAudio.outputGain(),std::move(drawEntry));
 }
 }

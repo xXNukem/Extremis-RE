@@ -18,9 +18,11 @@ public:
     static constexpr unsigned automaticResolution=0;
 
     explicit PortMenuState(bool inGame, UserSettings& settings, SDL_Renderer* renderer = nullptr);
+    void setRenderer(SDL_Renderer* renderer) { renderer_=renderer; }
     unsigned selection() const;
     PortMenuPage page() const;
     UserLanguage language() const { return settings_.language; }
+    const char* activeApi() const { return platform::sdl::activeGpuApi(renderer_); }
     unsigned rowCount() const;
     std::string label(unsigned row) const;
     const char* pageTitle() const;

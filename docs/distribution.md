@@ -32,16 +32,16 @@ que EXTREMIS.EXE esté en la misma carpeta y que los archivos originales
 no estén dañados. No cambies los nombres de los archivos.
 
 Validación de Windows: el workflow `.github/workflows/windows-package.yml`
-compila en `windows-latest`, ejecuta CTest y publica
+compila en `windows-2022`, ejecuta CTest y publica
 `Extremis-RE-Windows.zip` como artefacto. La prueba nativa y la
 comprobación visual del icono siguen pendientes hasta ejecutar el workflow.
 
 Construcción de paquetes desde el código fuente
 -----------------------------------------------
 
-macOS (con SDL3 y CMake instalados):
+macOS requiere CMake 3.21 o posterior, SDL 3.4 o posterior y las herramientas de desarrollo de Apple.
 
-    cmake -S . -B build/package-macos -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DEXTREMIS_MACOS_BUNDLE=ON
+    cmake -S . -B build/package-macos -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DEXTREMIS_MACOS_BUNDLE=ON -DVORTEX_ENABLE_GPU=ON
     cmake --build build/package-macos --target InExtremisPort
     cpack --config build/package-macos/CPackConfig.cmake -B build/package-macos
 
@@ -49,12 +49,16 @@ El resultado es build/package-macos/Extremis-RE-macOS.zip. Incluye
 EXTREMIS-RE.app, SDL3 dentro del paquete y README.txt. La firma es
 local (ad hoc); falta la firma de distribución y notarización de Apple.
 
-Windows, desde una consola de desarrollo con SDL3 y CMake instalados:
+En Windows, usa PowerShell, Visual Studio 2022 con C++, CMake 3.21 o posterior y vcpkg inicializado. Estos comandos usan VCPKG_ROOT para localizar vcpkg, SDL 3.4 o posterior y el compilador DXC x64.
 
-    cmake -S . -B build/package-windows -DBUILD_TESTING=OFF
+    & "$env:VCPKG_ROOT/vcpkg.exe" install sdl3:x64-windows directx-dxc:x64-windows
+
+    cmake -S . -B build/package-windows -G "Visual Studio 17 2022" -A x64 -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVORTEX_DXC="$env:VCPKG_ROOT/installed/x64-windows/tools/directx-dxc/dxc.exe" -DBUILD_TESTING=OFF -DVORTEX_ENABLE_GPU=ON
     cmake --build build/package-windows --config Release --target InExtremisPort
     cpack --config build/package-windows/CPackConfig.cmake -C Release -B build/package-windows
 
 El ZIP previsto incluye EXTREMIS-RE.exe, SDL3.dll y README.txt.
 Esta ruta de compilación y su arranque todavía requieren una prueba
 nativa en Windows.
+
+Los paquetes oficiales incluyen Vortex GPU y Vortex CPU. Automatic intenta iniciar la GPU y recurre a CPU si la inicialización falla. En Windows, la función pública `vortex_embed_shader` de Vortex compila los shaders con DXC a DXIL y SPIR-V y los incorpora al binario. En macOS incorpora el código Metal. Para una distribución exclusivamente CPU, configura otro directorio de compilación con `-DVORTEX_ENABLE_GPU=OFF`; en Windows basta instalar SDL y omitir `-DVORTEX_DXC`.

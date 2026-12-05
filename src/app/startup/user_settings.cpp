@@ -57,6 +57,8 @@ UserSettings loadUserSettings(const std::filesystem::path& path,
         if (parsed.ec != std::errc{} || parsed.ptr != end) continue;
 
         if (key == "aspect" && value <= 3) video.aspectChoice = value;
+        else if (key=="render_backend" && value<=unsigned(platform::sdl::RenderBackend::GPU))
+            settings.backend=static_cast<platform::sdl::RenderBackend>(value);
         else if (key == "resolution" && value <= maxDosResolutionScale) {
             mode.nativeMax = value == 0;
             mode.renderScale = mode.nativeMax ? 1 : static_cast<int>(value);
@@ -64,6 +66,7 @@ UserSettings loadUserSettings(const std::filesystem::path& path,
         else if (key == "fisheye" && value <= 1) video.fisheyeEnabled = value != 0;
         else if (key == "floor_and_ceiling" && value <= 1) video.floorAndCeiling = value != 0;
         else if (key == "colored_lights" && value <= 1) video.coloredLights = value != 0;
+        else if (key == "enhanced_gore" && value <= 1) video.enhancedGore = value != 0;
         else if (key == "vsync" && value <= 1) settings.vsync = value != 0;
         else if (key == "master_volume" && value <= 100) settings.masterVolume = value;
         else if (key == "classic_controls" && value <= 1) settings.classicControls = value != 0;
@@ -88,10 +91,12 @@ bool saveUserSettings(const std::filesystem::path& path, const UserSettings& set
     const auto& mode = settings.render.mode;
     std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
     output << "aspect=" << video.aspectChoice << '\n'
+           << "render_backend=" << unsigned(settings.backend) << '\n'
            << "resolution=" << (mode.nativeMax ? 0 : mode.renderScale) << '\n'
            << "fisheye=" << video.fisheyeEnabled << '\n'
            << "floor_and_ceiling=" << video.floorAndCeiling << '\n'
            << "colored_lights=" << video.coloredLights << '\n'
+           << "enhanced_gore=" << video.enhancedGore << '\n'
            << "vsync=" << settings.vsync << '\n'
            << "master_volume=" << settings.masterVolume << '\n'
            << "classic_controls=" << settings.classicControls << '\n'

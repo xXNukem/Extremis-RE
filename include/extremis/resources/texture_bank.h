@@ -18,6 +18,7 @@ std::array<Rgb, 256> loadPalette(const std::filesystem::path& path);
 
 struct Bank {
     std::vector<Texture> textures;
+    std::uint64_t revision{};
 };
 
 inline constexpr double solRepeatPeriod = 400.0;

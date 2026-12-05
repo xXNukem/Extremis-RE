@@ -140,7 +140,8 @@ void WeaponFire::advanceProjectiles(const Camera& camera, const collision::World
         if (enemyImpact) {
             const auto index=enemyImpact->enemy;
             const unsigned before=trace::mode ? enemies->records()[index].health : 0;
-            enemies->hit(index,p.weapon,p.angle);
+            enemies->hit(index,p.weapon,p.angle,
+                vortex::effects::Vec3{p.x,p.y,p.launchHeight});
             if (trace::mode)
                 trace::event("damage", "slot=%td enemy=%zu before=%u after=%u",
                              slot,index,before,unsigned(enemies->records()[index].health));

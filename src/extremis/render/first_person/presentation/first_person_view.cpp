@@ -1,9 +1,14 @@
+#ifdef EXTREMIS_VORTEX_GPU
+#include "gpu_view.h"
+#include "platform/sdl/video/backend_renderer.h"
+#endif
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <utility>
 #include <vector>
 #include "extremis/render/first_person/presentation/first_person_view.h"
+#include "extremis/gameplay/enemies/gore_palette.h"
 #ifdef EXTREMIS_DEBUG_MENU
 #include "platform/sdl/video/frame_profiler.h" // VORTEX_DEBUG_PROFILER_V1
 #endif
@@ -142,8 +147,25 @@ FirstPersonRenderer::FirstPersonRenderer(SDL_Renderer* renderer,
     : renderer_(renderer), video_(video ? *video : defaultVideoSettings), profiler_(profiler) {}
 FirstPersonRenderer::~FirstPersonRenderer() = default;
 
+#ifdef EXTREMIS_VORTEX_GPU
+bool validateFirstPersonGpu(SDL_Renderer* renderer)
+{
+    return extremis::render_detail::GpuView::validate(renderer);
+}
+#endif
+
+void FirstPersonRenderer::clearSurfacePaint()
+{
+#ifdef EXTREMIS_VORTEX_GPU
+    if (gpu_) gpu_->clearPaint();
+#endif
+}
+
 void FirstPersonRenderer::enableRenderWorkers()
 {
+#ifdef EXTREMIS_VORTEX_GPU
+    if(platform::sdl::activeGpuApi(renderer_)) return;
+#endif
     const char* setting = SDL_getenv("EXTREMIS_RENDER_WORKERS");
     if (!setting || std::string_view(setting) != "1") {
         try {
@@ -165,6 +187,14 @@ void FirstPersonRenderer::enableRenderWorkers()
 
 void FirstPersonRenderer::setRaycastLevel(const game_lab::Level& level)
 {
+#ifdef EXTREMIS_VORTEX_GPU
+    if (platform::sdl::activeGpuApi(renderer_))
+    {
+        gpu_=std::make_unique<extremis::render_detail::GpuView>(renderer_);
+        SDL_Log("Vortex GPU: %s",platform::sdl::activeGpuApi(renderer_));
+    }
+#endif
+    residentFrame_=frameReady_=showingMap_=false;
     rayGrid_.reset();
     try {
         auto grid = std::make_unique<StaticRayGrid>(level);
@@ -184,7 +214,9 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
                                const interaction::Renderer* interactionRenderer,
                                const interaction::State* interactionState, const sprites::Scene* projectileScene, const sprites::Scene* enemyScene, const std::vector<sprites::Instance>* enemyEffects,
                                const original_map::Renderer* map, const original_map::State* mapState,
-                               extremis::PaletteTint tint, const sprites::Scene* bomb)
+                               extremis::PaletteTint tint, const sprites::Scene* bomb,
+                     const std::vector<vortex::effects::Decal>* enhancedDecals,
+                               const vortex::effects::ParticleVisuals* particleVisuals)
 {
     auto* grid = rayGrid_ && rayGrid_->matches(level) ? rayGrid_.get() : nullptr;
     if (!provisionalTexture && !materials && !planes && !spriteScene && !projectileScene && !hudRenderer) {
@@ -210,7 +242,7 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
         composed_.resize(hud::width * hud::height);
         if (!interactionRenderer->draw(composed_, *interactionState))
             return SDL_SetError("Invalid original interaction framebuffer");
-        frameReady_ = false;
+        residentFrame_=frameReady_ = false;
         showingMap_ = false;
         return platform::sdl::queueFrameTexture(renderer_, pickupTexture_.get(), composed_.data(),
                                                  hud::width, outputWidth, outputHeight, 4.f/3.f);
@@ -223,6 +255,15 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
     width = layout.width;
     height = layout.height;
     const int projectionReferenceWidth = layout.projectionReferenceWidth;
+#ifdef EXTREMIS_VORTEX_GPU
+    if(gpu_) {
+        if(width!=width_ || height!=height_ || nativeComposed_!=layout.nativeMax || withHud_!=(hudRenderer!=nullptr))
+            frameReady_=showingMap_=false;
+        width_=width;height_=height;nativeComposed_=layout.nativeMax;withHud_=hudRenderer!=nullptr;
+        composed_.resize(withHud_?hud::width*hud::height:0);
+        uploadTexture_.reset();
+    } else
+#endif
     if (!resizeFrame(width, height, hudRenderer != nullptr)) {
         return false;
     }
@@ -230,7 +271,10 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
         if (!showingMap_) mapBackground_=composed_;
         showingMap_=true;
         composed_=mapBackground_;
-        if (!map->draw(composed_,*mapState)) return SDL_SetError("Invalid original map framebuffer");
+        if (!map->draw(composed_,*mapState,residentFrame_)) return SDL_SetError("Invalid original map framebuffer");
+#ifdef EXTREMIS_VORTEX_GPU
+        if(gpu_) return gpu_->present(composed_,hudRenderer,{},outputWidth,outputHeight,layout.nativeMax,map);
+#endif
         return presentFrame(true,outputWidth,outputHeight,hudRenderer);
     }
     showingMap_=false;
@@ -251,16 +295,28 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
     style.planes = video_.preferences.floorAndCeiling ? planes : nullptr;
     style.planeRepeat = wall_textures::solRepeatPeriod;
 
-    std::array<cpu::SpriteLayer, 5> layers{{
+    std::array<cpu::SpriteLayer, 6> layers{{
         {spriteScene ? &spriteScene->bank : nullptr, spriteScene ? &spriteScene->objects : nullptr},
         {enemyScene ? &enemyScene->bank : nullptr, enemyScene ? &enemyScene->objects : nullptr},
         {enemyScene ? &enemyScene->bank : nullptr, enemyEffects},
         {bomb ? &bomb->bank : nullptr, bomb ? &bomb->objects : nullptr},
+        // Vortex sprite renderer handles particle Z/depth and parallel rows.
+        {particleVisuals && !particleVisuals->instances().empty() ? &particleVisuals->bank() : nullptr,
+         particleVisuals ? &particleVisuals->instances() : nullptr},
         {projectileScene ? &projectileScene->bank : nullptr,
          projectileScene ? &projectileScene->objects : nullptr},
     }};
     style.layers = layers.data();
-    style.layerCount = spriteScene || enemyScene || projectileScene || bomb ? layers.size() : 0;
+    style.layerCount = spriteScene || enemyScene || projectileScene || bomb ||
+        (particleVisuals && !particleVisuals->instances().empty()) ? layers.size() : 0;
+    // The Vortex renderer owns surface projection, depth and worker scheduling.
+    // Disabled/empty effects bypass that pass entirely.
+    const auto& slime=enemies::gore::alienMaterials;
+    if (enhancedDecals && !enhancedDecals->empty()) {
+        style.decals=enhancedDecals;
+        style.decalMaterials=slime.data();
+        style.decalMaterialCount=slime.size();
+    }
 
     struct EnemyCapture { std::vector<std::uint32_t> before; std::size_t changed=0; } enemyCapture;
     static unsigned enemyTraceFrame=0;
@@ -293,6 +349,23 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
         style.layerContext = &capture;
     }
     if (video_.preferences.fisheyeEnabled) style.fisheye = &fisheye_;
+#ifdef EXTREMIS_VORTEX_GPU
+    if(gpu_) {
+        if(!gpu_->world(view,style,walls)) return false;
+        if(hudRenderer) {
+            std::fill(composed_.begin(),composed_.end(),0);
+            if(!hudRenderer->draw(composed_,hudState)) return false;
+            if(interactionRenderer && interactionState && !interactionRenderer->draw(composed_,*interactionState)) return false;
+            if(map && mapState) {
+                mapBackground_=composed_; showingMap_=true;
+                if(!map->draw(composed_,*mapState,true)) return false;
+            }
+        }
+        frameReady_=true;
+        residentFrame_=hudRenderer!=nullptr;
+        return gpu_->present(composed_,hudRenderer,tint,outputWidth,outputHeight,layout.nativeMax,mapState?map:nullptr);
+    }
+#endif
     bool rendered;
     if (renderWorkers_) {
 #ifdef EXTREMIS_DEBUG_MENU
@@ -304,7 +377,6 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
     }
     if (!rendered)
         return SDL_SetError("Invalid fisheye world framebuffer");
-
     if (traceEnemies) {
         std::size_t projected=0;
         if (enemyScene) {
@@ -374,4 +446,16 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
 const std::vector<std::uint32_t>& FirstPersonRenderer::frame() const
 {
     return composed_;
+}
+
+bool FirstPersonRenderer::drawResidentEntry(extremis::PaletteTint tint,unsigned fade,bool logical)
+{
+#ifdef EXTREMIS_VORTEX_GPU
+    int w{},h{};
+    return residentFrame_ && SDL_GetRenderOutputSize(renderer_,&w,&h) &&
+           gpu_->present(composed_,nullptr,tint,w,h,nativeComposed_,nullptr,true,fade,logical);
+#else
+    (void)tint;(void)fade;(void)logical;
+    return false;
+#endif
 }

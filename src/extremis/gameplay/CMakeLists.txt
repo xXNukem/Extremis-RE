@@ -22,10 +22,11 @@ add_library(enemies STATIC
     enemies/enemy_navigation.cpp
     enemies/enemy_mons5.cpp
     enemies/enemy_effects.cpp
+    enemies/enhanced_gore.cpp
     enemies/enemy_generators.cpp
     enemies/motion_detector.cpp)
     
-target_link_libraries(enemies PUBLIC sprites player_collision player_vitals doors PRIVATE player_control door_control)
+target_link_libraries(enemies PUBLIC sprites player_collision player_vitals doors Vortex::CPU PRIVATE player_control door_control)
 target_compile_features(enemies PUBLIC cxx_std_17)
 set_target_properties(enemies PROPERTIES CXX_EXTENSIONS NO)
 

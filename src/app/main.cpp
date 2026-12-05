@@ -8,7 +8,6 @@
 #include "startup/startup_sequence.h"
 #include "startup/original_data.h"
 #include "app/startup/port_menu.h"
-#include "platform/sdl/video/render_state.h"
 
 int main(int argc, char* argv[])
 {
@@ -82,17 +81,13 @@ int main(int argc, char* argv[])
         return 1;
     }
 
-    SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr);
+    SDL_Renderer* renderer=createPortRenderer(window,settings);
     if (!renderer) {
         SDL_Log("Renderer creation failed: %s", SDL_GetError());
         SDL_DestroyWindow(window);
         SDL_Quit();
         return 1;
     }
-
-#ifdef SDL_PLATFORM_MACOS
-    platform::sdl::configureMetalFullscreenPresentation(renderer);
-#endif
 
     const auto savedMode=settings.render.mode;
     initializePortVideo(window,renderer,settings);

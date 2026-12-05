@@ -37,6 +37,7 @@ public:
     unsigned frame() const;
     unsigned pass() const;
     unsigned pose() const; // FSEQ2 draw 0..47 / FSEQ4 pose 0..12.
+    unsigned displayedEntryTint() const { return entryTint_; }
     unsigned amount() const; // tint amount / fade brightness
     const std::vector<std::uint8_t>& indices() const;
     const std::vector<std::uint32_t>& pixels() const;
@@ -56,6 +57,7 @@ private:
     Phase phase_=Phase::Tint;
     unsigned frame_=0,pass_=1,pose_=0,amount_=0,retraces_=0;
     std::uint16_t ticks_=0,motionTime_=0;
+    unsigned entryTint_=0;
     double pitFraction_=0,retraceFraction_=0;
     std::array<std::uint32_t,256> palette_{};
     std::vector<std::uint8_t> canvas_;

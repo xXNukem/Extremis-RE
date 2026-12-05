@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <vector>
@@ -23,7 +24,8 @@ class Renderer {
 public:
     explicit Renderer(Resources resources);
     // Consumes the freshly composed, frozen game frame; never changes game palettes.
-    bool draw(std::vector<std::uint32_t>& pixels, const State& state) const;
+    bool draw(std::vector<std::uint32_t>& pixels, const State& state,bool preserveWorld=false) const;
+    std::uint32_t backdropColor(unsigned sum) const { return colors_[std::min(254u,255u-sum/6)]; }
 private:
     Resources resources_;
     std::array<std::uint32_t,256> colors_{};

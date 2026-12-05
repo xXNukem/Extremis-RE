@@ -5,12 +5,15 @@
 namespace localization {
 enum class Language : unsigned { French=0, English=1, Spanish=2 };
 struct Entry { std::string_view id,en,es,fr; };
-inline constexpr std::array<Entry,119> entries{{
+inline constexpr std::array<Entry,126> entries{{
     {"menu.new_game","NEW GAME","NUEVA PARTIDA","NOUVELLE PARTIE"},
     {"menu.load_game","LOAD GAME","CARGAR PARTIDA","CHARGER UNE PARTIE"},
     {"menu.options","OPTIONS","OPCIONES","OPTIONS"},
     {"menu.exit","EXIT","SALIR","QUITTER"},
     {"pause.back_to_game","BACK TO GAME","VOLVER AL JUEGO","REPRENDRE LA PARTIE"},
+    {"options.graphics","GRAPHICS","GRÁFICOS","GRAPHISMES"},
+    {"options.enhanced_gore","ENHANCED GORE","GORE MEJORADO","GORE AMÉLIORÉ"},
+    {"options.graphics_notice","For optimal performance, we recommend using Vortex GPU when enabling these graphical effects.","Para obtener un rendimiento óptimo, recomendamos usar Vortex GPU al activar estos efectos gráficos.","Pour des performances optimales, nous recommandons Vortex GPU lorsque ces effets graphiques sont activés."},
     {"options.video","VIDEO","VÍDEO","VIDÉO"},
     {"options.audio","AUDIO","AUDIO","AUDIO"},
     {"options.controls","CONTROLS","CONTROLES","COMMANDES"},
@@ -20,6 +23,10 @@ inline constexpr std::array<Entry,119> entries{{
     {"options.back","BACK","VOLVER","RETOUR"},
     {"options.aspect_ratio","ASPECT RATIO","RELACIÓN DE ASPECTO","FORMAT D’IMAGE"},
     {"options.resolution","RESOLUTION","RESOLUCIÓN","RÉSOLUTION"},
+    {"options.renderer","RENDERER","RENDERIZADOR","MOTEUR GRAPHIQUE"},
+    {"options.automatic","AUTOMATIC","AUTOMÁTICO","AUTOMATIQUE"},
+    {"options.active_renderer","ACTIVE","ACTIVO","ACTIF"},
+    {"options.gpu_fallback","Vortex GPU could not start. Using Vortex CPU.","No se pudo iniciar Vortex GPU. Se utilizará Vortex CPU.","Impossible de démarrer Vortex GPU. Vortex CPU sera utilisé."},
     {"options.fisheye","FISHEYE EFFECT","EFECTO OJO DE PEZ","EFFET FISHEYE"},
     {"options.floor_ceiling","FLOOR AND CEILING","SUELO Y TECHO","SOL ET PLAFOND"},
     {"options.colored_lights","COLORED LIGHTS","LUCES DE COLORES","ÉCLAIRAGE COLORÉ"},

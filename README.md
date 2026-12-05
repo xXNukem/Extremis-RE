@@ -38,13 +38,13 @@ The project uses the original DOS executable and game data as references for gam
   <img src="docs/images/vortex-engine-logo.png" alt="Vortex Engine" width="280">
 </div>
 
-Vortex Engine is a C++17 and SDL3 engine currently being developed as part of Extremis RE.
+[Vortex Engine](https://github.com/xXNukem/Vortex-Engine) is an independent, modular C++17 and SDL3 engine originally developed for Extremis RE. It now provides reusable software and hardware-accelerated rendering backends, particle systems, persistent surface effects and postprocessing.
 
 Its purpose is to restore classic and largely forgotten first-person shooters, making them playable on modern systems while preserving their original gameplay, appearance and behaviour.
 
 The idea is to build a versatile engine that adapts to each game, rather than forcing games to adapt to the engine. Different approaches to rendering, geometry, physics and game logic should be supported according to the needs of each original title.
 
-*In Extremis* is the first game being reconstructed using Vortex Engine, and serves as the foundation for its development.
+*In Extremis* is the first game reconstructed using Vortex Engine. The engine is also being used in the development of Wrath of Earth RE.
 
 ## Development progress
 
@@ -60,13 +60,28 @@ The project has now entered its **public testing phase**. Community feedback wil
 
 Future development will also explore **gameplay improvements**, including more advanced enemy AI and many other potential enhancements. These features are not yet defined or scheduled and will be planned separately from beta bug fixes.
 
+### New in v0.2.0-beta.1
+
+- **Hardware-accelerated rendering:** Vortex GPU, powered by SDL3 GPU, with Metal, Direct3D 12 and Vulkan backends.
+- **Hybrid rendering:** choose Automatic, Vortex CPU or Vortex GPU directly from the video menu.
+- **Real-time backend switching:** change renderers without restarting the game or losing the current game state.
+- **Automatic CPU fallback:** continue playing when GPU initialization fails.
+- **Enhanced alien gore:** optional particle effects, blood splashes and persistent surface painting.
+- **Graphics settings:** dedicated options for fisheye, floor and ceiling rendering, colored lighting and enhanced gore.
+- **GPU-accelerated postprocessing:** fisheye and surface effects designed to scale more efficiently at high resolutions.
+- **Modular engine architecture:** reusable public interfaces, independent CPU/GPU builds and shared shader tooling.
+
+Enhanced gore is disabled by default to preserve the original experience. Both rendering backends support the graphical enhancements, although Vortex GPU is recommended for optimal performance.
+
+Metal has been validated natively on macOS. Direct3D 12 and Vulkan remain pending native validation.
+
 ### Feature status
 
 | Area | Status | Notes |
 |:--|:--|:--|
 | Original game data and 30 levels | Implemented | All level definitions load; complete campaign playthrough remains |
-| Vortex Engine and 3D renderer | Functional | Multithreaded software rendering, widescreen, scalable resolution and fisheye |
-| Lighting and visual effects | Functional | Colored lights, floor/ceiling rendering, infrared optics and POWER IS SURGING |
+| Vortex Engine and 3D renderer | Functional | Multithreaded CPU rendering, GPU acceleration, live backend switching, widescreen and scalable resolution |
+| Lighting and visual effects | Functional | Colored lights, floor/ceiling rendering, infrared optics, fisheye and optional enhanced gore |
 | Player controls and survival | Functional | Modern and classic controls, health, oxygen, running and collision |
 | Enemies and combat | Functional | Weapons, enemy AI, radar and generators; remaining edge cases require testing |
 | Doors, terminals and level travel | Functional | Access cards, elevators, shuttle and inter-level persistence |
@@ -76,7 +91,7 @@ Future development will also explore **gameplay improvements**, including more a
 | Original cinematics | Implemented | Introduction, credits, elevator travel, communication, death and ending sequences |
 | Bombs and nests | Functional | Placement, explosions, enemy generators and destroyed-nest persistence |
 | Password continuation | Implemented | All 16 DOS passwords, LOAD GAME and arrival notifications |
-| Port menu and settings | Implemented | Video, audio, controls and persistent settings.ini |
+| Port menu and settings | Implemented | Video, graphics, audio, controls, gameplay and persistent settings.ini |
 | Localization | Functional | English, Spanish and French; three ambiguous narrative passages remain in English |
 | Full campaign | Beta testing | Initial port complete; full end-to-end campaign verification remains |
 | Platform support and releases | Public beta | macOS and Windows x64 beta packages published; native Windows gameplay testing ongoing |
@@ -86,7 +101,8 @@ Future development will also explore **gameplay improvements**, including more a
 ### Implemented so far
 
 - Original 30-level data, textures, sprites, enemy resources and audio loading.
-- Vortex Engine rendering with widescreen, configurable resolutions, fisheye and multithreading.
+- Vortex Engine hybrid CPU/GPU rendering with widescreen, configurable resolutions, multithreading and live backend switching.
+- Optional enhanced alien gore with particles, decals and persistent surface painting.
 - Original colored lighting, infrared optics, radar and electrical power fluctuations.
 - Player survival, combat, enemy AI, interactive objects and destructible nests.
 - Doors, access cards, terminals, inventory, elevators and shuttle transitions.
@@ -111,7 +127,7 @@ Future development will also explore **gameplay improvements**, including more a
 
 ## Download
 
-The first public beta targets **macOS** and **Windows x64**.
+Public beta releases target **macOS** and **Windows x64**.
 
 Release packages are available from [GitHub Releases](https://github.com/xXNukem/Extremis-RE/releases):
 
@@ -145,16 +161,22 @@ Select **LOAD GAME** in the main menu and enter one of the following **eight-cha
 
 ### Requirements
 
-- CMake **3.16+**
+- CMake **3.21+**
 - A C++17-capable compiler
-- **SDL3 3.2+** development libraries
+- **SDL3 3.2+** for CPU-only builds; **SDL3 3.4+** for GPU-enabled builds
+- DXC with SPIR-V support for Windows GPU builds
 - Your own legally obtained copy of *In Extremis*
 
 ```sh
-cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
+git submodule update --init --recursive
+cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DVORTEX_ENABLE_GPU=ON
 cmake --build build/release -j4
 ctest --test-dir build/release --output-on-failure
 ```
+
+For a CPU-only build, configure CMake with `-DVORTEX_ENABLE_GPU=OFF`.
+
+For platform-specific packaging instructions, see [distribution](docs/distribution.md).
 
 For a distribution, place the original `GAME.LAB`, `EXTREMIS.EXE` and
 `DATA` beside the executable or in a subfolder, then launch without arguments.
@@ -169,7 +191,7 @@ For development, an explicit path is still supported:
 
 The original `DATA` directory must be alongside `GAME.LAB`. Original game assets are **not** included in this repository.
 
-Development and testing are currently focused on macOS. Windows support has not yet been fully validated.
+CPU and GPU rendering have been validated on macOS, including live backend switching and automatic fallback. Native Windows GPU validation and complete campaign testing remain outstanding.
 
 ## Technical documentation
 

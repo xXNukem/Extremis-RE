@@ -8,7 +8,9 @@
 #include "extremis/world/door_control.h"
 #include "vortex/core/math/constants.h"
 #include "extremis/gameplay/enemies/enemy_profiles.h"
+#include "extremis/gameplay/enemies/gore_palette.h"
 #include "extremis/gameplay/enemies/enemy_navigation.h"
+
 #include "extremis/world/objet_collision.h"
 #include <algorithm>
 #include <cmath>
@@ -84,7 +86,31 @@ void System::load(const game_lab::Level& level, const std::filesystem::path& dir
     records_=level.enemies; origins_=std::move(origins); masks_=std::move(masks);
     doorRequestCandidates_.clear();
     scene_.bank=std::move(bank); accumulator_=0; reaction_=attackSound_=ticks_=0; wasActive_=false;
-    sounds_.clear(); effects_.reset(); rebuildScene();
+    sounds_.clear(); effects_.reset(); gore_.clear();
+    goreWorld_=collision::staticWorld(level);
+    goreVisuals_.configure(gore::particleMaterials());
+    rebuildScene();
+}
+void System::syncGoreSurfaces(const game_lab::Level& level, const std::vector<doors::Door>& doors)
+{
+    if (!enhancedGore_ || gore_.decals().empty()) return;
+    const gore::DoorEnvironment environment{&level,&doors};
+    gore_.updateSurfaces({gore::resolveDoor,&environment});
+}
+void System::setEnhancedGore(bool enabled)
+{
+    if (enhancedGore_==enabled) return;
+    enhancedGore_=enabled;
+    if (!enabled) {gore_.clear(); goreVisuals_.clear();}
+}
+void System::spawnEnhancedGore(std::size_t index, const Camera& camera)
+{
+    if (!enhancedGore_) return;
+    const auto& enemy=records_[index];
+    const collision::Point origin{origins_[index].x+enemy.x,origins_[index].y+enemy.y};
+    gore::emit(gore_,origin,baseElevation_+(enemy.elevation&255),baseHeight_,
+               {camera.x,camera.y},enemy.angle*vortex::math::pi/360.0,bank_,ticks_,index);
+    goreVisuals_.update(gore_.particles());
 }
 void System::rebuildScene()
 {
@@ -136,6 +162,11 @@ void System::step(const game_lab::Level& level, const Camera& camera, const coll
                     const std::vector<doors::Door>& dynamicDoors, const sprites::Scene* objets)
 {
     ++ticks_; effects_.step(camera,walls);
+    if (enhancedGore_ && !gore_.particles().empty()) {
+        gore::Environment env{&level,&goreWorld_,&dynamicDoors};
+        gore_.update(stepSeconds,{gore::trace,&env});
+        goreVisuals_.update(gore_.particles());
+    }
     const auto location=collision::locate(level,{camera.x,camera.y},camera.sector);
     const auto visible=doors::connectedSectors(level,camera.sector.value_or(location ? location->sector : level.sectors.size()));
     for (std::size_t i=0;i<records_.size();++i) {
@@ -152,6 +183,7 @@ void System::step(const game_lab::Level& level, const Camera& camera, const coll
                     sounds_.push_back(17);
                     effects_.begin({origins_[i].x+e.x,origins_[i].y+e.y},
                         baseElevation_+(e.elevation&255),camera,baseHeight_,true,bank_);
+                    spawnEnhancedGore(i,camera);
                 }
             }
         } else if (e.state==4 && e.phase<(bank_==6?3u:1u)) {
@@ -301,7 +333,8 @@ std::optional<ShotHit> System::trace(const Camera& view, collision::Point origin
     }
     return best;
 }
-void System::hit(std::size_t index, unsigned weapon, double angle)
+void System::hit(std::size_t index, unsigned weapon, double angle,
+                 std::optional<vortex::effects::Vec3> impact)
 {
     if (index>=records_.size() || weapon>=6 || !std::isfinite(angle)) return;
     auto& e=records_[index];
@@ -312,6 +345,17 @@ void System::hit(std::size_t index, unsigned weapon, double angle)
     // MONS5 0xeaa9: (weapon descriptor +30 - 2)*10. The port retains the
     // impacting weapon; DOS rereads the selected weapon during hurt/death.
     if (bank_==5) recoil5_[index]=damage[weapon]>2 ? (damage[weapon]-2)*10 : 0;
+    // Visual-only damage response, separate from the native DOS hit state.
+    // The bullet provides a world-space point; synthetic callers fall back to
+    // the enemy's approximate centre without changing gameplay semantics.
+    if (enhancedGore_) {
+        const vortex::effects::Vec3 point=impact.value_or(vortex::effects::Vec3{
+            origins_[index].x+e.x,origins_[index].y+e.y,
+            baseElevation_+(e.elevation&255)+baseHeight_*.50});
+        gore::emitHit(gore_,point,angle,damage[weapon],e.health,
+            std::max<unsigned>(e.health,damage[weapon]),bank_,ticks_,index);
+        goreVisuals_.update(gore_.particles());
+    }
     e.phase=0; e.health=std::uint16_t(std::max(0,int(e.health)-int(damage[weapon])));
     e.state=e.health?4:5; frame(e,5);
     if (e.behavior==2) e.behavior=3;

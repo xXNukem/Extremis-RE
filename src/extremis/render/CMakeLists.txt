@@ -32,6 +32,17 @@ target_compile_definitions(extremis_render PRIVATE $<$<CONFIG:Debug>:EXTREMIS_DE
 foreach(render_target IN ITEMS extremis_render extremis_render_diagnostics)
     target_link_libraries(${render_target} PUBLIC original_hud sdl_video Vortex::CPU
         PRIVATE wall_material doors player_control)
+    if(VORTEX_ENABLE_GPU)
+        target_compile_definitions(${render_target} PUBLIC EXTREMIS_VORTEX_GPU=1)
+        target_sources(${render_target} PRIVATE first_person/presentation/gpu_view.cpp)
+        target_link_libraries(${render_target} PUBLIC Vortex::GPU)
+    endif()
     target_compile_features(${render_target} PUBLIC cxx_std_17)
     set_target_properties(${render_target} PROPERTIES CXX_EXTENSIONS NO)
 endforeach()
+
+if(VORTEX_ENABLE_GPU)
+    set(shader first_person/presentation/game_compose.hlsl)
+    vortex_embed_shader(TARGETS extremis_render extremis_render_diagnostics
+        HEADER game_compose.h HLSL "${shader}" MSL "${shader}")
+endif()

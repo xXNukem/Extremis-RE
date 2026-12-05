@@ -60,6 +60,7 @@ void compose(wall_textures::Bank& materials, const wall_textures::Bank& images,
     if (materials.textures.size() < 14 || images.textures.size() != 20) {
         throw std::runtime_error("Wall animation requires DALLE1 and ADALLE");
     }
+    ++materials.revision;
     for (const auto& overlay : overlays(tick)) {
         copyOverlay(materials.textures[overlay.material], images.textures[overlay.image],
                     overlay.x, overlay.y);

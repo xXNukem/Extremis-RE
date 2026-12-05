@@ -7,6 +7,12 @@ struct VideoPreferences {
     bool fisheyeEnabled = false;
     bool floorAndCeiling = true;
     bool coloredLights = true;
+    bool enhancedGore = false;
+    bool effectiveGore(const char* overrideValue) const {
+        if(overrideValue && (overrideValue[0]=='0' || overrideValue[0]=='1') && !overrideValue[1])
+            return overrideValue[0]=='1';
+        return enhancedGore;
+    }
 };
 
 inline constexpr int maxDosResolutionScale = 24;

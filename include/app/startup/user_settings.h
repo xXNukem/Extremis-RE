@@ -3,6 +3,7 @@
 #include "extremis/render/first_person/presentation/video_render_settings.h"
 #include "extremis/ui/localization.h"
 
+#include "platform/sdl/video/backend_renderer.h"
 #include <filesystem>
 
 struct SDL_Renderer;
@@ -16,6 +17,8 @@ struct UserSettings {
     bool classicControls = false;
     UserLanguage language = UserLanguage::English;
     bool ignoreLockerCodes = false;
+
+    platform::sdl::RenderBackend backend=platform::sdl::RenderBackend::Automatic;
 
     float audioGain() const { return masterVolume / 100.f; }
 };

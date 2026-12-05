@@ -321,8 +321,29 @@ bool drawOptions(SDL_Renderer* r,const original_font::Font* font,
             : state.aspectChoice()==1 ? "16:9 EXPANDED GAME VIEW"
             : state.aspectChoice()==2 ? "21:9 EXPANDED GAME VIEW"
                                       : "AUTO: MATCH MONITOR ASPECT",state.language());
-        const float x=320.f-textWidth(font,notice,1.f)*.5f;
-        if (!textAt(r,font,notice,x,355.f,1.f,pale,.88f)) return false;
+        std::string status(notice);
+        if(state.selection()==2) {
+            const char* api=state.activeApi();
+            status=std::string(localization::byId("options.active_renderer",state.language()))+" : "+
+                (api?std::string("VORTEX GPU / ")+api:"VORTEX CPU");
+        }
+        const float x=320.f-textWidth(font,status,1.f)*.5f;
+        if (!textAt(r,font,status,x,366.f,1.f,pale,.88f)) return false;
+    }
+    if(state.page()==PortMenuPage::Graphics) {
+        auto remaining=localization::byId("options.graphics_notice",state.language());
+        float y=339.f;
+        while(!remaining.empty()) {
+            auto line=remaining;
+            while(textWidth(font,line,1.f)>width-16.f) {
+                const auto space=line.rfind(' ');
+                if(space==line.npos) break;
+                line=line.substr(0,space);
+            }
+            if(!textAt(r,font,line,320.f-textWidth(font,line,1.f)*.5f,y,1.f,pale,.88f)) return false;
+            remaining.remove_prefix(std::min(remaining.size(),line.size()+1));
+            y+=13.f;
+        }
     }
     return true;
 }

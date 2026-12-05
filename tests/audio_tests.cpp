@@ -532,9 +532,11 @@ void masterVolumeOutput(const std::filesystem::path& fixtures,
     const std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
         SDL_CreateWindow("Menu audio regression",640,400,0),SDL_DestroyWindow);
     check(bool(window),"Cannot create audio regression window");
-    const std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer(
-        SDL_CreateRenderer(window.get(),"software"),SDL_DestroyRenderer);
-    check(bool(renderer),"Cannot create audio regression renderer");
+    struct MenuRenderer {
+        SDL_Renderer* current;
+        ~MenuRenderer() { if (current) SDL_DestroyRenderer(current); }
+    } renderer{SDL_CreateRenderer(window.get(),"software")};
+    check(renderer.current,"Cannot create audio regression renderer");
 
     const auto peak = [&](const std::filesystem::path& raw, const SDL_AudioSpec& spec) {
         std::ifstream input(raw,std::ios::binary);
@@ -581,7 +583,7 @@ void masterVolumeOutput(const std::filesystem::path& fixtures,
                     return 0;
                 },nullptr);
                 check(timer != 0,"Cannot schedule menu exit");
-                check(showPortMenu(window.get(),renderer.get(),directory,false,settings,{}).choice ==
+                check(showPortMenu(window.get(),renderer.current,directory,false,settings,{}).choice ==
                       PortMenuChoice::Exit,"Menu audio playback did not exit cleanly");
             } else {
                 GameAudio audio;

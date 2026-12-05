@@ -10,6 +10,15 @@
 #include <SDL3/SDL.h>
 #include <exception>
 
+namespace {
+bool drawDeath(FirstPersonRenderer& presenter,const player::DeathPresentation& death) {
+    if(presenter.hasResidentFrame() && death.stage()==player::DeathPresentation::Stage::Tint) {
+        const unsigned gb=death.cause()==player::DeathCause::Health?0:63;
+        return presenter.drawResidentEntry({death.tintPercent(),{63,gb,gb}});
+    }
+    return presenter.drawFrame(death.pixels());
+}
+}
 namespace app {
 AppSession::DeathFrame AppSession::advanceDeathPresentation(SDL_Window* window, SDL_Renderer* renderer,
     FirstPersonRenderer& firstPerson, player::DeathPresentation& deathPresentation,
@@ -33,7 +42,7 @@ AppSession::DeathFrame AppSession::advanceDeathPresentation(SDL_Window* window, 
         deathPresentation.cause()==player::DeathCause::SelfDestruction ? GameAudio::DeathSound::SelfDestruction : GameAudio::DeathSound::Health);
     if(deathPresentation.takeSoundStop()) gameAudio.stopEffects();
     if(!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
-       !firstPerson.drawFrame(deathPresentation.pixels()) || !SDL_RenderPresent(renderer)) {
+       !drawDeath(firstPerson,deathPresentation) || !SDL_RenderPresent(renderer)) {
         SDL_Log("Death presentation failed: %s",SDL_GetError()); return DeathFrame::Error;
     }
     // DOS body scroll has no explicit wait. The port uses 32 ms
@@ -64,7 +73,7 @@ AppSession::DeathFrame AppSession::beginDeathPresentation(SDL_Renderer* renderer
         items.clearInput(); playerInput.invalidateContext();
         doorControl.beginFrame(false);
         if(!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
-           !firstPerson.drawFrame(deathPresentation->pixels()) || !SDL_RenderPresent(renderer)) {
+           !drawDeath(firstPerson,*deathPresentation) || !SDL_RenderPresent(renderer)) {
             SDL_Log("Death presentation failed: %s",SDL_GetError()); return DeathFrame::Error;
         }
         return DeathFrame::Presented;
