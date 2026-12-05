@@ -588,6 +588,18 @@ int main(int argc,char** argv)
     auto* window=SDL_CreateWindow("Video test",640,400,0);
     assert(window);
     assert(SDL_SetWindowFullscreen(window,true));
+#ifdef EXTREMIS_VORTEX_GPU
+    SDL_Renderer* software=nullptr;
+    auto* fresh=vortex::gpu::createSoftwarePresentationWindow(window,&software);
+    assert(fresh && software && SDL_GetWindowID(fresh)!=SDL_GetWindowID(window));
+    assert(std::string_view(SDL_GetRendererName(software))=="software");
+    assert(std::string_view(SDL_GetWindowTitle(fresh))=="Video test");
+    assert(SDL_GetWindowFlags(fresh)&SDL_WINDOW_FULLSCREEN);
+    SDL_DestroyWindow(window);
+    window=fresh;
+    assert(SDL_RenderClear(software) && SDL_RenderPresent(software));
+    SDL_DestroyRenderer(software);
+#endif
     using platform::sdl::RenderBackend;
     using platform::sdl::requestedBackend;
     assert(requestedBackend(RenderBackend::GPU,"cpu")==RenderBackend::CPU);

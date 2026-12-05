@@ -23,6 +23,7 @@
 #include <exception>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -288,11 +289,12 @@ void initializePortVideo(SDL_Window* window, SDL_Renderer* renderer, UserSetting
     applyPreferredVSync(renderer,settings);
 }
 
-PortMenuResult showPortMenu(SDL_Window* window, SDL_Renderer*& renderer,
+PortMenuResult showPortMenu(SDL_Window*& window, SDL_Renderer*& renderer,
                             const std::filesystem::path& dataDirectory,bool inGame,
                             UserSettings& settings, const std::filesystem::path& settingsPath,
                             const std::function<void(float)>& onVolumeChanged,
-                            const std::function<void()>& releaseScene)
+                            const std::function<void()>& releaseScene,
+                            [[maybe_unused]] const std::function<void(SDL_Window*)>& rebindInput)
 {
     if (!window || !renderer) return PortMenuChoice::Error;
     RenderRestore restore(renderer);
@@ -312,7 +314,6 @@ PortMenuResult showPortMenu(SDL_Window* window, SDL_Renderer*& renderer,
     };
     loadFont();
     MenuAudio audio(dataDirectory,settings.audioGain());
-    const auto windowId=SDL_GetWindowID(window);
     PortMenuState state(inGame,settings,renderer);
     configureVideoModes(window,state);
     auto& mode=settings.render.mode;
@@ -363,6 +364,7 @@ PortMenuResult showPortMenu(SDL_Window* window, SDL_Renderer*& renderer,
             saveUserSettings(settingsPath,settings);
             if (settings.backend!=appliedPreference) {
                 const auto* overrideValue=SDL_getenv("EXTREMIS_RENDER_BACKEND");
+                [[maybe_unused]] const auto previousPreference=appliedPreference;
                 const auto oldRequest=platform::sdl::requestedBackend(appliedPreference,overrideValue);
                 const auto request=platform::sdl::requestedBackend(settings.backend,overrideValue);
                 appliedPreference=settings.backend;
@@ -373,6 +375,21 @@ PortMenuResult showPortMenu(SDL_Window* window, SDL_Renderer*& renderer,
                         vortex::gpu::traceOperation(operation,vortex::gpu::presenterDevice(renderer));
                     };
                     traceSwitch("switch: release menu font");
+#endif
+#if defined(SDL_PLATFORM_WINDOWS) && defined(EXTREMIS_VORTEX_GPU)
+                    // DXGI flip presentation permanently excludes GDI on the same HWND.
+                    SDL_Window* replacement=nullptr;
+                    SDL_Renderer* software=nullptr;
+                    if (!wantsGpu && std::string_view(state.activeApi())=="D3D12") {
+                        replacement=vortex::gpu::createSoftwarePresentationWindow(window,&software);
+                        if (!replacement) {
+                            SDL_LogError(SDL_LOG_CATEGORY_VIDEO,"Software window creation failed: %s",SDL_GetError());
+                            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,SDL_GetWindowTitle(window),SDL_GetError(),window);
+                            appliedPreference=settings.backend=previousPreference;
+                            saveUserSettings(settingsPath,settings);
+                            return;
+                        }
+                    }
 #endif
                     font.reset();
 #ifdef EXTREMIS_VORTEX_GPU
@@ -385,6 +402,16 @@ PortMenuResult showPortMenu(SDL_Window* window, SDL_Renderer*& renderer,
                     SDL_DestroyRenderer(renderer);
 #ifdef EXTREMIS_VORTEX_GPU
                     vortex::gpu::traceOperation("switch: renderer destroyed; recreate");
+#endif
+#if defined(SDL_PLATFORM_WINDOWS) && defined(EXTREMIS_VORTEX_GPU)
+                    if (replacement) {
+                        auto* retired=window;
+                        window=replacement;
+                        renderer=software;
+                        if (rebindInput) rebindInput(window);
+                        SDL_DestroyWindow(retired);
+                        SDL_Log("Vortex renderer: CPU (CPU)");
+                    } else
 #endif
                     renderer=createPortRenderer(window,settings);
                     restore.r=renderer;
@@ -415,7 +442,7 @@ PortMenuResult showPortMenu(SDL_Window* window, SDL_Renderer*& renderer,
         else audio.hover();
     };
     struct PasswordInput {
-        SDL_Window* window;
+        SDL_Window*& window;
         bool active = false;
         void set(bool enabled) {
             if (enabled==active) return;
@@ -431,6 +458,7 @@ PortMenuResult showPortMenu(SDL_Window* window, SDL_Renderer*& renderer,
     while (true) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
+            const auto windowId=SDL_GetWindowID(window);
             if (event.type==SDL_EVENT_QUIT ||
                 (event.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID==windowId))
                 return PortMenuChoice::Exit;

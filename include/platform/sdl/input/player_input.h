@@ -22,6 +22,7 @@ public:
     void suppressClassicFire();
     void invalidateContext();
     void releaseRelativeMouse();
+    void rebindWindow(SDL_Window* window);
     bool update(Camera* camera, bool view3D, double seconds, bool deferMovement = false);
     void move(Camera& camera, double seconds, bool blocked, const player::MovementConstraint& constrain = {});
     void setAudioEnabled(bool enabled);

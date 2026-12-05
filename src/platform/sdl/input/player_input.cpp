@@ -163,6 +163,13 @@ void PlayerInput::invalidateContext()
     classicReady_ = classicFirePressed_ = classicFireSuppressed_ = false;
 }
 
+void PlayerInput::rebindWindow(SDL_Window* window)
+{
+    devices_.rebindWindow(window);
+    window_=window;
+    invalidateContext();
+}
+
 void PlayerInput::releaseRelativeMouse()
 {
     devices_.releaseRelativeMouse();

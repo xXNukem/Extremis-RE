@@ -22,7 +22,7 @@
 #include <SDL3/SDL.h>
 
 namespace app {
-AppSession::EventBatch AppSession::pollEvents(SDL_Window* window, SDL_Renderer*& renderer, std::optional<FirstPersonRenderer>& view,
+AppSession::EventBatch AppSession::pollEvents(SDL_Window*& window, SDL_Renderer*& renderer, std::optional<FirstPersonRenderer>& view,
     [[maybe_unused]] const LaunchOptions& options, const std::filesystem::path& dataDirectory,
     UserSettings& settings, const std::filesystem::path& settingsPath, int& exitCode, std::uint64_t& previousTicks,
     PlayerInput& playerInput, GameAudio& gameAudio, const DoorControl& doorControl,
@@ -161,14 +161,14 @@ AppSession::EventBatch AppSession::pollEvents(SDL_Window* window, SDL_Renderer*&
         }
 #endif
         if (event.type == SDL_EVENT_QUIT ||
-            event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID==windowId)) {
             result.running = false;
         }
     }
     return result;
 }
 
-void AppSession::openMenu(SDL_Window* window, SDL_Renderer*& renderer, std::optional<FirstPersonRenderer>& view,
+void AppSession::openMenu(SDL_Window*& window, SDL_Renderer*& renderer, std::optional<FirstPersonRenderer>& view,
     const std::filesystem::path& dataDirectory, UserSettings& settings, const std::filesystem::path& settingsPath,
     int& exitCode, std::uint64_t& previousTicks, PlayerInput& playerInput,
     GameAudio& gameAudio, bool canResume, EventBatch& result)
@@ -181,7 +181,8 @@ void AppSession::openMenu(SDL_Window* window, SDL_Renderer*& renderer, std::opti
     gameAudio.pause(true);
     playerInput.releaseRelativeMouse();
     const auto menu=showPortMenu(window,renderer,dataDirectory,canResume,settings,settingsPath,
-        [&](float gain) { gameAudio.setMasterGain(gain); }, [&] { view.reset(); });
+        [&](float gain) { gameAudio.setMasterGain(gain); }, [&] { view.reset(); },
+        [&](SDL_Window* replacement) { playerInput.rebindWindow(replacement); });
     const auto choice=menu.choice;
     gameAudio.setMasterGain(settings.audioGain());
     gameAudio.pause(false);

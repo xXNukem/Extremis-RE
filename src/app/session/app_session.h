@@ -49,7 +49,7 @@ public:
     bool loadInitialLevel(const LaunchOptions& options);
     bool hasLevel() const;
     std::string windowTitle() const;
-    void run(SDL_Window* window, SDL_Renderer*& renderer, const LaunchOptions& options,
+    void run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchOptions& options,
              const std::filesystem::path& dataDirectory, UserSettings& settings, const std::filesystem::path& settingsPath, int& exitCode,
              const continuation::Checkpoint* checkpoint = nullptr);
 
@@ -63,7 +63,7 @@ private:
         const continuation::Checkpoint* checkpoint = nullptr;
     };
 
-    EventBatch pollEvents(SDL_Window* window, SDL_Renderer*& renderer, std::optional<FirstPersonRenderer>& view,
+    EventBatch pollEvents(SDL_Window*& window, SDL_Renderer*& renderer, std::optional<FirstPersonRenderer>& view,
         const LaunchOptions& options, const std::filesystem::path& dataDirectory,
         UserSettings& settings, const std::filesystem::path& settingsPath, int& exitCode, std::uint64_t& previousTicks,
         PlayerInput& playerInput, GameAudio& gameAudio, const DoorControl& doorControl,
@@ -75,7 +75,7 @@ private:
 #endif
     );
 
-    void openMenu(SDL_Window* window, SDL_Renderer*& renderer, std::optional<FirstPersonRenderer>& view,
+    void openMenu(SDL_Window*& window, SDL_Renderer*& renderer, std::optional<FirstPersonRenderer>& view,
         const std::filesystem::path& dataDirectory, UserSettings& settings, const std::filesystem::path& settingsPath,
         int& exitCode, std::uint64_t& previousTicks, PlayerInput& playerInput,
         GameAudio& gameAudio, bool canResume, EventBatch& result);

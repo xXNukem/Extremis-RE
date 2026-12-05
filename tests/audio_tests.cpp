@@ -529,13 +529,15 @@ void masterVolumeOutput(const std::filesystem::path& fixtures,
     SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER,"disk",SDL_HINT_OVERRIDE);
     SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER,"dummy",SDL_HINT_OVERRIDE);
     check(SDL_InitSubSystem(SDL_INIT_VIDEO),"Cannot initialize video for menu audio test");
-    const std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
-        SDL_CreateWindow("Menu audio regression",640,400,0),SDL_DestroyWindow);
-    check(bool(window),"Cannot create audio regression window");
+    struct MenuWindow {
+        SDL_Window* current;
+        ~MenuWindow() { SDL_DestroyWindow(current); }
+    } window{SDL_CreateWindow("Menu audio regression",640,400,0)};
+    check(window.current,"Cannot create audio regression window");
     struct MenuRenderer {
         SDL_Renderer* current;
         ~MenuRenderer() { if (current) SDL_DestroyRenderer(current); }
-    } renderer{SDL_CreateRenderer(window.get(),"software")};
+    } renderer{SDL_CreateRenderer(window.current,"software")};
     check(renderer.current,"Cannot create audio regression renderer");
 
     const auto peak = [&](const std::filesystem::path& raw, const SDL_AudioSpec& spec) {
@@ -572,7 +574,7 @@ void masterVolumeOutput(const std::filesystem::path& fixtures,
                 for (const auto code : {SDL_SCANCODE_DOWN,SDL_SCANCODE_DOWN,SDL_SCANCODE_RETURN}) {
                     SDL_Event e{};
                     e.type = SDL_EVENT_KEY_DOWN;
-                    e.key.windowID = SDL_GetWindowID(window.get());
+                    e.key.windowID = SDL_GetWindowID(window.current);
                     e.key.scancode = code;
                     check(SDL_PushEvent(&e),"Cannot queue menu sound");
                 }
@@ -583,7 +585,7 @@ void masterVolumeOutput(const std::filesystem::path& fixtures,
                     return 0;
                 },nullptr);
                 check(timer != 0,"Cannot schedule menu exit");
-                check(showPortMenu(window.get(),renderer.current,directory,false,settings,{}).choice ==
+                check(showPortMenu(window.current,renderer.current,directory,false,settings,{}).choice ==
                       PortMenuChoice::Exit,"Menu audio playback did not exit cleanly");
             } else {
                 GameAudio audio;

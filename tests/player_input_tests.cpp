@@ -114,6 +114,7 @@ void testPlayerDeviceTransitions()
     DoorControl control(walls, doors, level);
     Camera camera{};
     constexpr double tick = 1.0 / 18;
+    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> replacement(nullptr,SDL_DestroyWindow);
     {
         PlayerInput input(window.get(), control);
         SDL_Event mouse{};
@@ -171,6 +172,19 @@ void testPlayerDeviceTransitions()
 #else
         check(input.fireReady(), "Release TAB unexpectedly reset capture");
 #endif
+        replacement.reset(SDL_CreateWindow("Replacement input test",64,64,0));
+        check(bool(replacement), "Cannot create replacement input window");
+        input.rebindWindow(replacement.get());
+        SDL_PumpEvents();
+        check(!SDL_GetWindowRelativeMouseMode(window.get()) && !input.fireReady(),
+              "Replacement retained input capture from old window");
+        check(input.update(&camera,true,0) && input.update(&camera,true,0) && input.fireReady(),
+              "Replacement window did not acquire input");
+        input.handleEvent(mouse,true);
+        check(!input.takeFireTrigger().pressed, "Retired window delivered a click");
+        mouse.button.windowID=SDL_GetWindowID(replacement.get());
+        input.handleEvent(mouse,true);
+        check(input.takeFireTrigger().pressed, "Replacement window did not receive a click");
     }
     check(!SDL_GetWindowRelativeMouseMode(window.get()), "PlayerInput destruction left the cursor captured");
 }

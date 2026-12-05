@@ -29,7 +29,7 @@
 #include <utility>
 
 namespace app {
-void AppSession::run(SDL_Window* window, SDL_Renderer*& renderer, const LaunchOptions& options,
+void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchOptions& options,
     const std::filesystem::path& dataDirectory, UserSettings& settings, const std::filesystem::path& settingsPath, int& exitCode,
     const continuation::Checkpoint* checkpoint)
 {
