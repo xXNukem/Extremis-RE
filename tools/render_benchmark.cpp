@@ -70,14 +70,14 @@ Timings stagedFrame(Target& target, const game_lab::Level& level, const Camera& 
     result[Clear] = since(start);
     fillBackground(pixels, target.width, target.height);
     result[Background] = since(start);
-    const double plane = std::tan(fov * 0.5), focal = target.width / (2 * plane);
-    const CameraProjection projection{target.width, target.height, std::cos(camera.angle),
-                                      std::sin(camera.angle), plane, focal, camera.viewHeight()};
+    const auto projection=vortex::first_person::standardProjection(target.width,target.height,camera.angle,camera.viewHeight(),fov).columns;
+    const auto focal=projection.focal;
+    const auto scene=extremis::render_detail::prepareRayScene(level,camera,&doors);
     if (planes) vortex::planes::render(pixels, camera.renderPose(), {target.width, target.height, focal, projection.eyeHeight, wallHeight}, *planes, wall_textures::solRepeatPeriod);
     result[Planes] = since(start);
     for (int x = 0; x < target.width; ++x) {
         const auto direction = columnRay(projection, x);
-        hits[x] = castSceneRay(level, camera, direction.x, direction.y, &doors);
+        hits[x] = vortex::castPreparedSceneRay(scene,direction);
     }
     result[Rays] = since(start);
     for (int x = 0; x < target.width; ++x) {
@@ -191,14 +191,15 @@ void surfaceMicrobench(int width, int height, const Camera& camera, const game_l
                        const wall_textures::Bank& bank)
 {
     const auto doors = doors::closedDoors(level);
-    const CameraProjection p{width, height, std::cos(camera.angle), std::sin(camera.angle),
-                             std::tan(fov * 0.5), width / (2 * std::tan(fov * 0.5)), camera.viewHeight()};
+    const auto p=vortex::first_person::standardProjection(width,height,camera.angle,camera.viewHeight(),fov).columns;
+    const auto walls=extremis::render_detail::prepareRayScene(level,camera,nullptr);
+    const auto scene=extremis::render_detail::prepareRayScene(level,camera,&doors);
     std::array<std::vector<int>, 2> columns;
     std::vector<WallHit> hits(width);
     for (int x = 0; x < width; ++x) {
         const auto ray = columnRay(p, x);
-        const auto wall = castWallRay(level, camera, ray.x, ray.y);
-        hits[x] = castSceneRay(level, camera, ray.x, ray.y, &doors);
+        const auto wall = vortex::castPreparedSceneRay(walls,ray);
+        hits[x] = vortex::castPreparedSceneRay(scene,ray);
         columns[hits[x].distance < wall.distance ? 1 : 0].push_back(x);
     }
     std::vector<std::uint32_t> pixels(std::size_t(width) * height);
@@ -215,10 +216,11 @@ void surfaceMicrobench(int width, int height, const Camera& camera, const game_l
     }
     auto start = Clock::now();
     const game_lab::Level noWalls{};
+    const auto moving=extremis::render_detail::prepareRayScene(noWalls,camera,&doors);
     double checksum = 0;
     for (int frame = 0; frame < 100; ++frame) for (int x = 0; x < width; ++x) {
         const auto ray = columnRay(p, x);
-        const auto hit = castSceneRay(noWalls, camera, ray.x, ray.y, &doors);
+        const auto hit = vortex::castPreparedSceneRay(moving,ray);
         if (std::isfinite(hit.distance)) checksum += hit.distance;
     }
     std::cerr << "door_geometry," << width << ',' << height << ",ms," << since(start) / 100 << '\n';
@@ -227,7 +229,8 @@ void surfaceMicrobench(int width, int height, const Camera& camera, const game_l
 
 void microbench(int width, int height, const Camera& camera, const game_lab::Level& level)
 {
-    const vortex::planes::Projection projection{width, height, width / (2 * std::tan(fov * 0.5)), camera.viewHeight(), wallHeight};
+    const auto p=vortex::first_person::standardProjection(width,height,camera.angle,camera.viewHeight(),fov).columns;
+    const vortex::planes::Projection projection{width,height,p.focal,camera.viewHeight(),wallHeight};
     const auto pose=camera.renderPose();
     double checksum = 0;
     auto start = Clock::now();
@@ -245,11 +248,10 @@ void microbench(int width, int height, const Camera& camera, const game_lab::Lev
         }
     }
     const double coordinates = since(start) / 20;
-    const CameraProjection p{width, height, std::cos(camera.angle), std::sin(camera.angle),
-                              std::tan(fov * 0.5), projection.focal};
+    const auto walls=extremis::render_detail::prepareRayScene(level,camera,nullptr);
     for (int i = 0; i < 100; ++i) for (int x = 0; x < width; ++x) {
         const auto ray = columnRay(p, x);
-        checksum += castWallRay(level, camera, ray.x, ray.y).distance;
+        checksum += vortex::castPreparedSceneRay(walls,ray).distance;
     }
     const double staticRays = since(start) / 100;
     consumed = checksum;

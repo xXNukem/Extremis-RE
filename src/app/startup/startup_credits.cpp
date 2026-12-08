@@ -1,3 +1,4 @@
+#include <vortex/platform/sdl_presentation.h>
 #include <cstdint>
 #include <filesystem>
 #include "app/startup/startup_credits.h"
@@ -13,16 +14,8 @@ StartupCreditsResult showStartupCredits(SDL_Window* window, SDL_Renderer* render
 {
     using namespace startup_credits;
 
-    int oldWidth=0,oldHeight=0;
-    float oldScaleX=1.f,oldScaleY=1.f;
-    Uint8 oldR=0,oldG=0,oldB=0,oldA=255;
-    SDL_RendererLogicalPresentation oldMode;
-    SDL_BlendMode oldBlend;
-    if (!SDL_GetRenderLogicalPresentation(renderer,&oldWidth,&oldHeight,&oldMode) ||
-        !SDL_GetRenderScale(renderer,&oldScaleX,&oldScaleY) ||
-        !SDL_GetRenderDrawColor(renderer,&oldR,&oldG,&oldB,&oldA) ||
-        !SDL_GetRenderDrawBlendMode(renderer,&oldBlend) ||
-        !SDL_SetRenderLogicalPresentation(renderer,640,400,SDL_LOGICAL_PRESENTATION_LETTERBOX))
+    vortex::presentation::RenderState state(renderer,vortex::presentation::BlendState::Preserve);
+    if (!state.valid() || !SDL_SetRenderLogicalPresentation(renderer,640,400,SDL_LOGICAL_PRESENTATION_LETTERBOX))
         return StartupCreditsResult::Error;
 
     auto result=StartupCreditsResult::Continue;
@@ -87,11 +80,7 @@ StartupCreditsResult showStartupCredits(SDL_Window* window, SDL_Renderer* render
 
     if (result==StartupCreditsResult::SkipAll) clearStartupSkipInput();
     else SDL_ResetKeyboard();
-    const bool scaleOK=SDL_SetRenderScale(renderer,oldScaleX,oldScaleY);
-    const bool blendOK=SDL_SetRenderDrawBlendMode(renderer,oldBlend);
-    const bool colorOK=SDL_SetRenderDrawColor(renderer,oldR,oldG,oldB,oldA);
-    const bool modeOK=SDL_SetRenderLogicalPresentation(renderer,oldWidth,oldHeight,oldMode);
-    if (!scaleOK || !blendOK || !colorOK || !modeOK)
+    if (!state.restore())
         result=StartupCreditsResult::Error;
     return result;
 }

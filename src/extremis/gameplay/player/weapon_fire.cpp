@@ -35,10 +35,8 @@ void WeaponFire::loadGraphics(const std::filesystem::path& directory, unsigned p
             const auto& s=source[i]; const auto& f=weaponDefinitions[weapon].frames[i];
             sprites::Image image{{f.width,f.height,{}},f.anchorX,f.anchorY,{}};
             // DOS scales using descriptor dimensions, which differ from BALLE3[0].
-            for (int y=0;y<f.height;++y) for (int x=0;x<f.width;++x) {
-                const auto index=s.indices[(y*s.height/f.height)*s.width+x*s.width/f.width];
-                image.indices.push_back(index); image.texture.pixels.push_back(palette[index]);
-            }
+            image.texture=vortex::expandIndexedTexture(s.indices.data(),s.width,s.height,1,s.width,
+                f.width,f.height,palette,&image.indices);
             bank.images.push_back(std::move(image));
         }
     }

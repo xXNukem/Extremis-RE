@@ -43,14 +43,9 @@ double logoStinger(double t, double grit)
 
 void CreditsAudio::start(float gain)
 {
-    if (!(SDL_WasInit(SDL_INIT_AUDIO)&SDL_INIT_AUDIO)) {
-        if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) return;
-        initialized=true;
-    }
     constexpr int rate=24000;
-    const SDL_AudioSpec spec{SDL_AUDIO_F32,1,rate};
-    stream=SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&spec,nullptr,nullptr);
-    if (!stream) return;
+    std::string error;
+    if (!stream.openQueue(rate, gain, error)) return;
     std::vector<float> pcm(std::size_t(duration*rate),0.f);
     for (std::size_t i=0;i<pcm.size();++i) {
         const double t=double(i)/rate;
@@ -79,24 +74,11 @@ void CreditsAudio::start(float gain)
         pcm[titleSample+std::size_t(j)]+=float(logoStinger(t,noise-lowNoise));
     }
     for (float& sample:pcm) sample=std::clamp(sample,-.75f,.75f);
-    if (!SDL_SetAudioStreamGain(stream,gain) ||
-        !SDL_PutAudioStreamData(stream,pcm.data(),int(pcm.size()*sizeof(float))) ||
-        !SDL_ResumeAudioStreamDevice(stream)) {
-        SDL_DestroyAudioStream(stream);
-        stream=nullptr;
-    }
-}
-
-CreditsAudio::~CreditsAudio()
-{
-    if (stream) SDL_DestroyAudioStream(stream);
-    if (initialized) SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    if (!stream.enqueue(pcm.data(), pcm.size()) || !stream.resume()) stream.close();
 }
 
 void CreditsAudio::setFocused(bool focused)
 {
-    if (!stream) return;
-    if (focused) SDL_ResumeAudioStreamDevice(stream);
-    else SDL_PauseAudioStreamDevice(stream);
+    stream.pause(!focused);
 }
 } // namespace startup_credits

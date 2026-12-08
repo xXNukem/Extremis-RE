@@ -1,3 +1,4 @@
+#include <vortex/core/graphics/frame_operations.h>
 #include <string_view>
 #include <cstddef>
 #include "extremis/diagnostics/shot_trace.h"
@@ -80,8 +81,12 @@ bool AppSession::presentFrame(SDL_Renderer* renderer, FirstPersonRenderer& first
         if(!amount) return true;
         if(firstPerson.hasResidentFrame()) return firstPerson.drawResidentEntry({},amount);
         auto faded=firstPerson.frame();
-        for(auto& c:faded) c=(((c>>24)*(100-amount)/100)<<24)|
-            ((((c>>16)&255)*(100-amount)/100)<<16)|((((c>>8)&255)*(100-amount)/100)<<8)|255;
+        vortex::ChannelTables tables{};
+        for(unsigned i=0;i<256;++i) {
+            const auto v=i*(100-amount)/100;
+            tables[0][i]=v<<24; tables[1][i]=v<<16; tables[2][i]=v<<8;
+        }
+        vortex::applyChannelTables(faded.data(),faded.data(),faded.size(),tables,true);
         return firstPerson.drawFrame(faded);
     };
     if (!SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255) ||

@@ -1,11 +1,15 @@
 #pragma once
 
 #include <cstdint>
+#include <vortex/core/graphics/frame_operations.h>
+#include <vortex/core/graphics/overlay_layout.h>
 #include <vector>
 
 namespace hud { class Renderer; }
 
 namespace extremis {
+// Horizontal extent of the original helmet cutout at this logical row.
+int helmetMargin(int y);
 struct ComposedFrame {
     const std::uint32_t* pixels;
     float displayAspect; // Zero fills the SDL drawable.
@@ -21,5 +25,6 @@ void copyHudView(const std::vector<std::uint32_t>& pixels, std::vector<std::uint
 // Views one of the existing framebuffers. Widescreen modes write into wideComposed.
 ComposedFrame composeFrame(const std::vector<std::uint32_t>& pixels,
     const std::vector<std::uint32_t>& composed, std::vector<std::uint32_t>& wideComposed,
-    int width, int height, bool withHud, bool nativeComposed, const hud::Renderer* hudRenderer);
+    int width, int height, bool withHud, bool nativeComposed, const hud::Renderer* hudRenderer,
+    vortex::OverlayCoordinates* coordinates=nullptr);
 }

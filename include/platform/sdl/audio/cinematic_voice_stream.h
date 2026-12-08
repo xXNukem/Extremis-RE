@@ -2,7 +2,7 @@
 
 #include "extremis/audio/audio_mixer.h"
 
-#include <SDL3/SDL_audio.h>
+#include <vortex/audio/sdl_player.h>
 #include <array>
 #include <vector>
 
@@ -30,11 +30,10 @@ private:
     bool lock();
     void unlock();
     void setCue(unsigned voice, unsigned sound, unsigned volume);
-    static void SDLCALL feed(void* user, SDL_AudioStream* stream, int additional, int total);
+    static void feed(void* user, float* buffer, int frames);
 
     std::array<vortex::audio::Mixer, 2> mixers_;
-    SDL_AudioStream* stream_ = nullptr;
-    bool initialized_ = false;
+    vortex::audio::OutputStream stream_;
 };
 
 } // namespace platform::sdl

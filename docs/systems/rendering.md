@@ -290,3 +290,15 @@ A door's geometric opening, its texture sampling span and its sector connection-
 The major visual items include elevator textures leaking onto corridor walls, exact DOS timing for several effects, palette transitions (damage, light flicker, grayscale modal background), special death effects, and aspect-ratio testing.
 
 **Original evidence:** DALLE column addressing `0x15795–0x15925`; SOL loading `0x7a08–0x7c9d` and plane drawing `0x12ac4` onward; ADALLE composition `0x152ff–0x15309`; sprite projection and anchor use near `0x11f83–0x1207f`.
+
+Extremis supplies semantic sprite layers, level materials, DOS clocks and HUD crops. Use Vortex SceneRenderer for the standard GPU world, PresentationSDL for CPU frames, and Vortex geometry and positioned-link navigation for spatial queries. Invalidate resident sprite banks after editing image contents in place.
+
+Boarding and cinematic framebuffers use PresentationSDL. The menu and credits explicitly preserve blend mode. Cinematics resolve their own palettes before indexed expansion, and supply source and destination rectangles to the fixed-point indexed blitter.
+
+Apply the ownership review in VORTEX-ARCH-001 before implementation and verify every equivalent production path afterwards. Record the selected Vortex source or package, Git revision, local changes and any divergence from the pinned contract.
+
+### Specialized coverage
+
+The flat preview consumes Vortex's SDL flat view, preserving inclusive line endpoints and the active SDL presentation state. The standard CPU scene retains its pixel-centre coverage. Inventory and menu letters use the forward column scale of the Vortex indexed compositor. The game selects glyphs, positions, clip region and ink.
+
+* `interface_font.cpp`, `draw`: packed three-bit rows, character mapping and fallback punctuation are decoded directly from the original font. Its adapter decodes three-bit rows and passes the resulting indices to Core for clipped forward composition.

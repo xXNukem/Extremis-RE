@@ -1,3 +1,4 @@
+#include "extremis/gameplay/player/blast.h"
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -64,7 +65,7 @@ std::vector<unsigned> System::blast(game_lab::Level& level, game_lab::Vertex ori
         if (!vertex) continue;
         const game_lab::Vertex world{std::uint16_t(sector.gx + vertex->x),
                                      std::uint16_t(sector.gy + vertex->y)};
-        if (game_lab::blastStrength(origin,world) >= 75) {
+        if (extremis::gameplay::blastStrength(origin,world) >= 75) {
             sector.entitiesA.front().type |= 1;
             disabled.push_back(index);
         }
@@ -74,7 +75,7 @@ std::vector<unsigned> System::blast(game_lab::Level& level, game_lab::Vertex ori
         const auto& sector = level.sectors[enemy.sector];
         const game_lab::Vertex world{std::uint16_t(sector.gx + enemy.x),
                                      std::uint16_t(sector.gy + enemy.y)};
-        const auto damage = game_lab::blastStrength(origin,world) * 20 / 100;
+        const auto damage = extremis::gameplay::blastStrength(origin,world) * 20 / 100;
         enemy.health = damage > enemy.health ? 0xffff : std::uint16_t(enemy.health - damage);
     }
     rebuildScene();

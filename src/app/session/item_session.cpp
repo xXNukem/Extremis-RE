@@ -29,7 +29,7 @@ void ItemSession::load(const game_lab::Level& level)
     world_.emplace(level); accessCode_=level.accessCode;
     codeTargets_=level.codeTargets;
     interface_.reset(); panel_.reset(); take_=injector_=oxygen_=false; action_=Action::None;
-    inventoryRequested_=false; keysDown_.fill(false);
+    inventoryRequested_=false; keysDown_.clear();
     SDL_Log("I: toggle inventory; E: interact/confirm; WASD/arrows: navigate; Z: heal; X: oxygen; Escape: cancel zone keypad or open port menu; Backspace: close interface.");
 }
 bool ItemSession::modal() const { return interface_.has_value(); }
@@ -61,7 +61,7 @@ void ItemSession::debugShortenDestruction() {
 void ItemSession::clearInput()
 {
     action_=Action::None; inventoryRequested_=take_=injector_=oxygen_=false;
-    keysDown_.fill(false);
+    keysDown_.clear();
 }
 const interaction::State* ItemSession::interfaceState() const { return interface_?&*interface_:nullptr; }
 void ItemSession::setAvailable(bool available)

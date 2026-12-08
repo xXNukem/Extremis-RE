@@ -1,3 +1,5 @@
+#include <vortex/core/geometry/polygon.h>
+#include <vortex/core/geometry/segment.h>
 #include <cstddef>
 #include "extremis/render/first_person/camera/camera_start.h"
 #include "extremis/resources/sector_coordinates.h"
@@ -17,46 +19,19 @@ using extremis::render_detail::pi;
 using vortex::Point;
 using vortex::cross;
 
-struct PolygonBounds {
-    Point low{1e30, 1e30};
-    Point high{-1e30, -1e30};
-    double area2 = 0;
-};
-
-double segmentDistance(Point point, Point a, Point b)
-{
-    const double dx = b.x - a.x, dy = b.y - a.y;
-    const double length2 = dx * dx + dy * dy;
-    const double t = length2 == 0 ? 0 : std::clamp(
-        ((point.x - a.x) * dx + (point.y - a.y) * dy) / length2, 0.0, 1.0);
-    return std::hypot(point.x - a.x - t * dx, point.y - a.y - t * dy);
-}
-
-PolygonBounds polygonBounds(const game_lab::Sector& sector,
-                            const game_lab::Polygon& polygon)
-{
-    PolygonBounds bounds;
-    for (std::size_t i = 0; i < polygon.vertices.size(); ++i) {
-        const auto a = game_lab::worldVertex(sector, polygon.vertices[i]);
-        const auto b = game_lab::worldVertex(sector, polygon.vertices[(i + 1) % polygon.vertices.size()]);
-        bounds.area2 += cross(a, b);
-        bounds.low.x = std::min(bounds.low.x, a.x);
-        bounds.low.y = std::min(bounds.low.y, a.y);
-        bounds.high.x = std::max(bounds.high.x, a.x);
-        bounds.high.y = std::max(bounds.high.y, a.y);
-    }
-    return bounds;
+using vortex::PolygonBounds;
+PolygonBounds polygonBounds(const game_lab::Sector& sector,const game_lab::Polygon& polygon) {
+    return vortex::polygonBounds(polygon.vertices.size(),[&](std::size_t i) {
+        return game_lab::worldVertex(sector,polygon.vertices[i]);
+    });
 }
 
 double cameraClearance(Point point, const game_lab::Level& level,
                        const game_lab::Sector& sector, const game_lab::Polygon& polygon)
 {
-    double clearance = std::numeric_limits<double>::infinity();
-    for (std::size_t i = 0; i < polygon.vertices.size(); ++i) {
-        clearance = std::min(clearance, segmentDistance(point,
-            game_lab::worldVertex(sector, polygon.vertices[i]),
-            game_lab::worldVertex(sector, polygon.vertices[(i + 1) % polygon.vertices.size()])));
-    }
+    double clearance=vortex::edgeClearance(point,polygon.vertices.size(),[&](std::size_t i) {
+        return game_lab::worldVertex(sector,polygon.vertices[i]);
+    });
     // Include portals here: the initial camera must not lie on any wall segment.
     for (const auto& other : level.sectors) {
         for (const auto& wall : other.walls) {
@@ -91,10 +66,11 @@ void sampleCameraPositions(const game_lab::Level& level, const game_lab::Sector&
 
 void faceLongestSightline(const game_lab::Level& level, Camera& camera)
 {
+    const auto scene=extremis::render_detail::prepareRayScene(level,camera,nullptr);
     double longest = 0;
     for (int i = 0; i < 36; ++i) {
         const double angle = i * 2 * pi / 36;
-        const auto hit = castWallRay(level, camera, std::cos(angle), std::sin(angle));
+        const auto hit = vortex::castPreparedSceneRay(scene,{std::cos(angle),std::sin(angle)});
         if (std::isfinite(hit.distance) && hit.distance > longest) {
             longest = hit.distance;
             camera.angle = angle;

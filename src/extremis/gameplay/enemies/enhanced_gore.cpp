@@ -1,3 +1,4 @@
+#include <vortex/effects/surface_query.h>
 #include "extremis/gameplay/enemies/enhanced_gore.h"
 #include "vortex/effects/impact_response.h"
 
@@ -8,16 +9,7 @@
 namespace enemies::gore {
 namespace {
 constexpr double ceiling = 256.0;
-struct Candidate {
-    double time = 2.0;
-    vortex::effects::Impact impact{};
-};
-void consider(Candidate& best, double time, vortex::effects::Impact impact)
-{
-    if (time >= 0.0 && time <= 1.0 && time < best.time) {
-        best.time=time;best.impact=impact;
-    }
-}
+
 }
 
 std::optional<vortex::effects::Impact> trace(void* context,
@@ -25,33 +17,20 @@ std::optional<vortex::effects::Impact> trace(void* context,
 {
     const auto* env=static_cast<const Environment*>(context);
     if (!env || !env->level || !env->walls) return {};
-    const double dx=to.x-from.x,dy=to.y-from.y,dz=to.z-from.z;
-    Candidate best;
+    const double dx=to.x-from.x,dy=to.y-from.y;
+    vortex::effects::NearestImpact best;
     const auto horizontal=[&](double z,vortex::effects::Surface surface,double nz) {
-        if (std::abs(dz)<1e-12) return;
-        const double t=(z-from.z)/dz;
-        if (!(t>=0 && t<=1) || t>=best.time) return;
-        const collision::Point p{from.x+dx*t,from.y+dy*t};
-        if (!collision::locate(*env->level,p)) return;
-        consider(best,t,{{p.x,p.y,z},{0,0,nz},0,surface});
+        const auto h=vortex::effects::horizontalContact(from,to,z,nz);
+        if(h && collision::locate(*env->level,{h->point.x,h->point.y}))
+            best.consider(h->time,{h->point,h->normal,0,surface});
     };
     if (from.z>0 && to.z<=0) horizontal(0,vortex::effects::Surface::Floor,1);
     if (from.z<ceiling && to.z>=ceiling) horizontal(ceiling,vortex::effects::Surface::Ceiling,-1);
     if (dx*dx+dy*dy>1e-16) {
-        const collision::Point start{from.x,from.y},direction{dx,dy};
         for (std::size_t i=0;i<env->walls->size();++i) {
             const auto& segment=(*env->walls)[i];
-            const auto t=collision::rayDistance(segment,start,direction,best.time);
-            if (!t || *t>=best.time) continue;
-            const double z=from.z+dz*(*t);
-            if (z<0 || z>ceiling) continue;
-            const double ex=segment.b.x-segment.a.x,ey=segment.b.y-segment.a.y;
-            const double extent=std::hypot(ex,ey);
-            if (extent<1e-9) continue;
-            double nx=-ey/extent,ny=ex/extent;
-            if (nx*dx+ny*dy>0) {nx=-nx;ny=-ny;}
-            consider(best,*t,{{from.x+dx*(*t),from.y+dy*(*t),z},
-                              {nx,ny,0},static_cast<std::uint32_t>(i),vortex::effects::Surface::Wall});
+            const auto h=vortex::effects::verticalContact(from,to,segment.a,segment.b,0,ceiling,false);
+            if(h) best.consider(h->time,{h->point,h->normal,static_cast<std::uint32_t>(i),vortex::effects::Surface::Wall});
         }
     }
     // Moving leaves are NOT part of the static wall list. Trace against their
@@ -66,25 +45,14 @@ std::optional<vortex::effects::Impact> trace(void* context,
                 const auto& closed=door.faces[faceIndex];
                 const auto moving=doors::visibleFace(*env->level,door,closed);
                 if (!moving) continue;
-                const double ex=moving->b.x-moving->a.x,ey=moving->b.y-moving->a.y;
-                const double length=std::hypot(ex,ey);
-                if (length<1e-9) continue;
-                // The two opposed faces are one-sided, like the world renderer.
-                if (ex*(from.y-moving->a.y)-ey*(from.x-moving->a.x)>=-1e-8) continue;
-                const auto t=collision::rayDistance({moving->a,moving->b},
-                    {from.x,from.y},{dx,dy},best.time);
-                if (!t || *t>=best.time) continue;
-                const double z=from.z+dz*(*t);
-                if (z<0 || z>ceiling) continue;
-                const vortex::effects::Vec3 point{from.x+dx*(*t),from.y+dy*(*t),z};
-                const auto shift=vortex::effects::Vec3{
-                    (closed.b.x-closed.a.x)*fraction,(closed.b.y-closed.a.y)*fraction,0};
-                const auto rest=vortex::effects::Vec3{point.x-shift.x,point.y-shift.y,z};
+                const auto h=vortex::effects::verticalContact(from,to,moving->a,moving->b,0,ceiling,true);
+                if(!h) continue;
+                const auto rest=vortex::effects::translateAlong(h->point,closed.a,closed.b,-fraction);
                 const std::uint32_t faceId=static_cast<std::uint32_t>(doorIndex*2+faceIndex);
                 if (doorIndex*2+faceIndex>0xffffffffu) continue;
-                vortex::effects::Impact impact{point,{ey/length,-ex/length,0},faceId,
+                vortex::effects::Impact impact{h->point,h->normal,faceId,
                     vortex::effects::Surface::Wall,true,rest};
-                consider(best,*t,impact);
+                best.consider(h->time,impact);
             }
         }
     }
@@ -106,8 +74,7 @@ std::optional<vortex::effects::SurfacePose> resolveDoor(const void* context,
     if (squared<1e-12) return {};
     const unsigned phase=doors::dos::phase(env->level->connectionStates[door.stateIndex]);
     const double fraction=std::min(phase,60u)/60.0;
-    const vortex::effects::Vec3 point{restPoint.x+ex*fraction,
-        restPoint.y+ey*fraction,restPoint.z};
+    const auto point=vortex::effects::translateAlong(restPoint,closed.a,closed.b,fraction);
     const double along=((point.x-closed.a.x)*ex+(point.y-closed.a.y)*ey)/squared;
     // A sliding mark disappears only after it moves behind the jamb. It is
     // not erased: closing the door reveals it again at its attached location.

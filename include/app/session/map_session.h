@@ -1,4 +1,5 @@
 #pragma once
+#include <vortex/input/sdl_input.h>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -23,6 +24,6 @@ private:
     unsigned zone_=0;
     double ticks_=0;
     bool transitioned_=false;
-    std::array<bool,SDL_SCANCODE_COUNT> keys_{};
+    vortex::input::ModalKeyboard keys_{true};
 };
 }

@@ -1,3 +1,5 @@
+#include <vortex/world/navigation.h>
+#include <vortex/core/geometry/segment.h>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -75,24 +77,11 @@ bool connectionEnabled(const game_lab::Level& level, std::uint16_t stateIndex)
 
 std::vector<bool> connectedSectors(const game_lab::Level& level, std::size_t start)
 {
-    std::vector<bool> visible(level.sectors.size(), false);
-    if (start >= visible.size()) return visible;
-    std::vector<std::size_t> pending{start};
-    visible[start] = true;
-    while (!pending.empty()) {
-        const auto current = pending.back();
-        pending.pop_back();
-        const auto& sector = level.sectors[current];
-        // DOS: connection wall i corresponds to neighbor i, before geometric clipping.
-        for (std::size_t i = 0; i < sector.neighbors.size() && i < sector.walls.size(); ++i) {
-            const auto next = sector.neighbors[i];
-            if (next >= visible.size() || visible[next] ||
-                !connectionEnabled(level, sector.walls[i].extra)) continue;
-            visible[next] = true;
-            pending.push_back(next);
-        }
-    }
-    return visible;
+    return vortex::navigation::reachable(level.sectors.size(),start,[&](std::size_t node,auto visit) {
+        const auto& sector=level.sectors[node];
+        for (std::size_t i=0;i<sector.neighbors.size() && i<sector.walls.size();++i)
+            if (connectionEnabled(level,sector.walls[i].extra)) visit(sector.neighbors[i]);
+    });
 }
 
 std::optional<Face> visibleFace(const game_lab::Level& level, const Door& door, const Face& closedFace)
@@ -101,8 +90,7 @@ std::optional<Face> visibleFace(const game_lab::Level& level, const Door& door, 
     const auto phase = dos::phase(level.connectionStates[door.stateIndex]);
     if (phase >= 60) return std::nullopt;
     const double span = double(60 - phase) / 60;
-    return Face{{closedFace.b.x + (closedFace.a.x - closedFace.b.x) * span,
-                 closedFace.b.y + (closedFace.a.y - closedFace.b.y) * span},
+    return Face{vortex::segmentPoint(closedFace.b, closedFace.a, span),
                 closedFace.b, closedFace.material, span};
 }
 

@@ -38,7 +38,7 @@ private:
     SDL_Window* window_;
     vortex::input::SDLInput devices_;
     DoorControl& doors_;
-    std::array<bool, SDL_SCANCODE_COUNT> classicKeys_{};
+    vortex::input::ModalKeyboard classicKeys_{true};
     bool classicControls_ = false;
     bool classicReady_ = false;
     bool classicFirePressed_ = false;

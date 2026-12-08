@@ -1,3 +1,5 @@
+#include <vortex/core/graphics/frame_operations.h>
+#include <vortex/core/graphics/indexed_blit.h>
 #include <string_view>
 #include <cstddef>
 #include <cstdint>
@@ -64,15 +66,13 @@ Renderer::Renderer(Resources resources):resources_(std::move(resources))
         const auto c=resources_.palette[i];
         colors_[i]=vortex::packOpaqueRgb(c.r, c.g, c.b);
     }
+    for (unsigned sum=0;sum<=3*63;++sum) backdrop_.push_back(backdropColor(sum));
 }
 void Renderer::image(std::vector<std::uint32_t>& pixels, const spr_format::Image& s, int x, int y) const
 {
-    // EXE 0x14092 ignores pivots; clipping is defensive, not map-rectangle clipping.
-    for (int row=std::max(0,-y);row<s.height && y+row<200;++row)
-        for (int col=std::max(0,-x);col<s.width && x+col<320;++col) {
-            const auto index=s.indices[row*s.width+col];
-            if (index) pixels[(y+row)*320+x+col]=colors_[index];
-        }
+    vortex::IndexedMaterial material{s.indices.data(),s.width,s.height,colors_.data(),nullptr,0};
+    vortex::composeIndexed(material,s.width,{0,0,s.width,s.height},
+                           pixels.data(),320,200,320,{x,y,s.width,s.height});
 }
 bool Renderer::draw(std::vector<std::uint32_t>& pixels, const State& state,bool preserveWorld) const
 {
@@ -82,13 +82,7 @@ bool Renderer::draw(std::vector<std::uint32_t>& pixels, const State& state,bool 
     if (!p) return false;
     // EXE 0xa6d1: 255-floor((R6+G6+B6)/6), with 255 replaced by 254.
     // The existing port frame is RGBA: quantize its components to VGA for this backdrop only.
-    for (auto& pixel:pixels) {
-        if(preserveWorld && pixel==0) {pixel=1;continue;}
-        const unsigned r=((pixel>>24)*63+127)/255;
-        const unsigned g=(((pixel>>16)&255)*63+127)/255;
-        const unsigned b=(((pixel>>8)&255)*63+127)/255;
-        pixel=backdropColor(r+g+b);
-    }
+    vortex::applyChannelSumPalette(pixels,63,backdrop_,preserveWorld,1);
     image(pixels,map,p->x,p->y);
     if (state.markerVisible) image(pixels,resources_.compass[9],p->markerX,p->markerY);
     image(pixels,resources_.compass[0],8,16);

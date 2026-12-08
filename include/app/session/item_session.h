@@ -1,4 +1,5 @@
 #pragma once
+#include <vortex/input/sdl_input.h>
 #include <cstddef>
 #include <optional>
 #include <vector>
@@ -78,7 +79,7 @@ private:
     bool animate(double seconds, SurvivalSession& player, GameAudio& audio, DoorControl* security);
     void finishPhase(SurvivalSession& player, GameAudio& audio, DoorControl* security);
     void usePendingCard(SurvivalSession& player, GameAudio& audio, DoorControl* security);
-    std::array<bool, SDL_SCANCODE_COUNT> keysDown_{};
+    vortex::input::ModalKeyboard keysDown_{true};
     void open(std::size_t index, SurvivalSession& player, bool ignoreLockerCodes);
     void showContents(const SurvivalSession& player);
     void navigate(Action action);

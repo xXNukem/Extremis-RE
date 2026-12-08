@@ -1,3 +1,4 @@
+#include <vortex/core/geometry/box_contact.h>
 #include <cstddef>
 #include <cstdint>
 #include "extremis/world/objet_collision.h"
@@ -53,15 +54,11 @@ Point constrainObjets(const game_lab::Level& level, unsigned sectorIndex,
         const double r = objetExtent(level.objetBank,image);
         if (r == 0) continue;
         const auto [x, y] = game_lab::worldVertex(sector, entity.vertex);
-        if (candidate.x < x-r || candidate.x >= x+r ||
-            candidate.y < y-r || candidate.y >= y+r) continue;
-        int normal;
-        if (before.y >= y+r) { candidate.y = y+r; normal = 540; }
-        else if (before.y <= y-r) { candidate.y = y-r; normal = 180; }
-        else if (before.x >= x+r) { candidate.x = x+r; normal = 360; }
-        else if (before.x <= x-r) { candidate.x = x-r; normal = 0; }
-        else continue;
+        const auto face=vortex::resolveBoxEntry(before,candidate,{x-r,y-r},{x+r,y+r},vortex::BoxBoundary::halfOpen);
+        if (!face) continue;
         if (enemyAngle) {
+            constexpr int normals[]{0,180,360,540};
+            const int normal=normals[unsigned(*face)];
             // DOS 0x10ff7 / 0x3e9e: normalize each angle to [-360,360]
             // before subtracting; preserve the sign at the antipodal tie.
             const auto signedAngle = [](int angle) {

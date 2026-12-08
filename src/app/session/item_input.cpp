@@ -15,7 +15,7 @@ bool ItemSession::handleEvent(const SDL_Event& event, std::uint32_t windowId)
 {
     if (event.type==SDL_EVENT_WINDOW_FOCUS_LOST && event.window.windowID==windowId) {
         action_=Action::None; inventoryRequested_=take_=injector_=oxygen_=false;
-        resumeAnimation_=true; keysDown_.fill(false);
+        resumeAnimation_=true; keysDown_.clear();
         return false;
     }
     if (event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_MOUSE_BUTTON_UP)
@@ -31,10 +31,11 @@ bool ItemSession::handleEvent(const SDL_Event& event, std::uint32_t windowId)
     const bool gameplayAction=key==SDL_SCANCODE_E || key==SDL_SCANCODE_I ||
                               key==SDL_SCANCODE_Z || key==SDL_SCANCODE_X;
     if (event.type==SDL_EVENT_KEY_UP) {
-        keysDown_[key]=false;
+        keysDown_.update(key,false,false);
         return modal() || inventoryRequested_ || gameplayAction;
     }
-    const bool held=std::exchange(keysDown_[key],true);
+    const bool held=keysDown_[key];
+    keysDown_.update(key,true,event.key.repeat);
     if (held || event.key.repeat) return modal() || gameplayAction;
     if (!modal() && inventoryRequested_) {
         // I and Escape may arrive in one SDL pump before the opening update.

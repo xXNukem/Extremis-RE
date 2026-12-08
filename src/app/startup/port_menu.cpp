@@ -1,3 +1,6 @@
+#include <vortex/audio/mixer.h>
+#include <vortex/platform/sdl_presentation.h>
+#include <vortex/audio/sdl_player.h>
 #include "extremis/render/first_person/presentation/first_person_view.h"
 #include "platform/sdl/video/render_state.h"
 #ifdef EXTREMIS_VORTEX_GPU
@@ -33,28 +36,6 @@ using app::menu_detail::renderPortMenu;
 #include "port_menu_data_pulse.inc"
 #include "port_menu_navigation.inc"
 
-// SDL menu owns the logical view and restores its caller's rendering state.
-struct RenderRestore {
-    SDL_Renderer* r;
-    int width=0,height=0;
-    float x=1.f,y=1.f;
-    SDL_RendererLogicalPresentation mode=SDL_LOGICAL_PRESENTATION_DISABLED;
-    SDL_BlendMode blend=SDL_BLENDMODE_NONE;
-    Uint8 red=0,green=0,blue=0,alpha=255;
-    bool saved=false;
-    explicit RenderRestore(SDL_Renderer* target):r(target) {
-        saved=SDL_GetRenderLogicalPresentation(r,&width,&height,&mode) &&
-              SDL_GetRenderScale(r,&x,&y) && SDL_GetRenderDrawBlendMode(r,&blend) &&
-              SDL_GetRenderDrawColor(r,&red,&green,&blue,&alpha);
-    }
-    ~RenderRestore() {
-        if (!saved) return;
-        SDL_SetRenderLogicalPresentation(r,width,height,mode);
-        SDL_SetRenderScale(r,x,y); SDL_SetRenderDrawBlendMode(r,blend);
-        SDL_SetRenderDrawColor(r,red,green,blue,alpha);
-    }
-};
-
 struct InputReset {
     ~InputReset() {
         SDL_ResetKeyboard();
@@ -69,17 +50,12 @@ struct InputReset {
 class MenuAudio {
     struct OriginalSound {
         std::vector<float> pcm;
-        SDL_AudioStream* stream=nullptr;
+        vortex::audio::OutputStream stream;
     };
 public:
     MenuAudio(const std::filesystem::path& dataDirectory, float gain) {
-        if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) return;
-        initialized_=true;
-        const SDL_AudioSpec hoverSpec{SDL_AUDIO_F32,1,48000};
-        stream_=SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&hoverSpec,nullptr,nullptr);
-        if (stream_ && (!SDL_SetAudioStreamGain(stream_,gain) || !SDL_ResumeAudioStreamDevice(stream_))) {
-            SDL_DestroyAudioStream(stream_); stream_=nullptr;
-        }
+        std::string error;
+        if (stream_.openQueue(48000, gain, error) && !stream_.resume()) stream_.close();
         if (dataDirectory.empty()) return;
         try {
             const auto bank=audio::loadBank(dataDirectory/"BANK.DSS");
@@ -95,39 +71,28 @@ public:
                 const auto& effect=bank[id];
                 auto& sound=originalSounds_[index];
                 const auto& pcm=effect.sample.pcm;
-                sound.pcm.reserve(pcm.size());
-                // Same bank volume and fade ramps as the DOS audio player.
-                const float sampleGain=float(effect.volume)/256.f;
-                for (std::size_t i=0;i<pcm.size();++i) {
-                    const float rise=std::min(1.f,float(i+1)/32.f);
-                    const float fall=std::min(1.f,float(pcm.size()-i)/32.f);
-                    sound.pcm.push_back(pcm[i]*sampleGain*std::min(rise,fall));
+                vortex::audio::prepareOneShot(pcm,sound.pcm,float(effect.volume)/256.f,32);
+                if (!sound.stream.openQueue(int(effect.sample.rate), gain, error) || !sound.stream.resume()) {
+                    SDL_Log("Port menu original BANK[%zu] failed: %s", id,
+                            error.empty() ? SDL_GetError() : error.c_str());
+                    sound.stream.close();
                 }
-                const SDL_AudioSpec spec{SDL_AUDIO_F32,1,int(effect.sample.rate)};
-                sound.stream=SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&spec,nullptr,nullptr);
-                if (sound.stream && (!SDL_SetAudioStreamGain(sound.stream,gain) || !SDL_ResumeAudioStreamDevice(sound.stream))) {
-                    SDL_DestroyAudioStream(sound.stream); sound.stream=nullptr;
-                }
-                if (!sound.stream) SDL_Log("Port menu original BANK[%zu] failed: %s",id,SDL_GetError());
             }
         } catch (const std::exception& e) {
             SDL_Log("Port menu original BANK.DSS key unavailable: %s",e.what());
         }
     }
-    ~MenuAudio() {
-        for (auto& sound:originalSounds_)
-            if (sound.stream) SDL_DestroyAudioStream(sound.stream);
-        if (stream_) SDL_DestroyAudioStream(stream_);
-        if (initialized_) SDL_QuitSubSystem(SDL_INIT_AUDIO);
-    }
     void setVolume(float gain) {
-        if (stream_) SDL_SetAudioStreamGain(stream_,gain);
+        stream_.setGain(gain);
         for (auto& sound : originalSounds_)
-            if (sound.stream) SDL_SetAudioStreamGain(sound.stream,gain);
+            sound.stream.setGain(gain);
     }
     void hover() {
         if (SDL_GetTicksNS() < transitionProtectedUntil_) return;
-        play(dataPulse);
+        if (!stream_.ready()) return;
+        static const auto pcm=vortex::audio::pcm16ToFloat(dataPulse);
+        if (!stream_.replace(pcm.data(), pcm.size()))
+            SDL_Log("Port menu hover audio failed: %s",SDL_GetError());
     }
     // DOS interfaceKey() uses BANK[28] for both code-entry and delete keys.
     void enter() { transitionProtectedUntil_=SDL_GetTicksNS()+180000000ULL; playOriginal(0); }
@@ -135,31 +100,21 @@ public:
     // Cabinet confirmation BANK[12]: a value actually changed, not just a row selection.
     void adjust() {
         transitionProtectedUntil_=SDL_GetTicksNS()+180000000ULL;
-        if (stream_) SDL_ClearAudioStream(stream_); // Do not mask the adjustment with hover.
+        stream_.clearQueue(); // Do not mask the adjustment with hover.
         playOriginal(1);
     }
 
 private:
     void playOriginal(std::size_t index) {
         auto& sound=originalSounds_[index];
-        if (!sound.stream || sound.pcm.empty()) return;
-        if (!SDL_ClearAudioStream(sound.stream) ||
-            !SDL_PutAudioStreamData(sound.stream,sound.pcm.data(),int(sound.pcm.size()*sizeof(float))))
+        if (!sound.stream.ready() || sound.pcm.empty()) return;
+        if (!sound.stream.replace(sound.pcm.data(), sound.pcm.size()))
             SDL_Log("Port menu original BANK sound failed: %s",SDL_GetError());
     }
-    template<std::size_t N>
-    void play(const std::array<std::int16_t,N>& source) {
-        if (!stream_) return;
-        std::array<float,N> pcm{};
-        for (std::size_t i=0;i<N;++i) pcm[i]=float(source[i])/32768.f;
-        if (!SDL_ClearAudioStream(stream_) ||
-            !SDL_PutAudioStreamData(stream_,pcm.data(),int(pcm.size()*sizeof(float))))
-            SDL_Log("Port menu hover audio failed: %s",SDL_GetError());
-    }
-    SDL_AudioStream* stream_=nullptr;
+    vortex::audio::OutputStream stream_;
     std::array<OriginalSound,2> originalSounds_{};
     Uint64 transitionProtectedUntil_=0;
-    bool initialized_=false;
+
 };
 
 } // namespace
@@ -275,7 +230,7 @@ SDL_Renderer* createPortRenderer(SDL_Window* window, const UserSettings& setting
     }
 
 #ifdef SDL_PLATFORM_MACOS
-    platform::sdl::configureMetalFullscreenPresentation(renderer);
+    vortex::presentation::setMetalDrawableCount(renderer,2);
 #endif
 
     return renderer;
@@ -297,8 +252,8 @@ PortMenuResult showPortMenu(SDL_Window*& window, SDL_Renderer*& renderer,
                             [[maybe_unused]] const std::function<void(SDL_Window*)>& rebindInput)
 {
     if (!window || !renderer) return PortMenuChoice::Error;
-    RenderRestore restore(renderer);
-    const auto configureMenu=[&] { return restore.saved &&
+    vortex::presentation::RenderState restore(renderer,vortex::presentation::BlendState::Preserve);
+    const auto configureMenu=[&] { return restore.valid() &&
         SDL_SetRenderLogicalPresentation(renderer,640,400,SDL_LOGICAL_PRESENTATION_LETTERBOX) &&
         SDL_SetRenderScale(renderer,1.f,1.f) &&
         SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND); };
@@ -399,6 +354,7 @@ PortMenuResult showPortMenu(SDL_Window*& window, SDL_Renderer*& renderer,
 #ifdef EXTREMIS_VORTEX_GPU
                     traceSwitch("switch: destroy SDL renderer");
 #endif
+                    restore.rebind(nullptr);
                     SDL_DestroyRenderer(renderer);
 #ifdef EXTREMIS_VORTEX_GPU
                     vortex::gpu::traceOperation("switch: renderer destroyed; recreate");
@@ -414,14 +370,14 @@ PortMenuResult showPortMenu(SDL_Window*& window, SDL_Renderer*& renderer,
                     } else
 #endif
                     renderer=createPortRenderer(window,settings);
-                    restore.r=renderer;
+                    restore.rebind(renderer);
                     state.setRenderer(renderer);
                     rendererReady=renderer && configureMenu();
 #ifdef EXTREMIS_VORTEX_GPU
                     vortex::gpu::traceOperation("switch: configure replacement",vortex::gpu::presenterDevice(renderer),
                                                 rendererReady ? nullptr : SDL_GetError());
 #endif
-                    if (!rendererReady) { restore.saved=false; return; }
+                    if (!rendererReady) { restore.rebind(nullptr); return; }
                     applyPreferredVSync(renderer,settings);
                     loadFont();
                 }

@@ -1,3 +1,6 @@
+#include "extremis/resources/executable_text.h"
+#include <vortex/core/graphics/indexed_material.h>
+#include <vortex/core/graphics/indexed_blit.h>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -42,9 +45,7 @@ Resources loadResources(const std::filesystem::path& directory) {
     std::ifstream exe(directory.parent_path()/"EXTREMIS.EXE",std::ios::binary);
     const unsigned offsets[]{0x22e2c,0x22edf,0x22fa5,0x2306b},lengths[]{178,197,197,214};
     for(unsigned i=0;i<4;++i) {
-        exe.seekg(offsets[i]);r.text[i].resize(lengths[i]);
-        if(!exe.read(r.text[i].data(),lengths[i]) || exe.get()!=0 || r.text[i].find('\0')!=std::string::npos)
-            throw std::runtime_error("Missing or unsupported shuttle text in EXTREMIS.EXE");
+        r.text[i]=extremis::resources::readFixedText(exe,offsets[i],lengths[i]);
     }
     return r;
 }
@@ -67,12 +68,8 @@ void Presentation::sprite(unsigned bank,int n,int x,int y,int w,int h) {
     if(n<1 || unsigned(n)>resources_.sprites[bank].size()) return;
     const auto& s=resources_.sprites[bank][n-1];
     if(w<0) {w=s.width;h=s.height;} if(w<=0 || h<=0) return;
-    const std::int64_t dx=(std::int64_t(s.width)<<16)/w,dy=(std::int64_t(s.height)<<16)/h;
-    for(int py=std::max(0,y);py<std::min(200,y+h);++py)
-        for(int px=std::max(0,x);px<std::min(320,x+w);++px) {
-            auto color=s.indices[((py-y)*dy>>16)*s.width+((px-x)*dx>>16)];
-            if(color) canvas_[py*320+px]=color;
-        }
+    vortex::blitIndexed(s.indices.data(),s.width,s.height,s.width,{0,0,s.width,s.height},
+                        canvas_.data(),320,200,320,{x,y,w,h},0);
 }
 void Presentation::callback() {
     for(unsigned i=0;i<9;++i) {
@@ -110,15 +107,17 @@ void Presentation::callback() {
     textDone_=characters_>=text.size();if(!textDone_) ++characters_;
 }
 void Presentation::colors(unsigned brightness) {
-    for(unsigned i=0;i<64000;++i) {
-        auto c=palette_[canvas_[i]];std::uint32_t out=255;
+    std::array<std::uint32_t,256> colors;
+    for(unsigned i=0;i<colors.size();++i) {
+        auto c=palette_[i];std::uint32_t out=255;
         for(int shift:{24,16,8}) {
             unsigned v=(c>>shift)&255;
             if(brightness!=100) {v=(v>>2)*brightness/100;v=(v<<2)|(v>>4);}
             out|=v<<shift;
         }
-        pixels_[i]=out;
+        colors[i]=out;
     }
+    vortex::IndexedMaterial{canvas_.data(),320,200,colors.data()}.write(pixels_.data(),320);
 }
 void Presentation::enter(Scene s) {
     scene_=s;ticks_=0;frame_=0;waiting_=false;cut_=false;

@@ -1,3 +1,4 @@
+#include <vortex/core/graphics/frame_operations.h>
 #include <cstddef>
 #include <array>
 #include <cstdint>
@@ -29,12 +30,7 @@ PaletteTint lampTint(const game_lab::Level& level, unsigned index, double x, dou
     return {};
 }
 
-void tintFrame(const std::uint32_t* source, std::uint32_t* output, std::size_t count, PaletteTint tint)
-{
-    if (!tint.percent && !tint.optics) {
-        std::copy_n(source, count, output);
-        return;
-    }
+vortex::ChannelTables tintChannels(PaletteTint tint,bool quantize,unsigned fade) {
     const auto amount = std::min(tint.percent, 100u);
     const auto scale = ((100 - amount) * 65536u) / 100;
     constexpr unsigned shifts[]{24, 16, 8};
@@ -45,14 +41,21 @@ void tintFrame(const std::uint32_t* source, std::uint32_t* output, std::size_t c
             auto dac = (value * 63 + 127) / 255;
             if (tint.optics) dac = channel==1 ? std::min(63u,dac*2) : 0;
             const auto mixed = ((dac * scale) >> 16) + target;
-            table[channel][value] = ((mixed * 255 + 31) / 63) << shifts[channel];
+            const auto byte=amount || tint.optics || quantize ? (mixed*255+31)/63 : value;
+            table[channel][value]=(byte*(100-std::min(fade,100u))/100)<<shifts[channel];
         }
     }
-    for (std::size_t i = 0; i < count; ++i) {
-        const auto color = source[i];
-        output[i] = table[0][color >> 24] | table[1][(color >> 16) & 255] |
-                    table[2][(color >> 8) & 255] | (color & 255);
+    return table;
+}
+
+void tintFrame(const std::uint32_t* source, std::uint32_t* output, std::size_t count, PaletteTint tint)
+{
+    if (!tint.percent && !tint.optics) {
+        std::copy_n(source, count, output);
+        return;
     }
+    const auto table=tintChannels(tint,false,0);
+    vortex::applyChannelTables(source,output,count,table);
 }
 
 unsigned PowerSurge::randomWord()

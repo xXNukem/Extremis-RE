@@ -1,3 +1,4 @@
+#include <vortex/core/graphics/frame_operations.h>
 #pragma once
 
 #include <array>
@@ -14,6 +15,7 @@ struct PaletteTint {
 };
 
 PaletteTint lampTint(const game_lab::Level& level, unsigned sector, double x, double y, bool enabled = true);
+vortex::ChannelTables tintChannels(PaletteTint tint,bool quantize,unsigned fade);
 void tintFrame(const std::uint32_t* source, std::uint32_t* output, std::size_t count, PaletteTint tint);
 
 class PowerSurge {

@@ -9,14 +9,14 @@ namespace original_map {
 void Session::beginFrame(unsigned zone)
 {
     transitioned_=false;
-    if (zone_!=zone) { state_.reset(); ticks_=0; keys_.fill(false); transitioned_=true; }
+    if (zone_!=zone) { state_.reset(); ticks_=0; keys_.clear(); transitioned_=true; }
     zone_=zone;
 }
 bool Session::handleEvent(const SDL_Event& e, std::uint32_t windowId, const Camera* camera,
                          bool gameplay, bool transferred, bool blocked, bool available,
                          SurvivalSession& player)
 {
-    if (e.type==SDL_EVENT_WINDOW_FOCUS_LOST && e.window.windowID==windowId) keys_.fill(false);
+    if (e.type==SDL_EVENT_WINDOW_FOCUS_LOST && e.window.windowID==windowId) keys_.clear();
     if (e.type==SDL_EVENT_WINDOW_FOCUS_GAINED && e.window.windowID==windowId && modal())
         transitioned_=true; // Discard the unfocused interval of the marker clock.
     if (e.type==SDL_EVENT_MOUSE_BUTTON_DOWN || e.type==SDL_EVENT_MOUSE_BUTTON_UP)
@@ -27,8 +27,9 @@ bool Session::handleEvent(const SDL_Event& e, std::uint32_t windowId, const Came
     const auto key=e.key.scancode;
     if (key<=SDL_SCANCODE_UNKNOWN || key>=SDL_SCANCODE_COUNT) return blocksSimulation();
     const bool opening=key==SDL_SCANCODE_M || key==SDL_SCANCODE_SEMICOLON;
-    if (e.type==SDL_EVENT_KEY_UP) { keys_[key]=false; return blocksSimulation() || opening; }
-    const bool held=std::exchange(keys_[key],true);
+    if (e.type==SDL_EVENT_KEY_UP) { keys_.update(key,false,false); return blocksSimulation() || opening; }
+    const bool held=keys_[key];
+    keys_.update(key,true,e.key.repeat);
     if (modal()) {
         if ((opening || key==SDL_SCANCODE_SPACE) && !held && !e.key.repeat) {
             state_.reset(); transitioned_=true;
@@ -60,7 +61,7 @@ void Session::update(double seconds, bool focused)
 namespace original_map {
 void Session::clearInput()
 {
-    keys_.fill(false);
+    keys_.clear();
 }
 
 bool Session::modal() const

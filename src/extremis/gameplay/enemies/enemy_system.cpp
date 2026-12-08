@@ -1,3 +1,5 @@
+#include <vortex/core/geometry/box_contact.h>
+#include <vortex/render/first_person/sprites/billboard_query.h>
 #include <cstddef>
 #include <functional>
 #include <cstdint>
@@ -34,17 +36,7 @@ void frame(game_lab::EnemyRecord& enemy, unsigned image)
 {
     enemy.sprite=std::uint16_t(0x8000|(enemy.sprite&0x2000)|image);
 }
-std::vector<std::uint8_t> read(const std::filesystem::path& path)
-{
-    std::ifstream file(path,std::ios::binary|std::ios::ate);
-    if (!file || file.tellg()<0 || file.tellg()>64*1024*1024)
-        throw std::runtime_error("Cannot read monster resource: "+path.string());
-    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(file.tellg()));
-    file.seekg(0);
-    if (!file.read(reinterpret_cast<char*>(bytes.data()),bytes.size()))
-        throw std::runtime_error("Truncated monster resource");
-    return bytes;
-}
+
 
 }
 void System::load(const game_lab::Level& level, const std::filesystem::path& directory)
@@ -52,28 +44,14 @@ void System::load(const game_lab::Level& level, const std::filesystem::path& dir
     if(level.monsBank<1 || level.monsBank>original::profiles.size())
         throw std::runtime_error("Unsupported monster bank ID");
     const auto& profile=original::profiles[level.monsBank-1];
-    const std::string name = "MONS" + std::to_string(level.monsBank);
-
-    auto bank = sprites::decode(
-        read(directory / (name + ".SPR")),
-        wall_textures::loadPalette(
-            directory / ("PAL" + std::to_string(level.palBank) + ".PAL"))
-    );
-
-    auto masks = read(directory / (name + ".SPT"));
-
-    if (bank.images.empty() ||
-        masks.size() != bank.images.size() * 8 ||
-        bank.images[0].texture.height == 0)
-    {
-        throw std::runtime_error("Invalid monster bank: " + name);
-    }
+    auto assets=sprites::loadMonsterBank(directory,level.monsBank,level.palBank);
+    auto& bank=assets.images;
     if (bank.images.size() != profile.frames)
         throw std::runtime_error("Invalid native monster action/effect image count");
     std::vector<collision::Point> origins;
     for (const auto& enemy:level.enemies) {
         const auto& sector=level.sectors.at(enemy.sector);
-        if ((enemy.sprite&255)>=bank.images.size()) throw std::runtime_error("Invalid monster frame: " + name);
+        if ((enemy.sprite&255)>=bank.images.size()) throw std::runtime_error("Invalid monster frame in bank "+std::to_string(level.monsBank));
         origins.push_back({double(sector.gx),double(sector.gy)});
     }
     scene_.objects.reserve(level.enemies.size());
@@ -83,7 +61,7 @@ void System::load(const game_lab::Level& level, const std::filesystem::path& dir
     directionalCycle_ = bank_!=1; // Preserve the established MONS1 presentation.
     baseHeight_=profile.height; speed_=profile.speed; baseElevation_=profile.elevation;
     recoil5_.assign(level.enemies.size(),0);
-    records_=level.enemies; origins_=std::move(origins); masks_=std::move(masks);
+    records_=level.enemies; origins_=std::move(origins); masks_=std::move(assets.masks);
     doorRequestCandidates_.clear();
     scene_.bank=std::move(bank); accumulator_=0; reaction_=attackSound_=ticks_=0; wasActive_=false;
     sounds_.clear(); effects_.reset(); gore_.clear();
@@ -310,25 +288,17 @@ std::optional<ShotHit> System::trace(const Camera& view, collision::Point origin
                                     collision::Point direction, double range) const
 {
     const double c=std::cos(view.angle),s=std::sin(view.angle);
-    const double denominator=direction.x*c+direction.y*s;
-    if (denominator<=1e-9) return {};
     std::optional<ShotHit> best;
     for (std::size_t i = 0; i < scene_.objects.size(); ++i) {
         const auto& object = scene_.objects[i];
-        if (object.image >= scene_.bank.images.size() || object.image >= masks_.size()/8)
+        if (object.image >= scene_.bank.images.size() || object.image >= masks_.size())
             throw std::runtime_error("Invalid monster mask index");
         const auto& image=scene_.bank.images[object.image];
-        const double distance=((object.x-origin.x)*c+(object.y-origin.y)*s)/denominator;
-        if (distance<0 || distance>=range) continue;
-        const double scale=object.height/image.texture.height;
-        const double side=(origin.x+direction.x*distance-object.x)*s-
-                          (origin.y+direction.y*distance-object.y)*c;
-        const double anchor=object.flipX?image.texture.width-image.anchorX:image.anchorX;
-        const double u=anchor+side/scale;
-        const double v=image.anchorY+(object.z-view.viewHeight())/scale;
-        if (u<0 || v<0 || u>=image.texture.width || v>=image.texture.height) continue;
+        const auto hit=vortex::sprites::intersectBillboard(object,image,origin,direction,{c,s},view.viewHeight(),range);
+        if (!hit) continue;
+        const auto [distance,u,v]=*hit;
         const unsigned column=unsigned(u*8/image.texture.width),row=unsigned(v*8/image.texture.height);
-        if (masks_[object.image*8+row]&(1u<<column)) continue; // Native bit1 means MISS.
+        if (masks_[object.image][row]&(1u<<column)) continue; // Native bit1 means MISS.
         best=ShotHit{objectRecords_[i],distance}; range=distance;
     }
     return best;
@@ -373,12 +343,10 @@ void System::constrainPlayer(const game_lab::Level& level, const Camera& before,
     for (std::size_t i = 0; i < scene_.objects.size(); ++i) {
         const auto& object = scene_.objects[i];
         if (records_[objectRecords_[i]].sector!=location->sector) continue;
-        const double left=object.x-100,right=object.x+100,top=object.y-100,bottom=object.y+100;
-        if (after.x<left || after.x>right || after.y<top || after.y>bottom) continue;
-        if (before.y>=bottom) after.y=bottom+skin;
-        else if (before.y<=top) after.y=top-skin;
-        else if (before.x>=right) after.x=right+skin;
-        else if (before.x<=left) after.x=left-skin;
+        collision::Point next{after.x,after.y};
+        vortex::resolveBoxEntry({before.x,before.y},next,{object.x-100,object.y-100},
+            {object.x+100,object.y+100},vortex::BoxBoundary::closed,skin);
+        after.x=next.x; after.y=next.y;
     }
     if (after.x==proposed.x && after.y==proposed.y) return;
     const auto corrected=collision::move(walls,{before.x,before.y},{after.x-before.x,after.y-before.y});

@@ -1,3 +1,5 @@
+#include <vortex/core/graphics/indexed_material.h>
+#include <array>
 #include <string_view>
 #include <cstddef>
 #include <algorithm>
@@ -66,6 +68,9 @@ bool CreditsFont::load(SDL_Renderer* r, const std::filesystem::path& path)
     clear();
     const auto sprites=spr_format::load(path);
     if (sprites.size()!=86) return false;
+    std::array<std::uint32_t,256> maskColors;
+    maskColors.fill(0xffffffffu);
+    maskColors[0]=0;
     for (std::size_t i=42; i<86; ++i) {
         const auto& sprite=sprites[i];
         if (sprite.width<=0 || sprite.width>32 || sprite.height!=10 ||
@@ -74,8 +79,8 @@ bool CreditsFont::load(SDL_Renderer* r, const std::filesystem::path& path)
             return false;
         }
         std::vector<std::uint32_t> pixels(sprite.indices.size(),0);
-        for (std::size_t p=0;p<pixels.size();++p)
-            if (sprite.indices[p]) pixels[p]=0xffffffffu;
+        vortex::IndexedMaterial{sprite.indices.data(),sprite.width,sprite.height,maskColors.data()}
+            .write(pixels.data(),sprite.width);
         auto* texture=SDL_CreateTexture(r,SDL_PIXELFORMAT_ABGR8888,
                                         SDL_TEXTUREACCESS_STATIC,sprite.width,10);
         if (!texture || !SDL_UpdateTexture(texture,nullptr,pixels.data(),sprite.width*4) ||

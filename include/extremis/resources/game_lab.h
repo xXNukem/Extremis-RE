@@ -68,8 +68,6 @@ struct Level {
     std::vector<Vertex> trailingOrigins;
 };
 
-std::optional<Vertex> bombOrigin(const Level& level, unsigned sector, std::uint16_t x, std::uint16_t y);
-unsigned blastStrength(Vertex origin, Vertex target);
 
 struct Header {
     std::uint16_t levelCount;

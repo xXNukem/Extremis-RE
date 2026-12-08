@@ -45,9 +45,7 @@ void require(bool condition, const std::string& message)
 
 CameraProjection projection(const Camera& camera, int width, int referenceWidth)
 {
-    const double plane = std::tan(fov * 0.5) * double(width) / referenceWidth;
-    return {width, 1080, std::cos(camera.angle), std::sin(camera.angle),
-            plane, width / (2 * plane), camera.viewHeight()};
+    return vortex::first_person::standardProjection(width,1080,camera.angle,camera.viewHeight(),fov,referenceWidth).columns;
 }
 
 void checkRay(StaticRayGrid& grid, const PreparedRayScene& scene, const Camera& camera,

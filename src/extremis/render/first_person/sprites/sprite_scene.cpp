@@ -1,3 +1,4 @@
+#include <vortex/render/first_person/sprites/image_edits.h>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -12,26 +13,6 @@
 #include <utility>
 
 namespace sprites {
-namespace {
-void copyPatch(Image& target, const Image& source, int x, int y)
-{
-    const auto& src = source.texture;
-    auto& dst = target.texture;
-    if (x < 0 || y < 0 || x + src.width > dst.width || y + src.height > dst.height ||
-        src.width <= 0 || src.height <= 0 || source.indices.size() != src.pixels.size() ||
-        target.indices.size() != dst.pixels.size())
-        throw std::runtime_error("Invalid original OBJET composition bounds");
-    for (int row = 0; row < src.height; ++row) {
-        const auto from = std::size_t(row) * src.width;
-        const auto to = std::size_t(y + row) * dst.width + x;
-        std::copy_n(source.indices.begin() + from, src.width, target.indices.begin() + to);
-        std::copy_n(src.pixels.begin() + from, src.width, dst.pixels.begin() + to);
-    }
-}
-
-
-}
-
 std::optional<double> worldHeight(unsigned bank, std::size_t image)
 {
     if(bank<1 || bank>original::counts.size() || image>=original::counts[bank-1]) return {};
@@ -41,29 +22,18 @@ std::optional<double> worldHeight(unsigned bank, std::size_t image)
 void composeImages(Scene& scene, unsigned tick, bool scroll)
 {
     if(!scene.animateImages) return;
-    auto& images=scene.bank.images;
     // EXE 0x14d1f..0x1517e. Convert its one-based sprite API here only.
     const auto patch=[&](unsigned to,unsigned from,int x,int y) {
-        if(to==0 || from==0 || to>images.size() || from>images.size())
+        if (!to || !from || !vortex::sprites::copyImageRegion(scene.bank,to-1,from-1,x,y))
             throw std::runtime_error("Invalid original OBJET animation image");
-        copyPatch(images[to-1],images[from-1],x,y);
     };
     const auto flow=[&](unsigned target,const auto& table) {
         if(!scroll) return;
-        auto& image=images.at(target-1);
-        const auto width=image.texture.width, height=image.texture.height;
         for(unsigned col=0;col<table[1];++col) {
             if(((table[1]-col)&1)!=(tick&1)) continue;
             const unsigned x=table[0]+col,y=table[2+2*col],length=table[3+2*col];
-            if(x>=unsigned(width) || y+length>=unsigned(height))
+            if (!vortex::sprites::rotateImageColumn(scene.bank,target-1,x,y,length+1))
                 throw std::runtime_error("Invalid original OBJET column rotation");
-            const auto first=y*width+x;
-            const auto index=image.indices[first]; const auto color=image.texture.pixels[first];
-            for(unsigned row=0;row<length;++row) {
-                image.indices[first+row*width]=image.indices[first+(row+1)*width];
-                image.texture.pixels[first+row*width]=image.texture.pixels[first+(row+1)*width];
-            }
-            image.indices[first+length*width]=index; image.texture.pixels[first+length*width]=color;
         }
     };
     const unsigned ping4=(tick&7)<4?(tick&7):((~tick)&3);

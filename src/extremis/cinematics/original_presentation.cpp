@@ -1,3 +1,5 @@
+#include <vortex/core/graphics/indexed_blit.h>
+#include <vortex/core/graphics/indexed_material.h>
 #include <cstddef>
 #include <array>
 #include <cstdint>
@@ -103,13 +105,9 @@ void Presentation::logo(int t,bool scaled) {
     const int x=scaled?-106+195*t/160:89-s.anchorX;
     const int y=scaled?-64+118*t/160:54-s.anchorY;
     const int w=scaled?532-399*t/160:s.width,h=scaled?328-246*t/160:s.height;
-    const std::int64_t dx=(std::int64_t(s.width)<<16)/w,dy=(std::int64_t(s.height)<<16)/h;
     canvas_.assign(64000,0);
-    for(int py=std::max(0,y);py<std::min(200,y+h);++py)
-        for(int px=std::max(0,x);px<std::min(320,x+w);++px) {
-            const auto c=s.indices[std::size_t((py-y)*dy>>16)*s.width+((px-x)*dx>>16)];
-            if(c) canvas_[py*320+px]=c;
-        }
+    vortex::blitIndexed(s.indices.data(),s.width,s.height,s.width,{0,0,s.width,s.height},
+                        canvas_.data(),320,200,320,{x,y,w,h},0);
     brightness_=scaled?std::clamp(100*t/160,0,100):100;
     colors();
 }
@@ -123,7 +121,7 @@ void Presentation::colors() {
         }
         colors[i]=(rgb<<8)|255;
     }
-    for(unsigned i=0;i<64000;++i) pixels_[i]=colors[canvas_[i]];
+    vortex::IndexedMaterial{canvas_.data(),320,200,colors.data()}.write(pixels_.data(),320);
 }
 void Presentation::advance(double seconds,bool key) {
     if(screen_==Screen::Done || !std::isfinite(seconds) || seconds<0) return;

@@ -1,3 +1,4 @@
+#include <vortex/platform/sdl_presentation.h>
 #include <cstdint>
 #include <filesystem>
 #include "extremis/cinematics/original_ending_player.h"
@@ -28,9 +29,8 @@ StartupCreditsResult showOriginalEnding(SDL_Window* window,SDL_Renderer* rendere
         platform::sdl::RenderState restore(renderer);
         if(!SDL_SetRenderLogicalPresentation(renderer,320,200,SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
            !SDL_SetRenderScale(renderer,1,1)) throw std::runtime_error(SDL_GetError());
-        std::unique_ptr<SDL_Texture,decltype(&SDL_DestroyTexture)> texture(
-            SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_STREAMING,320,200),SDL_DestroyTexture);
-        if(!texture || !SDL_SetTextureScaleMode(texture.get(),SDL_SCALEMODE_NEAREST)) throw std::runtime_error(SDL_GetError());
+        auto texture=vortex::presentation::createFrameTexture(renderer,320,200,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_STREAMING,SDL_SCALEMODE_NEAREST,std::nullopt);
+        if(!texture) throw std::runtime_error(SDL_GetError());
         platform::sdl::CinematicVoiceStream audio;
         audio.open(loadVoices(directory), "Original ending", gain);
         SDL_Log("Original ending: nominal PIT/70 Hz retrace timing; Escape disabled (see ending.md)");
@@ -52,9 +52,8 @@ StartupCreditsResult showOriginalEnding(SDL_Window* window,SDL_Renderer* rendere
             previous=now;audio.cues(ending.takeCues());
             const bool resident=drawEntry && (ending.scene()==original_ending::Scene::Gold ||
                 (ending.scene()==original_ending::Scene::Fseq1 && ending.phase()==original_ending::Phase::Frame && ending.pass()==1 && ending.frame()==0));
-            if((!resident && !SDL_UpdateTexture(texture.get(),nullptr,ending.pixels().data(),320*sizeof(std::uint32_t))) ||
-               !SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
-               !(resident?drawEntry(ending.displayedEntryTint()):SDL_RenderTexture(renderer,texture.get(),nullptr,nullptr)) || !SDL_RenderPresent(renderer))
+            if(!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
+               !(resident?drawEntry(ending.displayedEntryTint()):vortex::presentation::drawFrame(renderer,texture.get(),ending.pixels().data(),320*sizeof(std::uint32_t))) || !SDL_RenderPresent(renderer))
                 throw std::runtime_error(SDL_GetError());
             SDL_Delay(1);
         }

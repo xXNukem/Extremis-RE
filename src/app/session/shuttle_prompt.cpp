@@ -1,3 +1,7 @@
+#include "extremis/resources/executable_text.h"
+#include <vortex/core/graphics/indexed_material.h>
+#include <vortex/core/graphics/indexed_blit.h>
+#include <vortex/platform/sdl_presentation.h>
 #include <string_view>
 #include <algorithm>
 #include <array>
@@ -26,24 +30,15 @@ int glyph(unsigned char c) {
     const auto p=punctuation.find(char(c));
     return p==std::string::npos?-1:int(p)+62;
 }
-struct Restore {
-    SDL_Renderer* r;
-    int w=0,h=0; float x=1,y=1; Uint8 red=0,green=0,blue=0,alpha=255;
-    SDL_RendererLogicalPresentation mode=SDL_LOGICAL_PRESENTATION_DISABLED;
-    Restore(SDL_Renderer* renderer):r(renderer) {
-        SDL_GetRenderLogicalPresentation(r,&w,&h,&mode); SDL_GetRenderScale(r,&x,&y);
-        SDL_GetRenderDrawColor(r,&red,&green,&blue,&alpha);
-    }
-    ~Restore() {
-        SDL_SetRenderLogicalPresentation(r,w,h,mode); SDL_SetRenderScale(r,x,y);
-        SDL_SetRenderDrawColor(r,red,green,blue,alpha); SDL_ResetKeyboard();
-    }
+struct ResetKeyboard {
+    ~ResetKeyboard() { SDL_ResetKeyboard(); }
 };
 }
 StartupCreditsResult prompt(SDL_Window* window,SDL_Renderer* renderer,const std::filesystem::path& directory,
                             Session& session,const player::Inventory& inventory,const ItemSession& items) {
     try {
-        Restore restore(renderer);
+        ResetKeyboard reset;
+        vortex::presentation::RenderState restore(renderer);
         const auto hangar=anm_format::loadVga(directory/"NAV_HANG.VGA");
         const auto interior=anm_format::loadVga(directory/"NAV_INTE.VGA");
         const auto instruments=spr_format::load(directory/"NAV_INS2.SPR");
@@ -55,25 +50,18 @@ StartupCreditsResult prompt(SDL_Window* window,SDL_Renderer* renderer,const std:
         std::ifstream exe(directory.parent_path()/"EXTREMIS.EXE",std::ios::binary);
         for(unsigned i=0;i<6;++i) {
             exe.seekg(offsets[i]);
-            for(unsigned n=0;;++n) {
-                const int c=exe.get();
-                if(c<0 || n>=128) throw std::runtime_error("Missing boarding text in EXTREMIS.EXE");
-                if(!c) break;
-                text[i]+=char(c);
-            }
+            text[i]=extremis::resources::readTerminatedText(exe,127);
         }
         if(!SDL_SetRenderLogicalPresentation(renderer,320,200,SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
            !SDL_SetRenderScale(renderer,1,1)) throw std::runtime_error(SDL_GetError());
-        std::unique_ptr<SDL_Texture,decltype(&SDL_DestroyTexture)> texture(
-            SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_STREAMING,320,200),SDL_DestroyTexture);
-        if(!texture || !SDL_SetTextureScaleMode(texture.get(),SDL_SCALEMODE_NEAREST)) throw std::runtime_error(SDL_GetError());
+        auto texture=vortex::presentation::createFrameTexture(renderer,320,200,SDL_PIXELFORMAT_RGBA8888,
+            SDL_TEXTUREACCESS_STREAMING,SDL_SCALEMODE_NEAREST,std::nullopt);
+        if(!texture) throw std::runtime_error(SDL_GetError());
         std::vector<std::uint8_t> canvas;
         std::vector<std::uint32_t> pixels(64000);
         const auto image=[&](const spr_format::Image& s,int x,int y) {
-            for(int row=0;row<s.height;++row) for(int col=0;col<s.width;++col) {
-                const int xx=x+col,yy=y+row;const auto c=s.indices[row*s.width+col];
-                if(c && xx>=0 && xx<320 && yy>=0 && yy<200) canvas[yy*320+xx]=c;
-            }
+            vortex::blitIndexed(s.indices.data(),s.width,s.height,s.width,{0,0,s.width,s.height},
+                                canvas.data(),320,200,320,{x,y,s.width,s.height},0);
         };
         const auto label=[&](const std::string& str,int y) {
             int width=0;
@@ -147,14 +135,15 @@ StartupCreditsResult prompt(SDL_Window* window,SDL_Renderer* renderer,const std:
                 if(!yes || blink<80) translatedLabel("comm.yes",text[1],30);
                 if(yes || blink<80) translatedLabel("comm.no",text[2],40);
             }
-            for(unsigned i=0;i<64000;++i) {
-                const auto c=background.palette[canvas[i]];
-                pixels[i]=(((c>>24)*brightness/100)<<24)|((((c>>16)&255)*brightness/100)<<16)|
+            std::array<std::uint32_t,256> colors;
+            for(unsigned i=0;i<colors.size();++i) {
+                const auto c=background.palette[i];
+                colors[i]=(((c>>24)*brightness/100)<<24)|((((c>>16)&255)*brightness/100)<<16)|
                           ((((c>>8)&255)*brightness/100)<<8)|255;
             }
-            if(!SDL_UpdateTexture(texture.get(),nullptr,pixels.data(),320*4) ||
-               !SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
-               !SDL_RenderTexture(renderer,texture.get(),nullptr,nullptr) || !SDL_RenderPresent(renderer))
+            vortex::IndexedMaterial{canvas.data(),320,200,colors.data()}.write(pixels.data(),320);
+            if(!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
+               !vortex::presentation::drawFrame(renderer,texture.get(),pixels.data(),320*4) || !SDL_RenderPresent(renderer))
                 throw std::runtime_error(SDL_GetError());
             SDL_Delay(1);
         }

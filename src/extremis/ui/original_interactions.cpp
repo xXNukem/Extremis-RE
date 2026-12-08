@@ -1,3 +1,4 @@
+#include <vortex/core/graphics/indexed_blit.h>
 #include <string_view>
 #include <cstddef>
 #include <array>
@@ -92,12 +93,11 @@ void inventoryLine(spr_format::Image& target, const std::vector<spr_format::Imag
         const int origin=left+int(advance*scale);
         if(id) {
             const auto& source=alphabet[*id];
-            for(int y=0;y<source.height;++y) for(int x=0;x<source.width;++x) {
-                const auto shade=source.indices[y*source.width+x];
-                if(shade==254) continue;
-                const std::uint8_t color=orange?std::uint8_t(shade<=217?67:shade==218?68:shade==219?69:shade==220?70:shade==221?71:72):shade;
-                pixel(origin+int(x*scale),top+y,color);
-            }
+            std::array<std::uint8_t,256> colors{};
+            if(orange) for(unsigned i=0;i<256;++i) colors[i]=std::clamp(int(i)-217,0,5)+67;
+            vortex::blitIndexed(source.indices.data(),source.width,source.height,source.width,
+                {0,0,source.width,source.height},target.indices.data(),target.width,target.height,target.width,
+                {origin,top,source.width,source.height},254,{false,false,orange?colors.data():nullptr,scale});
             const int middle=origin+int(source.width*scale/2);
             const auto mark=character.glyph.mark;
             if(mark) {
@@ -229,11 +229,9 @@ void Renderer::image(std::vector<std::uint32_t>& pixels, const spr_format::Image
 {
     // EXE 0x233f/0x2346 subtracts the per-image pivot before clipping.
     x-=s.anchorX; y-=s.anchorY;
-    for (int row=std::max(0,clipTop-y);row<s.height && y+row<clipBottom;++row)
-        for (int col=std::max(0,clipLeft-x);col<s.width && x+col<clipRight;++col) {
-            const auto index=s.indices[row*s.width+col];
-            if (!transparent || index) pixels[(y+row)*320+x+col]=colors_[index];
-        }
+    vortex::IndexedMaterial material{s.indices.data(),s.width,s.height,colors_.data(),nullptr,transparent?0:-1};
+    vortex::composeIndexed(material,s.width,{0,0,s.width,s.height},
+                           pixels.data()+clipTop*320+clipLeft,clipRight-clipLeft,clipBottom-clipTop,320,{x-clipLeft,y-clipTop,s.width,s.height});
 }
 void Renderer::smallText(std::vector<std::uint32_t>& pixels, std::string_view text, int x, int y, bool tiny) const
 {
@@ -255,11 +253,10 @@ void Renderer::menuText(std::vector<std::uint32_t>& pixels, std::string_view tex
         const auto id=letter(decoded.base);
         if (id) {
             const auto& s=resources_.letters[*id];
-            for (int row=0;row<s.height;++row) for (int col=0;col<s.width;++col) {
-                const int px=x+int(col*factor);
-                if (px>=72 && px<248 && y+row>=146 && y+row<187)
-                    pixels[(y+row)*320+px]=colors_[s.indices[(decoded.mark=='i'?s.height-1-row:row)*s.width+(decoded.mark=='i'?s.width-1-col:col)]];
-            }
+            const bool flip=decoded.mark=='i';
+            vortex::composeIndexed({s.indices.data(),s.width,s.height,colors_.data()},s.width,
+                {0,0,s.width,s.height},pixels.data()+146*320+72,176,41,320,
+                {x-72,y-146,s.width,s.height},vortex::IndexedSampling::Ratio,flip,flip,factor);
             if(decoded.mark && decoded.mark!='i') localization::markPixels(pixels,x,y,s.width,s.height,colors_[102],decoded.mark);
             x+=int((s.width+1)*factor);
         } else x+=int(4*factor);

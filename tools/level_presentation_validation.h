@@ -37,7 +37,12 @@ inline bool verifyLevelPresentation(SDL_Renderer* renderer,const game_lab::Level
         if(ok) for(int y=0;y<a->h;++y) for(int x=0;x<a->w;++x) {
             auto* p=static_cast<const Uint8*>(a->pixels)+y*a->pitch+x*4;
             auto* q=static_cast<const Uint8*>(b->pixels)+y*b->pitch+x*4;
-            differences+=SDL_memcmp(p,q,4)!=0;
+            if (SDL_memcmp(p,q,4)!=0) {
+                if (differences<4) std::fprintf(stderr,
+                    "%s at (%d,%d) CPU %02x%02x%02x%02x GPU %02x%02x%02x%02x\n",
+                    name,x,y,p[0],p[1],p[2],p[3],q[0],q[1],q[2],q[3]);
+                ++differences;
+            }
         }
         if(a) SDL_DestroySurface(a);
         if(b) SDL_DestroySurface(b);

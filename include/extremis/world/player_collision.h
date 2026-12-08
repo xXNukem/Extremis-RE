@@ -2,12 +2,12 @@
 
 #include <vector>
 #include "extremis/resources/game_lab.h"
-#include "vortex/core/geometry/point.h"
+#include "vortex/core/geometry/slide.h"
 #include <optional>
 
 namespace collision {
 using Point = vortex::Point;
-struct Segment { Point a, b; };
+using Segment = vortex::Segment;
 using World = std::vector<Segment>;
 struct Settings {
     double radius = 30.0; // Provisional circular body, not a recovered original radius.

@@ -357,29 +357,6 @@ static Level1 decodeLevel(const std::vector<std::uint8_t>& bytes, unsigned zoneI
     return result;
 }
 
-std::optional<Vertex> bombOrigin(const Level& level, unsigned sector, std::uint16_t x, std::uint16_t y)
-{
-    Vertex origin{};
-    if (sector < level.sectors.size()) {
-        origin = {level.sectors[sector].gx, level.sectors[sector].gy};
-    } else {
-        const auto trailing = sector - level.sectors.size();
-        if (trailing >= level.trailingOrigins.size()) return std::nullopt;
-        origin = level.trailingOrigins[trailing];
-    }
-    return Vertex{std::uint16_t(origin.x + x),std::uint16_t(origin.y + y)};
-}
-
-unsigned blastStrength(Vertex origin, Vertex target)
-{
-    const auto axis = [](unsigned a, unsigned b) {
-        const auto delta = std::uint16_t(a - b);
-        return std::min<unsigned>(delta, std::uint16_t(0u - delta));
-    };
-    const unsigned distance = std::max(axis(origin.x,target.x),axis(origin.y,target.y));
-    return distance >= 800 ? 0 : 100 - distance * 100 / 800;
-}
-
 Level1 loadLevel(const std::filesystem::path& path, unsigned zoneIndex)
 {
     return decodeLevel(readLab(path), zoneIndex);

@@ -1,3 +1,5 @@
+#include <vortex/platform/sdl_presentation.h>
+#include <vortex/platform/sdl_presentation.h>
 #include <cstdint>
 #include <filesystem>
 #include "extremis/cinematics/original_elevator_player.h"
@@ -8,33 +10,20 @@
 #include <stdexcept>
 
 namespace {
-struct Restore {
-    SDL_Renderer* renderer;
+struct ElevatorSession {
+    vortex::presentation::RenderState presentation;
     GameAudio& audio;
-    int width=0,height=0;
-    float x=1,y=1;
-    SDL_RendererLogicalPresentation mode=SDL_LOGICAL_PRESENTATION_DISABLED;
-    Uint8 r=0,g=0,b=0,a=255;
-    Restore(SDL_Renderer* target,GameAudio& sound):renderer(target),audio(sound) {
-        if(!SDL_GetRenderLogicalPresentation(renderer,&width,&height,&mode) ||
-           !SDL_GetRenderScale(renderer,&x,&y) || !SDL_GetRenderDrawColor(renderer,&r,&g,&b,&a))
-            throw std::runtime_error(SDL_GetError());
-    }
-    ~Restore() {
-        audio.stopEffects();SDL_ResetKeyboard();
-        SDL_SetRenderLogicalPresentation(renderer,width,height,mode);
-        SDL_SetRenderScale(renderer,x,y);SDL_SetRenderDrawColor(renderer,r,g,b,a);
-    }
+    ~ElevatorSession() { audio.stopEffects(); SDL_ResetKeyboard(); }
+
 };
 }
 StartupCreditsResult showOriginalElevator(SDL_Window* window,SDL_Renderer* renderer,
     const std::filesystem::path& directory,int delta,GameAudio& audio) {
     try {
         original_elevator::Presentation presentation(original_elevator::loadResources(directory),delta);
-        Restore restore(renderer,audio);
-        std::unique_ptr<SDL_Texture,decltype(&SDL_DestroyTexture)> texture(
-            SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_STREAMING,320,200),SDL_DestroyTexture);
-        if(!texture || !SDL_SetTextureScaleMode(texture.get(),SDL_SCALEMODE_NEAREST) ||
+        ElevatorSession restore{vortex::presentation::RenderState(renderer),audio};
+        auto texture=vortex::presentation::createFrameTexture(renderer,320,200,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_STREAMING,SDL_SCALEMODE_NEAREST,std::nullopt);
+        if(!texture ||
            !SDL_SetRenderLogicalPresentation(renderer,320,200,SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
            !SDL_SetRenderScale(renderer,1,1)) throw std::runtime_error(SDL_GetError());
         audio.stopEffects();
@@ -61,9 +50,8 @@ StartupCreditsResult showOriginalElevator(SDL_Window* window,SDL_Renderer* rende
                 motor=presentation.motor();
                 if(motor) audio.elevatorMotor(); else audio.stopEffects();
             }
-            if(!SDL_UpdateTexture(texture.get(),nullptr,presentation.pixels().data(),320*sizeof(std::uint32_t)) ||
-               !SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
-               !SDL_RenderTexture(renderer,texture.get(),nullptr,nullptr) || !SDL_RenderPresent(renderer))
+            if(!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
+               !vortex::presentation::drawFrame(renderer,texture.get(),presentation.pixels().data(),320*sizeof(std::uint32_t)) || !SDL_RenderPresent(renderer))
                 throw std::runtime_error(SDL_GetError());
             // Host adaptation: nominal 70 Hz retrace, never skip procedural draws.
             next=now+1000000000/70;

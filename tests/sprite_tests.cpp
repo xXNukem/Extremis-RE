@@ -589,7 +589,11 @@ void composedAnimations()
     scene.bank.images[24].indices[0] = 0;
     scene.bank.images[24].texture.pixels[0] = {0,0,0};
     const auto raw = scene;
+    const auto initialIdentity = scene.bank.version.identity;
+    const auto unloadedRevision = scene.bank.version.value;
     sprites::composeImages(scene,0,false);
+    check(scene.bank.version.identity == initialIdentity && scene.bank.version.value != unloadedRevision,
+          "OBJET patch failed to invalidate the existing bank");
     check(scene.bank.images[15].indices[27*128+3] == 22 &&
           scene.bank.images[4].indices == raw.bank.images[4].indices,
           "Initial composition scrolled columns or selected wrong patch");
@@ -616,7 +620,13 @@ void composedAnimations()
         check(flow.indices[10*128+3] == 10 && flow.indices[46*128+3] == 46,
               "Rotation changed pixels outside its span");
     };
-    for (unsigned step = 1; step <= 4; ++step) { clock.step(scene); verify(scene,step); }
+    for (unsigned step = 1; step <= 4; ++step) {
+        const auto revision = scene.bank.version.value;
+        clock.step(scene);
+        verify(scene,step);
+        check(scene.bank.version.value != revision && scene.bank.version.identity == initialIdentity,
+              "OBJET texel changes failed to invalidate the existing bank");
+    }
     auto batch = initial, partitioned = initial;
     sprites::DecorativeAnimation batchClock, frameClock;
     batchClock.update(batch,1);
@@ -640,7 +650,9 @@ void composedAnimations()
     for (unsigned bank : {6u,10u}) {
         auto unchanged = initial; unchanged.objetBank = bank;
         sprites::DecorativeAnimation other;
+        const auto revision = unchanged.bank.version.value;
         other.update(unchanged,1);
+        check(unchanged.bank.version.value == revision, "Unchanged OBJET bank lost residency");
         for (std::size_t i = 0; i < unchanged.bank.images.size(); ++i)
             check(unchanged.bank.images[i].indices == initial.bank.images[i].indices,
                   "OBJET6/10 composition changed");

@@ -1,3 +1,5 @@
+#include <vortex/core/graphics/frame_operations.h>
+#include <vortex/core/graphics/indexed_blit.h>
 #include <string_view>
 #include <cstddef>
 #include <cstdint>
@@ -15,22 +17,14 @@ constexpr int supplyPosition[7][8]={{137,53,39,5,174,54,196,82},{108,55,41,10,14
 constexpr int weaponPosition[6][8]={{120,57,45,6,160,54,202,72},{107,61,34,6,139,61,199,76},
     {115,56,40,7,146,54,202,78},{108,42,38,9,139,47,193,75},
     {106,50,34,9,139,54,189,77},{109,58,40,4,146,54,200,76}};
-void retainRectangle(std::vector<std::uint32_t>& pixels,const std::vector<std::uint32_t>& background,
-                     int left,int top,int right,int bottom)
-{
-    for(int y=0;y<200;++y) for(int x=0;x<320;++x)
-        if(x<left || x>=right || y<top || y>=bottom) pixels[y*320+x]=background[y*320+x];
-}
+
 }
 void Renderer::scaled(std::vector<std::uint32_t>& pixels,const spr_format::Image& sprite,
                       int x,int y,int width,int height) const
 {
-    if(width<=0 || height<=0) return;
-    for(int row=std::max(0,-y);row<height && y+row<150;++row)
-        for(int col=std::max(0,-x);col<width && x+col<320;++col) {
-            const auto index=sprite.indices[(row*sprite.height/height)*sprite.width+col*sprite.width/width];
-            pixels[(y+row)*320+x+col]=colors_[index];
-        }
+    vortex::IndexedMaterial material{sprite.indices.data(),sprite.width,sprite.height,colors_.data(),nullptr,-1};
+    vortex::composeIndexed(material,sprite.width,{0,0,sprite.width,sprite.height},
+                           pixels.data(),320,150,320,{x,y,width,height});
 }
 void Renderer::shutters(std::vector<std::uint32_t>& pixels,const State& s) const
 {
@@ -86,12 +80,13 @@ void Renderer::movie(std::vector<std::uint32_t>& pixels,const State& s) const
     const unsigned percent=s.phase==Phase::MovieIn?std::min(100u,4*s.frame):
         s.phase==Phase::MovieOut?100-std::min(100u,2*s.frame):100;
     const auto& film=resources_.pickupMovie;
-    for(unsigned i=0;i<64000;++i) {
-        const auto color=film.palette[film.frames[frame][i]];
+    auto palette=film.palette;
+    for(auto& color:palette) {
         const auto r=((color>>24)&255)*percent/100, g=((color>>16)&255)*percent/100,
                    b=((color>>8)&255)*percent/100;
-        pixels[i]=(r<<24)|(g<<16)|(b<<8)|255;
+        color=(r<<24)|(g<<16)|(b<<8)|255;
     }
+    vortex::IndexedMaterial{film.frames[frame].data(),320,200,palette.data()}.write(pixels.data(),320);
 }
 bool Renderer::sequence(std::vector<std::uint32_t>& pixels,const State& s) const
 {
@@ -112,7 +107,7 @@ bool Renderer::sequence(std::vector<std::uint32_t>& pixels,const State& s) const
         const bool pocket=s.screen==Screen::Cards || s.screen==Screen::Inventory;
         const int halfWidth=(pocket?96:102)*percent/100;
         const int halfHeight=(pocket?94:54)*percent/100, centerY=pocket?100:75;
-        retainRectangle(pixels,background,160-halfWidth,centerY-halfHeight,160+halfWidth,centerY+halfHeight);
+        vortex::restoreOutsideRect(background.data(),320,pixels.data(),320,320,200,160-halfWidth,centerY-halfHeight,160+halfWidth,centerY+halfHeight);
         return true;
     }
     const bool weapon=s.screen==Screen::Weapon;
@@ -124,8 +119,8 @@ bool Renderer::sequence(std::vector<std::uint32_t>& pixels,const State& s) const
                 State keyboard=s; keyboard.screen=Screen::Code; keyboard.phase=Phase::Ready; keyboard.notice.clear();
                 auto previous=pixels; code(previous,keyboard,false);
                 const int down=std::min(100,4*int(s.frame));
-                for(int y=25+down;y<125;++y)
-                    std::copy_n(previous.begin()+(y-down)*320+62,196,pixels.begin()+y*320+62);
+                vortex::blitNearest(previous.data(),320,200,320,pixels.data()+(25+down)*320+62,
+                                    320,196,100-down,62,25,1,1);
             }
             scaled(pixels,door[0],-36,-231+4*int(s.frame),392,256);
         } else {
@@ -160,7 +155,7 @@ bool Renderer::sequence(std::vector<std::uint32_t>& pixels,const State& s) const
         supply(pixels,s,weapon);
         const int percent=2*int(std::min(s.frame,49u));
         const int cx=pos[6],cy=pos[7];
-        retainRectangle(pixels,background,cx+(58-cx)*percent/100,cy+(21-cy)*percent/100,
+        vortex::restoreOutsideRect(background.data(),320,pixels.data(),320,320,200,cx+(58-cx)*percent/100,cy+(21-cy)*percent/100,
                         cx+(262-cx)*percent/100,cy+(129-cy)*percent/100);
     }
     return true;

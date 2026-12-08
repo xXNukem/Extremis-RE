@@ -15,20 +15,6 @@ constexpr std::array<unsigned, 32> indicatorMasks{
     3,7,15,31,63,127,63,31,15,7,3,1,0,127,0,127
 };
 
-void copyOverlay(wall_textures::Texture& target, const wall_textures::Texture& source,
-                 int x, int y)
-{
-    if (x < 0 || y < 0 || source.width <= 0 || source.height <= 0 ||
-        x + source.width > target.width || y + source.height > target.height ||
-        source.pixels.size() != std::size_t(source.width * source.height) ||
-        target.pixels.size() != std::size_t(target.width * target.height)) {
-        throw std::runtime_error("Wall animation overlay outside texture");
-    }
-    for (int row = 0; row < source.height; ++row) {
-        std::copy_n(source.pixels.begin() + row * source.width, source.width,
-                    target.pixels.begin() + (y + row) * target.width + x);
-    }
-}
 } // namespace
 
 bool isAnimated(std::size_t material)
@@ -60,11 +46,15 @@ void compose(wall_textures::Bank& materials, const wall_textures::Bank& images,
     if (materials.textures.size() < 14 || images.textures.size() != 20) {
         throw std::runtime_error("Wall animation requires DALLE1 and ADALLE");
     }
-    ++materials.revision;
-    for (const auto& overlay : overlays(tick)) {
-        copyOverlay(materials.textures[overlay.material], images.textures[overlay.image],
-                    overlay.x, overlay.y);
+    const auto sequence=overlays(tick);
+    std::array<vortex::TexturePatch,10> patches;
+    for (std::size_t i=0;i<sequence.size();++i) {
+        const auto& overlay=sequence[i];
+        patches[i]={overlay.material,&images.textures[overlay.image],overlay.x,overlay.y};
     }
+    if (!materials.applyPatches(patches.data(),patches.size()))
+        throw std::runtime_error("Wall animation patch exceeds material");
+
 }
 
 bool Clock::advance(double elapsedSeconds)

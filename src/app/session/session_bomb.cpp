@@ -1,3 +1,5 @@
+#include "extremis/gameplay/player/blast.h"
+#include "extremis/world/sector_origin.h"
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -20,12 +22,12 @@ void AppSession::updateBomb(const std::filesystem::path& directory, GameAudio& a
 
     auto& level = data->level;
     const auto sector = placedBomb.sector();
-    const auto origin = game_lab::bombOrigin(level,sector,placedBomb.x(),placedBomb.y());
+    const auto origin = game_lab::sectorPosition(level,sector,placedBomb.x(),placedBomb.y());
     if (!origin) return;
     if (bombFrame.damage) {
         const game_lab::Vertex playerPosition{static_cast<std::uint16_t>(std::lround(camera->x)),
                                               static_cast<std::uint16_t>(std::lround(camera->y))};
-        survival.vitals().applyDamage(5 * game_lab::blastStrength(*origin,playerPosition));
+        survival.vitals().applyDamage(5 * extremis::gameplay::blastStrength(*origin,playerPosition));
         if (enemySystem) {
             const auto disabled = enemySystem->blast(level,*origin);
             if (spriteScene) {

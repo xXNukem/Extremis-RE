@@ -122,3 +122,7 @@ include/vortex/
   core/{geometry,graphics,math}/
   render/first_person/{raycast,walls,planes,sprites,postprocess}/
 ```
+
+## First-person rendering and original data
+
+The readers in src/extremis/resources decode sprite banks, sector records, palettes and bounded executable text. World resolves sector coordinates and door geometry. Gameplay selects enemy profiles, animations, impacts and the original bomb damage rule. Original textures reach the renderer through versioned Vortex banks. The HUD selects helmet geometry, panel edge colors, content and transition tables in src/extremis/ui. GpuView binds those inputs to the public Vortex scene and overlay passes. The CPU presenter uses the corresponding overlay layout. Device staging, atlas updates, shader recording and retries live in Vortex. Application sessions retain the SDL window, presentation timing and sequence transitions.

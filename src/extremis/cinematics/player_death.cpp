@@ -1,3 +1,6 @@
+#include "extremis/resources/executable_text.h"
+#include <vortex/core/graphics/frame_operations.h>
+#include <vortex/core/graphics/indexed_blit.h>
 #include <string_view>
 #include <cstddef>
 #include <array>
@@ -33,11 +36,9 @@ int advance(const std::vector<spr_format::Image>& font,unsigned char c)
 void blit(std::vector<std::uint8_t>& pixels,const spr_format::Image& image,int x,int y,int top,int bottom)
 {
     x-=image.anchorX; y-=image.anchorY;
-    for(int row=0;row<image.height;++row) for(int col=0;col<image.width;++col) {
-        const int px=x+col,py=y+row;
-        const auto index=image.indices[row*image.width+col];
-        if(index && px>=0 && px<320 && py>=top && py<bottom) pixels[py*320+px]=index;
-    }
+    vortex::blitIndexed(image.indices.data(),image.width,image.height,image.width,{0,0,image.width,image.height},
+                        pixels.data()+320*top,320,bottom-top,320,{x,y-top,image.width,image.height},0);
+
 }
 // Palette arithmetic is in six-bit DAC units, with separate truncation of each
 // contribution, as in 0x14611. RGBA is only the presentation representation.
@@ -66,13 +67,7 @@ DeathResources loadDeathResources(const std::filesystem::path& directory)
     exe.seekg(0x21b96);
     if(exe.get()!=8) throw std::runtime_error("Unsupported original game-over text table");
     for(unsigned i=0;i<8;++i) {
-        std::string line; char c;
-        while(exe.get(c) && c) {
-            if(line.size()>=100) throw std::runtime_error("Invalid game-over text");
-            line+=c;
-        }
-        if(!exe) throw std::runtime_error("Missing original game-over text");
-        r.lines.push_back(line);
+        r.lines.push_back(extremis::resources::readTerminatedText(exe,100));
     }
     return r;
 }
@@ -173,13 +168,16 @@ void DeathPresentation::compose()
     if(stage_==Stage::Tint) {
         pixels_=background_;
         const unsigned amount=tintPercent();
-        for(auto& p:pixels_) {
-            if(cause_!=DeathCause::Health) p=color(p,amount,63);
-            else {
-                const auto r=color(p,amount,63), gb=color(p,amount,0);
-                p=(r&0xff000000)|(gb&0x00ffffff);
-            }
+        vortex::ChannelTables tables{};
+        for(unsigned i=0;i<256;++i) {
+            const auto grey=i*0x01010100u;
+            const auto light=color(grey,amount,63);
+            const auto other=cause_==DeathCause::Health?color(grey,amount,0):light;
+            tables[0][i]=light&0xff000000u;
+            tables[1][i]=other&0x00ff0000u;
+            tables[2][i]=other&0x0000ff00u;
         }
+        vortex::applyChannelTables(background_.data(),pixels_.data(),pixels_.size(),tables,true);
         return;
     }
     const bool end=stage_>=Stage::GameOverReveal;
@@ -192,7 +190,8 @@ void DeathPresentation::compose()
         // remain the background even though the sprite clip extends to row199.
         auto work=indices;
         blit(work,resources_.body[step_%6],x[step_%6],26-int(step_),26,200);
-        for(int y=26;y<=173;++y) std::copy_n(work.begin()+y*320+55,210,indices.begin()+y*320+55);
+        vortex::blitIndexed(work.data(),320,200,320,{55,26,210,148},
+                            indices.data(),320,200,320,{55,26,210,148});
     }
     if(end && stage_!=Stage::GameOverReveal) {
         const auto language=localization::current();
@@ -232,8 +231,8 @@ void DeathPresentation::compose()
         }
     }
     pixels_.resize(64000);
-    for(unsigned i=0;i<64000;++i) {
-        auto p=resource.palette[indices[i]];
+    auto colors=resource.palette;
+    for(auto& p:colors) {
         if(stage_==Stage::Body && step_<=25) {
             const auto r=color(p,100-step_*4,63),gb=color(p,100-step_*4,0);
             p=(r&0xff000000)|(gb&0x00ffffff);
@@ -242,8 +241,8 @@ void DeathPresentation::compose()
         else if(stage_==Stage::GameOverReveal) p=color(p,step_*4,0,true);
         else if(stage_==Stage::GameOverFade) p=color(p,100-step_,0,true);
         else if(stage_==Stage::Finished) p=255;
-        pixels_[i]=p;
     }
+    vortex::IndexedMaterial{indices.data(),320,200,colors.data()}.write(pixels_.data(),320);
 }
 }
 

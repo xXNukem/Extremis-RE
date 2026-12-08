@@ -1,3 +1,4 @@
+#include <vortex/platform/sdl_presentation.h>
 #include <cstdint>
 #include <filesystem>
 #include "extremis/cinematics/original_intro_player.h"
@@ -43,9 +44,8 @@ StartupCreditsResult showOriginalIntro(SDL_Window* window,SDL_Renderer* renderer
         platform::sdl::RenderState restore(renderer);
         if(!SDL_SetRenderLogicalPresentation(renderer,320,200,SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
            !SDL_SetRenderScale(renderer,1,1)) throw std::runtime_error(SDL_GetError());
-        std::unique_ptr<SDL_Texture,decltype(&SDL_DestroyTexture)> texture(
-            SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_STREAMING,320,200),SDL_DestroyTexture);
-        if(!texture || !SDL_SetTextureScaleMode(texture.get(),SDL_SCALEMODE_NEAREST)) throw std::runtime_error(SDL_GetError());
+        auto texture=vortex::presentation::createFrameTexture(renderer,320,200,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_STREAMING,SDL_SCALEMODE_NEAREST,std::nullopt);
+        if(!texture) throw std::runtime_error(SDL_GetError());
         platform::sdl::CinematicVoiceStream audio;
         try {
             audio.open(loadVoices(directory), "Original intro", gain);
@@ -83,9 +83,8 @@ StartupCreditsResult showOriginalIntro(SDL_Window* window,SDL_Renderer* renderer
                 intro.advance(hostPulse,escape,audio.voice0Active());hostPulse=0;escape=false;
                 audio.cues(intro.takeCues());
             }
-            if(!SDL_UpdateTexture(texture.get(),nullptr,intro.pixels().data(),320*sizeof(std::uint32_t)) ||
-               !SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
-               !SDL_RenderTexture(renderer,texture.get(),nullptr,nullptr) || !SDL_RenderPresent(renderer))
+            if(!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
+               !vortex::presentation::drawFrame(renderer,texture.get(),intro.pixels().data(),320*sizeof(std::uint32_t)) || !SDL_RenderPresent(renderer))
                 throw std::runtime_error(SDL_GetError());
             SDL_Delay(1);
         }
@@ -106,9 +105,8 @@ StartupCreditsResult showOriginalPresentation(SDL_Window* window,SDL_Renderer* r
         platform::sdl::RenderState restore(renderer);
         if(!SDL_SetRenderLogicalPresentation(renderer,320,200,SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
            !SDL_SetRenderScale(renderer,1,1)) throw std::runtime_error(SDL_GetError());
-        std::unique_ptr<SDL_Texture,decltype(&SDL_DestroyTexture)> texture(
-            SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_STREAMING,320,200),SDL_DestroyTexture);
-        if(!texture || !SDL_SetTextureScaleMode(texture.get(),SDL_SCALEMODE_NEAREST)) throw std::runtime_error(SDL_GetError());
+        auto texture=vortex::presentation::createFrameTexture(renderer,320,200,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_STREAMING,SDL_SCALEMODE_NEAREST,std::nullopt);
+        if(!texture) throw std::runtime_error(SDL_GetError());
         bool focused=(SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)!=0;
         const auto id=SDL_GetWindowID(window);
         auto previous=SDL_GetTicksNS();
@@ -130,9 +128,8 @@ StartupCreditsResult showOriginalPresentation(SDL_Window* window,SDL_Renderer* r
             const auto now=SDL_GetTicksNS();
             presentation.advance(focused?double(now-previous)/1e9:0,key);
             previous=now;
-            if(!SDL_UpdateTexture(texture.get(),nullptr,presentation.pixels().data(),320*sizeof(std::uint32_t)) ||
-               !SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
-               !SDL_RenderTexture(renderer,texture.get(),nullptr,nullptr) || !SDL_RenderPresent(renderer))
+            if(!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
+               !vortex::presentation::drawFrame(renderer,texture.get(),presentation.pixels().data(),320*sizeof(std::uint32_t)) || !SDL_RenderPresent(renderer))
                 throw std::runtime_error(SDL_GetError());
             SDL_Delay(1);
         }

@@ -1,3 +1,4 @@
+#include <vortex/world/navigation.h>
 #include <cstddef>
 #include <optional>
 #include <vector>
@@ -9,39 +10,9 @@
 namespace enemies {
 namespace {
 using collision::Point;
-struct Choice { unsigned link=0; double cost=std::numeric_limits<double>::infinity(); };
 double distance(Point a, Point b) { return std::max(std::abs(a.x-b.x),std::abs(a.y-b.y)); }
 // EXE 0xf723..0xf838: visit each path, retain the first least Chebyshev-cost route.
-Choice sectorRoute(const game_lab::Level& level, unsigned from, unsigned target,
-                   Point start, std::vector<bool>& visited)
-{
-    Choice best; visited[from]=true;
-    const auto& links=level.sectors[from].routes;
-    for (unsigned i=0;i<links.size();++i) {
-        const auto& link=links[i];
-        if (visited[link.sector]) continue;
-        const Point p{double(link.x),double(link.y)};
-        const auto tail=link.sector==target ? 0 : sectorRoute(level,link.sector,target,p,visited).cost;
-        const auto cost=distance(start,p)+tail;
-        if (cost<best.cost) best={i,cost};
-    }
-    visited[from]=false; return best;
-}
-Choice polygonRoute(const game_lab::Sector& sector, unsigned from, unsigned target,
-                    Point start, std::vector<bool>& visited)
-{
-    Choice best; visited[from]=true;
-    const auto& links=sector.polygons[from].connections;
-    for (unsigned i=0;i<links.size();++i) {
-        const auto& link=links[i];
-        if (visited[link.polygon]) continue;
-        const Point p{double(link.x)+sector.gx,double(link.y)+sector.gy};
-        const auto tail=link.polygon==target ? 0 : polygonRoute(sector,link.polygon,target,p,visited).cost;
-        const auto cost=distance(start,p)+tail;
-        if (cost<best.cost) best={i,cost};
-    }
-    visited[from]=false; return best;
-}
+
 }
 std::optional<Point> waypoint(const game_lab::Level& level, collision::Location from,
                              Point start, collision::Location target, Point goal)
@@ -51,7 +22,15 @@ std::optional<Point> waypoint(const game_lab::Level& level, collision::Location 
     for (std::size_t hop=0;from.sector!=target.sector && hop<level.sectors.size();++hop) {
         const auto& sector=level.sectors.at(from.sector);
         std::vector<bool> visited(level.sectors.size());
-        const auto choice=sectorRoute(level,from.sector,target.sector,start,visited);
+        const auto choice=vortex::navigation::firstLink(from.sector,target.sector,start,visited,
+            [&](std::size_t node,const auto& visit) {
+                const auto& links=level.sectors[node].routes;
+                for(std::size_t i=0;i<links.size();++i) {
+                    const auto& link=links[i];
+                    const Point portal{double(link.x),double(link.y)};
+                    visit(i,link.sector,portal,portal);
+                }
+            },distance);
         if (!std::isfinite(choice.cost)) return {};
         const auto& link=sector.routes[choice.link];
         const Point portal{double(link.x),double(link.y)};
@@ -71,7 +50,15 @@ std::optional<Point> waypoint(const game_lab::Level& level, collision::Location 
     const auto& sector=level.sectors.at(from.sector);
     for (std::size_t hop=0;from.polygon!=target.polygon && hop<sector.polygons.size();++hop) {
         std::vector<bool> visited(sector.polygons.size());
-        const auto choice=polygonRoute(sector,from.polygon,target.polygon,start,visited);
+        const auto choice=vortex::navigation::firstLink(from.polygon,target.polygon,start,visited,
+            [&](std::size_t node,const auto& visit) {
+                const auto& links=sector.polygons[node].connections;
+                for(std::size_t i=0;i<links.size();++i) {
+                    const auto& link=links[i];
+                    const Point portal{double(link.x)+sector.gx,double(link.y)+sector.gy};
+                    visit(i,link.polygon,portal,portal);
+                }
+            },distance);
         if (!std::isfinite(choice.cost)) return {};
         const auto& link=sector.polygons[from.polygon].connections[choice.link];
         const Point portal{double(link.x)+sector.gx,double(link.y)+sector.gy};

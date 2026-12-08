@@ -1,7 +1,7 @@
 #pragma once
 
 #include "vortex/render/first_person/planes/plane_material.h"
-#include "vortex/core/graphics/texture.h"
+#include "vortex/core/graphics/texture_bank.h"
 
 #include <cstdint>
 #include <array>
@@ -16,10 +16,7 @@ using PlaneBank = vortex::PlaneBank;
 
 std::array<Rgb, 256> loadPalette(const std::filesystem::path& path);
 
-struct Bank {
-    std::vector<Texture> textures;
-    std::uint64_t revision{};
-};
+using Bank = vortex::TextureBank;
 
 inline constexpr double solRepeatPeriod = 400.0;
 

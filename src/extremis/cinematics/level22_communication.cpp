@@ -1,3 +1,5 @@
+#include "extremis/resources/executable_text.h"
+#include <vortex/core/graphics/indexed_blit.h>
 #include <string_view>
 #include <cstddef>
 #include <cstdint>
@@ -24,10 +26,9 @@ int glyph(unsigned char c) {
     const auto p=punctuation.find(char(c));return p==std::string::npos?-1:int(p)+62;
 }
 void image(std::vector<std::uint8_t>& canvas,const spr_format::Image& s,int x,int y,bool opaque=false) {
-    for(int row=0;row<s.height;++row) for(int col=0;col<s.width;++col) {
-        const int xx=x+col,yy=y+row;const auto c=s.indices[row*s.width+col];
-        if((c || opaque) && xx>=0 && xx<320 && yy>=0 && yy<200) canvas[yy*320+xx]=c;
-    }
+    vortex::blitIndexed(s.indices.data(),s.width,s.height,s.width,{0,0,s.width,s.height},
+                        canvas.data(),320,200,320,{x,y,s.width,s.height},opaque?-1:0);
+
 }
 void clearText(std::vector<std::uint8_t>& canvas) {
     for(int y=19;y<=150;++y) std::fill_n(canvas.begin()+y*320+96,160,0);
@@ -54,10 +55,7 @@ Resources loadResources(const std::filesystem::path& directory) {
     r.sprites=spr_format::load(directory/"CON_VISA.SPR");
     std::ifstream exe(directory.parent_path()/"EXTREMIS.EXE",std::ios::binary);
     const auto text=[&](unsigned offset,unsigned length) {
-        std::string value(length,'\0');exe.seekg(offset);
-        if(!exe.read(value.data(),length) || exe.get()!=0 || value.find('\0')!=std::string::npos)
-            throw std::runtime_error("Missing or unsupported communication text in EXTREMIS.EXE");
-        return value;
+        return extremis::resources::readFixedText(exe,offset,length);
     };
     r.question={text(0x21e04,34),text(0x21e27,7),text(0x21e2b,3)};
     constexpr unsigned offsets[]{0x21e4d,0x21f3f,0x22216,0x22407,0x22698,0x22942,0x22c76};
@@ -193,10 +191,12 @@ void Presentation::render() {
         canvas=screens_[0];image(canvas,resources_.sprites[frame_-1],46,53);
     }
     const auto& palette=prompt?resources_.prompt.palette:resources_.first.palette;
-    for(unsigned i=0;i<64000;++i) {
-        const auto c=palette[canvas[i]];const unsigned b=phase_==Phase::Done?0:brightness_;
-        pixels_[i]=(((c>>24)*b/100)<<24)|((((c>>16)&255)*b/100)<<16)|((((c>>8)&255)*b/100)<<8)|255;
+    auto colors=palette;
+    for(auto& entry:colors) {
+        const auto c=entry;const unsigned b=phase_==Phase::Done?0:brightness_;
+        entry=(((c>>24)*b/100)<<24)|((((c>>16)&255)*b/100)<<16)|((((c>>8)&255)*b/100)<<8)|255;
     }
+    vortex::IndexedMaterial{canvas.data(),320,200,colors.data()}.write(pixels_.data(),320);
 }
 }
 

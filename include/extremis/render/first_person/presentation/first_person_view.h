@@ -1,4 +1,5 @@
 #pragma once
+#include <vortex/core/graphics/overlay_layout.h>
 #include <cstdint>
 #include <vector>
 #include "extremis/ui/ambient_effects.h"
@@ -91,6 +92,7 @@ private:
     std::vector<std::uint32_t> tinted_;
     // Widescreen composition: extended world with the original 320x200 HUD
     // overlaid in the middle; cinematics still use their native 4:3 frame.
+    vortex::OverlayCoordinates overlayCoordinates_;
     std::vector<std::uint32_t> wideComposed_;
     vortex::first_person::RenderBuffers worldBuffers_;
     vortex::FisheyeEffect fisheye_{{5.0 / 6.0, 0.20}};

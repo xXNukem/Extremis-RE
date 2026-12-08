@@ -1,3 +1,4 @@
+#include <vortex/core/rational_time.h>
 #include <cstdint>
 #include "extremis/world/pit_clock.h"
 #include "extremis/world/door_clock.h"
@@ -9,12 +10,7 @@ void Counter::advance(Time now)
     const auto ns = static_cast<std::uint64_t>((now - previous_).count());
     previous_ = now;
     // Nominal PC PIT input, also used in weapon_fire.cpp; EXE divisor 7457.
-    constexpr std::uint64_t frequency = extremis::pit::inputHz;
-    constexpr std::uint64_t period = extremis::pit::divisor * 1000000000;
-    // Split before multiplying: even a nanoseconds::max interval fits uint64_t.
-    const auto scaled = (ns % period) * frequency + fraction_;
-    const auto ticks = (ns / period) * frequency + scaled / period;
-    fraction_ = scaled % period;
+    const auto ticks=vortex::elapsedTicks(ns,extremis::pit::inputHz,extremis::pit::divisor,fraction_);
     // The PIT keeps its phase while [0x142c] inhibits counter increments.
     if (!inhibited_) value_ = static_cast<std::uint16_t>(value_ + ticks);
 }

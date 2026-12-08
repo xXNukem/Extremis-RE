@@ -66,7 +66,7 @@ private:
     bool enhancedGore_ = false;
     std::vector<doors::EnemyDoorAttempt> doorRequestCandidates_;
     std::vector<collision::Point> origins_;
-    std::vector<std::uint8_t> masks_;
+    std::vector<std::array<std::uint8_t,8>> masks_;
     std::vector<unsigned> sounds_;
     std::vector<unsigned> recoil5_;
     double accumulator_=0;

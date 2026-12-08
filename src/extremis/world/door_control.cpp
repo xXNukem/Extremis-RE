@@ -1,3 +1,4 @@
+#include <vortex/core/math/tabulated_angle.h>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -12,18 +13,6 @@
 
 namespace {
 // 0x3ee8: existing recovered atan table, 720 units per turn.
-int wallAngle(int x, int y)
-{
-    const bool nx=x<0, ny=y<0;
-    x=std::abs(x); y=std::abs(y);
-    const bool swap=x<y;
-    if (swap) std::swap(x,y);
-    int a=detector::arctangent[x ? y*256/x : 0];
-    if (swap) a=180-a;
-    if (nx) a=360-a;
-    if (ny) a=-a;
-    return (a+720)%720;
-}
 int word(int value)
 {
     const auto bits=static_cast<std::uint16_t>(value);
@@ -34,12 +23,8 @@ Local rotate(int x, int y, int angle)
 {
     const int c=detector::cosine[angle], s=detector::cosine[(angle+540)%720];
     // 0x1117a: high word after two shifts, including negative floor rounding.
-    const auto high=[](std::int64_t value) {
-        const auto shifted=value>=0 ? value/16384 : -((-value+16383)/16384);
-        return word(int(shifted));
-    };
-    return {high(std::int64_t(x)*c-std::int64_t(y)*s),
-            high(std::int64_t(y)*c+std::int64_t(x)*s)};
+    const auto local=vortex::math::rotateFixed<16384>(x,y,c,s);
+    return {word(int(local[0])),word(int(local[1]))};
 }
 
 bool nearDoor(Local old, Local next)
@@ -124,7 +109,7 @@ collision::Point doors::moveEnemy(const game_lab::Level& level, const std::vecto
         if (std::none_of(doors.begin(),doors.end(),[&](const auto& door) {
                 return door.stateIndex==wall.extra;
             })) continue;
-        const int rotation=(900-wallAngle(dx,dy))%720;
+        const int rotation=(900-vortex::math::tabulatedAngle(dx,dy,detector::arctangent,180))%720;
         const auto old=rotate(word(oldX-a.x),word(oldY-a.y),rotation);
         const auto next=rotate(word(x-a.x),word(y-a.y),rotation);
         if (connectionMode && (!nearDoor(old,next) || next.normal<0)) continue;
@@ -204,7 +189,7 @@ void DoorControl::requestEnemyDoors(const std::vector<doors::EnemyDoorAttempt>& 
             if (!(dx||dy) || int(a.x)<x-300 || int(b.x)<x-300 ||
                 int(a.x)>x+300 || int(b.x)>x+300 ||
                 int(a.y)<y-300 || int(b.y)<y-300 || int(a.y)>y+300 || int(b.y)>y+300) continue;
-            const int rotation=(900-wallAngle(dx,dy))%720;
+            const int rotation=(900-vortex::math::tabulatedAngle(dx,dy,detector::arctangent,180))%720;
             const auto old=rotate(word(int(enemy.x)-a.x),word(int(enemy.y)-a.y),rotation);
             const auto next=rotate(word(x-a.x),word(y-a.y),rotation);
             // Require a genuine approach from the source side, not a nearby idle actor.
@@ -288,7 +273,7 @@ bool DoorControl::constrainPlayer(const Camera& before, Camera& proposed)
             sector.neighbors[i]>=level_.sectors.size()) continue;
         const auto a=sector.vertices[wall.vertexA], b=sector.vertices[wall.vertexB];
         if (a.x==b.x && a.y==b.y) continue;
-        const int angle=wallAngle(word(int(b.x)-a.x),word(int(b.y)-a.y));
+        const int angle=vortex::math::tabulatedAngle(word(int(b.x)-a.x),word(int(b.y)-a.y),detector::arctangent,180);
         const int rotation=(180-angle+720)%720;
         const auto old=rotate(word(oldX-a.x),word(oldY-a.y),rotation);
         auto next=rotate(word(x-a.x),word(y-a.y),rotation);

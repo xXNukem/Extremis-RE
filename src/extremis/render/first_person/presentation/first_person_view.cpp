@@ -1,3 +1,4 @@
+#include <vortex/platform/sdl_flat_view.h>
 #ifdef EXTREMIS_VORTEX_GPU
 #include "gpu_view.h"
 #include "platform/sdl/video/backend_renderer.h"
@@ -37,41 +38,8 @@ using extremis::render_detail::fov;
 using extremis::render_detail::prepareRayScene;
 using extremis::render_detail::wallBaseColor;
 using extremis::render_detail::wallHeight;
-using vortex::ProjectedColumn;
-using vortex::distanceShade;
 
 constexpr VideoRenderSettings defaultVideoSettings{};
-
-bool drawBackground(SDL_Renderer* renderer, int width, int height)
-{
-    const float split = float((height + 1) / 2);
-    const SDL_FRect ceiling{0, 0, float(width), split};
-    const SDL_FRect floor{0, split, float(width), float(height) - split};
-    return SDL_SetRenderDrawColor(renderer, 20, 23, 32, 255) &&
-           SDL_RenderFillRect(renderer, &ceiling) &&
-           SDL_SetRenderDrawColor(renderer, 45, 39, 34, 255) &&
-           SDL_RenderFillRect(renderer, &floor);
-}
-
-bool drawWallColumn(SDL_Renderer* renderer, int column, const ProjectedColumn& projected,
-                    std::uint16_t type)
-{
-    const auto color = wallBaseColor(type);
-    const double shade = distanceShade(projected.depth);
-    return SDL_SetRenderDrawColor(renderer, Uint8(color.r * shade),
-               Uint8(color.g * shade), Uint8(color.b * shade), 255) &&
-           SDL_RenderLine(renderer, float(column), projected.top, float(column), projected.bottom);
-}
-
-CameraProjection columnProjection(const Camera& camera, int width, int height,
-                                  int referenceWidth)
-{
-    // Extra width adds rays on both sides while preserving vertical FOV.
-    const double reference = referenceWidth > 0 ? referenceWidth : width;
-    const double plane = std::tan(fov * 0.5) * double(width) / reference;
-    return {width, height, std::cos(camera.angle), std::sin(camera.angle),
-            plane, width / (2 * plane), camera.viewHeight()};
-}
 
 cpu::Timing renderTiming([[maybe_unused]] profiling::FrameProfiler* profiler)
 {
@@ -120,17 +88,12 @@ bool drawFlatView(SDL_Renderer* renderer, const game_lab::Level& level, const Ca
     if (width <= 0 || height <= 0) {
         return true;
     }
-    if (!drawBackground(renderer, width, height)) {
-        return false;
-    }
     const auto timing = renderTiming(profiler);
     const auto scene = prepareProfiledScene(level, camera, doors, timing);
-    const auto projection = columnProjection(camera, width, height, 0);
-    return cpu::visitWallColumns({camera.renderPose(), projection, wallHeight, projection.focal,
-                                  scene, grid ? &grid->index : nullptr},
-        [](void* context, int column, const WallHit& hit, const ProjectedColumn& projected) {
-            return drawWallColumn(static_cast<SDL_Renderer*>(context), column, projected, hit.type);
-        }, renderer, timing);
+    const auto projection = cpu::standardProjection(width,height,camera.angle,camera.viewHeight(),fov).columns;
+    return vortex::presentation::drawFlatView(renderer,
+        {camera.renderPose(),projection,wallHeight,projection.focal,scene,grid ? &grid->index : nullptr},
+        0x141720ff,0x2d2722ff,[](const WallHit& hit) { return wallBaseColor(hit.type); },timing);
 }
 
 } // namespace
@@ -280,10 +243,9 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
     showingMap_=false;
     const auto timing = renderTiming(profiler_);
     const auto scene = prepareProfiledScene(level, camera, doors, timing);
-    const auto projection = columnProjection(camera, width, height,
-                                              hudRenderer ? projectionReferenceWidth : 0);
-    const double focal = projectionReferenceWidth / (2 * std::tan(fov * 0.5));
-    const cpu::View view{camera.renderPose(), projection, wallHeight, focal,
+    const auto projection = cpu::standardProjection(width,height,camera.angle,camera.viewHeight(),fov,
+        hudRenderer ? projectionReferenceWidth : 0,projectionReferenceWidth);
+    const cpu::View view{camera.renderPose(), projection.columns, wallHeight, projection.planeAndSpriteFocal,
                          scene, grid ? &grid->index : nullptr};
 
     const extremis::render_detail::WallMaterials walls{materials, provisionalTexture};
@@ -381,7 +343,7 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
         std::size_t projected=0;
         if (enemyScene) {
             const vortex::sprites::Projection spriteProjection{
-                width,height,view.planeAndSpriteFocal,projection.eyeHeight};
+                width,height,view.planeAndSpriteFocal,projection.columns.eyeHeight};
             for (const auto& object:enemyScene->objects) {
                 if (object.image>=enemyScene->bank.images.size()) continue;
                 const auto rectangle=vortex::sprites::project(object,
@@ -427,9 +389,9 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
         if (ok) {
             std::vector<std::uint32_t> baselineWide(wideComposed_.size());
             const auto baseline=extremis::composeFrame(withoutShots,baselineHud,baselineWide,
-                width,height,hudRenderer!=nullptr,layout.nativeMax,hudRenderer);
+                width,height,hudRenderer!=nullptr,layout.nativeMax,hudRenderer,&overlayCoordinates_);
             const auto actual=extremis::composeFrame(pixels_,composed_,wideComposed_,
-                width,height,hudRenderer!=nullptr,layout.nativeMax,hudRenderer);
+                width,height,hudRenderer!=nullptr,layout.nativeMax,hudRenderer,&overlayCoordinates_);
             if (!baseline.error && !actual.error) {
                 const auto count=!wideComposed_.empty() ? wideComposed_.size()
                     : hudRenderer ? composed_.size() : pixels_.size();

@@ -37,9 +37,8 @@ bool PlayerInput::handleEvent(const SDL_Event& event, bool gameplay)
             return false;
 
         const bool wasFiring = classicFireHeld();
-        auto& held = classicKeys_[event.key.scancode];
-        if (event.type == SDL_EVENT_KEY_UP) held = false;
-        else if (gameplay && classicReady_) held = true;
+        if (event.type == SDL_EVENT_KEY_UP || (gameplay && classicReady_))
+            classicKeys_.update(event.key.scancode,event.type == SDL_EVENT_KEY_DOWN,false);
         if (!classicFireHeld()) classicFireSuppressed_ = false;
         if (!wasFiring && classicFireHeld()) {
             classicFirePressed_ = true;
@@ -159,7 +158,7 @@ player::FireTrigger PlayerInput::takeFireTrigger()
 void PlayerInput::invalidateContext()
 {
     devices_.invalidateContext();
-    classicKeys_.fill(false);
+    classicKeys_.clear();
     classicReady_ = classicFirePressed_ = classicFireSuppressed_ = false;
 }
 

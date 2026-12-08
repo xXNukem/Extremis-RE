@@ -1,3 +1,6 @@
+#include "extremis/resources/executable_text.h"
+#include <vortex/core/graphics/indexed_blit.h>
+#include <vortex/core/graphics/indexed_material.h>
 #include <cstddef>
 #include <array>
 #include <cstdint>
@@ -78,11 +81,7 @@ Resources loadResources(const std::filesystem::path& directory) {
     std::ifstream exe(directory.parent_path()/"EXTREMIS.EXE",std::ios::binary);
     constexpr unsigned offsets[]{0x23906,0x23a68}, lengths[]{350,316};
     for(unsigned i=0;i<2;++i) {
-        exe.seekg(offsets[i]);
-        r.text[i].resize(lengths[i]);
-        if(!exe.read(r.text[i].data(),lengths[i]) || exe.get()!=0 ||
-           r.text[i].find('\0')!=std::string::npos)
-            throw std::runtime_error("Missing or unsupported original introduction text in EXTREMIS.EXE");
+        r.text[i]=extremis::resources::readFixedText(exe,offsets[i],lengths[i]);
     }
     return r;
 }
@@ -154,14 +153,9 @@ void Presentation::sprite(Bank bank,int number,int x,int y,int w,int h,bool anch
     const bool scaled=w!=0 || h!=0;
     if(!scaled) { w=s.width;h=s.height;if(anchors){x-=s.anchorX;y-=s.anchorY;} }
     if(w<=0 || h<=0 || w>65535 || h>65535) return;
-    const std::int64_t dx=(std::int64_t(s.width)<<16)/w,dy=(std::int64_t(s.height)<<16)/h;
-    for(int py=std::max(0,y);py<std::min(200,y+h);++py)
-        for(int px=std::max(0,x);px<std::min(320,x+w);++px) {
-            const int sx=int((px-x)*dx>>16),sy=int((py-y)*dy>>16);
-            if(sx>=s.width || sy>=s.height) continue;
-            const auto c=s.indices[std::size_t(sy)*s.width+sx];
-            if(c) canvas_[py*320+px]=c;
-        }
+    vortex::blitIndexed(s.indices.data(),s.width,s.height,s.width,{0,0,s.width,s.height},
+                        canvas_.data(),320,200,320,{x,y,w,h},0);
+
 }
 void Presentation::drawText(unsigned which) {
     const auto& text=resources_.text[which];
@@ -200,7 +194,7 @@ void Presentation::colors() {
         }
         palette[i]=(c<<8)|255;
     }
-    for(unsigned i=0;i<64000;++i) pixels_[i]=palette[canvas_[i]];
+    vortex::IndexedMaterial{canvas_.data(),320,200,palette.data()}.write(pixels_.data(),320);
 }
 void Presentation::compose() {
     auto background=visual(scene_);

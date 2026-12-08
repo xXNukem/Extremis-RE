@@ -1,4 +1,6 @@
 #pragma once
+#include <array>
+#include <vortex/core/graphics/indexed_blit.h>
 #include <cstddef>
 #include <cstdint>
 #include "extremis/resources/spr_format.h"
@@ -53,18 +55,20 @@ bool drawIndexed(std::vector<std::uint8_t>& canvas,const std::vector<spr_format:
     if(y+lineHeight>bottom) return false;
     const std::size_t visible=std::min<std::size_t>(placed.size(),
         (placed.size()*std::min(sourceProgress,sourceLength)+sourceLength-1)/sourceLength);
+    std::array<std::uint8_t,256> tint;
+    tint.fill(overrideInk);
+    const auto drawGlyph=[&](const spr_format::Image& image,int x,int y,bool flip) {
+        const int first=std::max(0,left),past=std::min(320,right);
+        if(first>=past) return;
+        vortex::blitIndexed(image.indices.data(),image.width,image.height,image.width,{0,0,image.width,image.height},
+            canvas.data()+first,past-first,200,320,{x-first,y,image.width,image.height},0,
+            {flip,flip,overrideInk?tint.data():nullptr});
+    };
     for(std::size_t i=0;i<visible;++i) {
         const auto& p=placed[i];if(p.index<0 || std::size_t(p.index)>=font.size()) continue;
         const auto& sprite=font[p.index];
         std::uint8_t ink=0;for(auto v:sprite.indices) if(v) {ink=v;break;}
-        for(int row=0;row<sprite.height;++row) for(int col=0;col<sprite.width;++col) {
-            const int xx=p.x+col,yy=p.y+row;
-            if(xx<left || xx>=right || yy<0 || yy>=200) continue;
-            const int sourceRow=p.glyph.mark=='i'?sprite.height-1-row:row;
-            const int sourceCol=p.glyph.mark=='i'?sprite.width-1-col:col;
-            const auto v=sprite.indices[std::size_t(sourceRow)*sprite.width+sourceCol];
-            if(v) canvas[yy*320+xx]=overrideInk?overrideInk:v;
-        }
+        drawGlyph(sprite,p.x,p.y,p.glyph.mark=='i');
         if(overrideInk) ink=overrideInk;
         const int middle=p.x+sprite.width/2;
         auto dot=[&](int xx,int yy){if(xx>=left && xx<right && yy>=0 && yy<200)canvas[yy*320+xx]=ink;};
@@ -78,13 +82,7 @@ bool drawIndexed(std::vector<std::uint8_t>& canvas,const std::vector<spr_format:
             const int e=map(p.glyph.base=='O'?'E':'e');
             if(e>=0 && std::size_t(e)<font.size()) {
                 const auto& second=font[e];
-                for(int row=0;row<second.height;++row) for(int col=0;col<second.width;++col) {
-                    const int xx=p.x+sprite.width+col,yy=p.y+row;
-                    if(xx>=left && xx<right && yy>=0 && yy<200) {
-                        const auto v=second.indices[std::size_t(row)*second.width+col];
-                        if(v) canvas[yy*320+xx]=overrideInk?overrideInk:v;
-                    }
-                }
+                drawGlyph(second,p.x+sprite.width,p.y,false);
             }
             break;
         }

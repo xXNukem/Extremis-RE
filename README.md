@@ -222,3 +222,5 @@ Extremis RE is an independent, unofficial, non-commercial project. *In Extremis*
 The source-code license is in [LICENSE](LICENSE); attribution information is in [NOTICE](NOTICE).
 
 Bug reports and corrections to the technical documentation are welcome. Please do not upload copyrighted original game assets to issues or pull requests.
+
+The default build uses Vortex revision `da31a9459618b1aa13149102e6edba7ba417cd04` from the `external/Vortex-Engine` submodule.

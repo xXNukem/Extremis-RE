@@ -13,42 +13,26 @@ CinematicVoiceStream::CinematicVoiceStream()
 {
 }
 
-CinematicVoiceStream::~CinematicVoiceStream()
-{
-    if (stream_) {
-        SDL_SetAudioStreamGetCallback(stream_, nullptr, nullptr);
-        SDL_DestroyAudioStream(stream_);
-    }
-    if (initialized_) SDL_QuitSubSystem(SDL_INIT_AUDIO);
-}
+CinematicVoiceStream::~CinematicVoiceStream() = default;
 
 void CinematicVoiceStream::open(audio::Bank bank, const char* title, float gain)
 {
     auto samples = audio::mixerSamples(std::move(bank));
     mixers_[0].setSamples(samples);
     mixers_[1].setSamples(std::move(samples));
-    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
-        SDL_Log("%s audio: %s", title, SDL_GetError());
-        return;
-    }
-    initialized_ = true;
-    const SDL_AudioSpec spec{SDL_AUDIO_F32, 1, audio::sampleRate};
-    stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, feed, this);
-    if (!stream_ || !SDL_SetAudioStreamGain(stream_,gain) || !SDL_ResumeAudioStreamDevice(stream_)) {
-        SDL_Log("%s audio device: %s", title, SDL_GetError());
-        if (stream_) SDL_DestroyAudioStream(stream_);
-        stream_ = nullptr;
-    }
+    std::string error;
+    if (!stream_.open(audio::sampleRate, gain, feed, this, error))
+        SDL_Log("%s audio: %s", title, error.c_str());
 }
 
 bool CinematicVoiceStream::lock()
 {
-    return stream_ && SDL_LockAudioStream(stream_);
+    return stream_.lock();
 }
 
 void CinematicVoiceStream::unlock()
 {
-    SDL_UnlockAudioStream(stream_);
+    stream_.unlock();
 }
 
 void CinematicVoiceStream::setCue(unsigned voice, unsigned sound, unsigned volume)
@@ -72,24 +56,20 @@ bool CinematicVoiceStream::voice0Active()
 
 void CinematicVoiceStream::pause(bool paused)
 {
-    if (stream_) {
-        if (paused) SDL_PauseAudioStreamDevice(stream_);
-        else SDL_ResumeAudioStreamDevice(stream_);
-    }
+    stream_.pause(paused);
 }
 
-void SDLCALL CinematicVoiceStream::feed(void* user, SDL_AudioStream* stream, int additional, int)
+void CinematicVoiceStream::feed(void* user, float* buffer, int frames)
 {
     auto& self = *static_cast<CinematicVoiceStream*>(user);
-    std::array<float, 512> a{}, b{};
-    while (additional > 0) {
-        const int frames = std::min<int>(512, (additional - 1) / sizeof(float) + 1);
-        self.mixers_[0].render(a.data(), frames);
-        self.mixers_[1].render(b.data(), frames);
-        for (int i = 0; i < frames; ++i) a[i] = std::clamp(a[i] + b[i], -1.f, 1.f);
-        if (!SDL_PutAudioStreamData(stream, a.data(), frames * int(sizeof(float)))) return;
-        additional -= frames * int(sizeof(float));
+    std::array<float, 512> second{};
+    while (frames > 0) {
+        const int count = std::min(frames, int(second.size()));
+        self.mixers_[0].render(buffer, count);
+        self.mixers_[1].render(second.data(), count);
+        vortex::audio::addSaturated(buffer,second.data(),count);
+        frames -= count;
+        buffer += count;
     }
 }
-
 } // namespace platform::sdl

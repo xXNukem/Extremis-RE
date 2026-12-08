@@ -19,6 +19,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 #include "level_presentation_validation.h"
 
@@ -147,6 +148,27 @@ void measure(SDL_Renderer* renderer, const game_lab::Level& level, const Camera&
             SDL_SaveBMP(expected,(base.string()+"-cpu.bmp").c_str());
             SDL_SaveBMP(actual,(base.string()+"-gpu.bmp").c_str());
         }
+        if (const char* path=SDL_getenv("EXTREMIS_FRAME_REFERENCE")) {
+            auto* file=SDL_LoadBMP(path);
+            auto* reference=file ? SDL_ConvertSurface(file,SDL_PIXELFORMAT_RGBA32) : nullptr;
+            if (file) SDL_DestroySurface(file);
+            bool matches=reference && reference->w==actual->w && reference->h==actual->h;
+            for (int y=0;matches && y<actual->h;++y) {
+                const auto* row=static_cast<const Uint8*>(reference->pixels)+y*reference->pitch;
+                const auto* result=static_cast<const Uint8*>(actual->pixels)+y*actual->pitch;
+                for (int x=0;x<actual->w;++x) if (SDL_memcmp(row+4*x,result+4*x,3)) {
+                    std::cerr<<"Reference mismatch at "<<x<<','<<y<<'\n';
+                    matches=false;
+                    break;
+                }
+            }
+            if (reference) SDL_DestroySurface(reference);
+            if (!matches || differences) {
+                SDL_DestroySurface(actual);
+                SDL_DestroySurface(expected);
+                throw std::runtime_error("Original frame comparison failed");
+            }
+        }
         SDL_DestroySurface(actual);SDL_DestroySurface(expected);
     }
 
@@ -154,9 +176,8 @@ void measure(SDL_Renderer* renderer, const game_lab::Level& level, const Camera&
     StaticRayGrid grid(level);
     const auto scene=prepareRayScene(level,camera,&doors);
     const auto backtrack=grid.backtrack(camera);
-    const double plane=std::tan(fov*.5)*layout.width/layout.projectionReferenceWidth;
-    const CameraProjection projection{layout.width,layout.height,std::cos(camera.angle),
-        std::sin(camera.angle),plane,layout.width/(2*plane),camera.viewHeight()};
+    const auto projection=vortex::first_person::standardProjection(layout.width,layout.height,
+        camera.angle,camera.viewHeight(),fov,layout.projectionReferenceWidth).columns;
     std::size_t candidates=0;
     std::vector<double> distances;
     for (int x=0; x<layout.width; ++x) {
@@ -209,6 +230,10 @@ int main(int argc,char** argv)
         if (!windowed) require(surface!=nullptr);
         auto* renderer=windowed?platform::sdl::createBackendRenderer(window):SDL_CreateSoftwareRenderer(surface);
         require(renderer!=nullptr);
+        const char* backend=SDL_getenv("EXTREMIS_RENDER_BACKEND");
+        if ((mode=="presentation" || (SDL_getenv("EXTREMIS_FRAME_REFERENCE") && backend &&
+            std::string_view(backend)=="gpu")) && !platform::sdl::activeGpuApi(renderer))
+            throw std::runtime_error("Presentation validation requires an active Vortex GPU backend");
         int defaultSync=0;
         require(SDL_GetRenderVSync(renderer,&defaultSync));
         const auto display=window?SDL_GetDisplayForWindow(window):0;

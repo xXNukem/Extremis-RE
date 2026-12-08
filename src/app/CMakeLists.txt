@@ -6,7 +6,7 @@ add_library(session_interfaces STATIC
     session/map_session.cpp
     session/item_input.cpp)
 target_compile_definitions(session_interfaces PRIVATE $<$<CONFIG:Debug>:EXTREMIS_DEBUG_MENU=1>)
-target_link_libraries(session_interfaces PUBLIC survival_session original_hud door_control SDL3::SDL3)
+target_link_libraries(session_interfaces PUBLIC Vortex::InputSDL survival_session original_hud door_control SDL3::SDL3)
 target_compile_features(session_interfaces PUBLIC cxx_std_17)
 set_target_properties(session_interfaces PROPERTIES CXX_EXTENSIONS NO)
 
@@ -28,7 +28,7 @@ set(startup_credits_sources "${startup_credits_sources}" PARENT_SCOPE)
 
 add_library(port_menu STATIC startup/port_menu.cpp startup/port_menu_state.cpp startup/port_menu_view.cpp
     startup/user_settings.cpp ${PROJECT_SOURCE_DIR}/src/extremis/ui/original_font.cpp)
-target_link_libraries(port_menu PUBLIC original_hud player_inventory SDL3::SDL3 PRIVATE audio_data extremis_render)
+target_link_libraries(port_menu PUBLIC original_hud player_inventory SDL3::SDL3 PRIVATE audio_data Vortex::AudioSDL extremis_render)
 target_compile_features(port_menu PUBLIC cxx_std_17)
 set_target_properties(port_menu PROPERTIES CXX_EXTENSIONS NO)
 

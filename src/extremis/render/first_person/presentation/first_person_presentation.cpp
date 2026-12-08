@@ -10,6 +10,7 @@
 
 #include <SDL3/SDL.h>
 #include <cmath>
+#include <vortex/core/graphics/overlay_layout.h>
 
 bool FirstPersonRenderer::resizeFrame(int width, int height, bool withHud)
 {
@@ -17,19 +18,16 @@ bool FirstPersonRenderer::resizeFrame(int width, int height, bool withHud)
     if (uploadTexture_ && width == width_ && height == height_ && withHud == withHud_ && nativeView==nativeComposed_) {
         return true;
     }
-    auto texture=platform::sdl::createFrameTexture(renderer_,
-        width, withHud ? (nativeView && height>hud::viewHeight
-            ? int(std::lround(double(height)*hud::height/hud::viewHeight))
-            : hud::height * (height / hud::viewHeight)) : height);
+    const vortex::OverlayLayout layout{width,height,hud::width,hud::viewHeight,hud::height,nativeView};
+    if (!layout.valid()) return false;
+    const int outputRows=withHud ? layout.rows() : height;
+    auto texture=platform::sdl::createFrameTexture(renderer_,width,outputRows);
     if (!texture) return false;
     frameReady_=false; showingMap_=false;
     pixels_.resize(std::size_t(width) * height);
     composed_.resize(withHud ? hud::width * hud::height : 0);
-    wideComposed_.resize(nativeView && height>hud::viewHeight
-        ? std::size_t(width)*int(std::lround(double(height)*hud::height/hud::viewHeight))
-        : (withHud && height>hud::viewHeight
-        ? std::size_t(width)*(height+(hud::height-hud::viewHeight)*(height/hud::viewHeight))
-        : (withHud && width>hud::width ? std::size_t(width)*hud::height : 0)));
+    const bool wideOverlay=withHud && (height>hud::viewHeight || width>hud::width);
+    wideComposed_.resize(wideOverlay ? std::size_t(width)*outputRows : 0);
     uploadTexture_ = std::move(texture);
     width_ = width;
     height_ = height;
@@ -53,7 +51,7 @@ bool FirstPersonRenderer::presentFrame(bool withHud, int outputWidth, int output
 #endif
 
     const auto frame=extremis::composeFrame(pixels_,composed_,wideComposed_,
-        width_,height_,withHud,nativeComposed_,hudRenderer);
+        width_,height_,withHud,nativeComposed_,hudRenderer,&overlayCoordinates_);
     if (frame.error) return SDL_SetError("%s",frame.error);
     const auto* upload = frame.pixels;
     if (tint.percent || tint.optics) {

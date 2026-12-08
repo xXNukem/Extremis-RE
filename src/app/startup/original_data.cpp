@@ -1,3 +1,4 @@
+#include "extremis/resources/executable_text.h"
 #include <system_error>
 #include <filesystem>
 #include <string>
@@ -94,10 +95,8 @@ bool validateOriginalData(const std::filesystem::path& lab, std::string& error)
             {0x22e2c,178},{0x22edf,197},{0x22fa5,197},{0x2306b,214} // Shuttle loader.
         }};
         for (const auto& [offset,length]:texts) {
-            std::string text(length,'\0');
-            exe.seekg(offset);
-            if (!exe.read(text.data(),length) || exe.get()!=0 ||
-                text.find('\0')!=std::string::npos) {
+            try { extremis::resources::readFixedText(exe,offset,length); }
+            catch (const std::runtime_error&) {
                 error="EXTREMIS.EXE lacks compatible original introduction or shuttle text";
                 return false;
             }

@@ -26,7 +26,9 @@ public:
     // Consumes the freshly composed, frozen game frame; never changes game palettes.
     bool draw(std::vector<std::uint32_t>& pixels, const State& state,bool preserveWorld=false) const;
     std::uint32_t backdropColor(unsigned sum) const { return colors_[std::min(254u,255u-sum/6)]; }
+    const std::vector<std::uint32_t>& backdropPalette() const { return backdrop_; }
 private:
+    std::vector<std::uint32_t> backdrop_;
     Resources resources_;
     std::array<std::uint32_t,256> colors_{};
     void image(std::vector<std::uint32_t>& pixels, const spr_format::Image& image, int x, int y) const;

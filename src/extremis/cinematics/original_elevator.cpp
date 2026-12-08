@@ -1,3 +1,5 @@
+#include <vortex/core/graphics/indexed_blit.h>
+#include <vortex/core/graphics/indexed_material.h>
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -28,13 +30,9 @@ Presentation::Presentation(Resources resources,int delta):resources_(std::move(r
 void Presentation::draw(int q) {
     drawnQ_=q;canvas_=resources_.background.frames[0];
     const auto r=rectangle(q); const auto& s=resources_.sprite;
-    // Same 16.16 nearest-source arithmetic as the established DOS scaler.
-    const int dx=(s.width<<16)/r.w,dy=(s.height<<16)/r.h;
-    for(int y=std::max(0,r.y);y<std::min(200,r.y+r.h);++y)
-        for(int x=std::max(0,r.x);x<std::min(320,r.x+r.w);++x) {
-            const auto c=s.indices[((y-r.y)*dy>>16)*s.width+((x-r.x)*dx>>16)];
-            if(c) canvas_[y*320+x]=c;
-        }
+    vortex::blitIndexed(s.indices.data(),s.width,s.height,s.width,{0,0,s.width,s.height},
+                        canvas_.data(),320,200,320,{r.x,r.y,r.w,r.h},0);
+
 }
 void Presentation::colors() {
     std::array<std::uint32_t,256> palette{};
@@ -47,7 +45,7 @@ void Presentation::colors() {
         }
         palette[i]=(rgb<<8)|255;
     }
-    for(unsigned i=0;i<64000;++i) pixels_[i]=palette[canvas_[i]];
+    vortex::IndexedMaterial{canvas_.data(),320,200,palette.data()}.write(pixels_.data(),320);
 }
 void Presentation::step() {
     switch(phase_) {

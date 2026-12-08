@@ -66,10 +66,7 @@ Bank loadWallOverlays(const std::filesystem::path& dataDirectory, std::uint16_t 
         if (images[i].width != w || images[i].height != h) {
             throw std::runtime_error("Unsupported ADALLE image dimensions");
         }
-        Texture image{w, h, {}};
-        image.pixels.reserve(w * h);
-        for (auto index : images[i].indices) image.pixels.push_back(palette[index]);
-        bank.textures.push_back(std::move(image));
+        bank.textures.push_back(vortex::expandIndexedTexture(images[i].indices.data(),w,h,1,w,w,h,palette));
     }
     return bank;
 }
@@ -79,15 +76,8 @@ PlaneBank loadPlanes(const std::filesystem::path& dataDirectory, std::uint16_t s
 {
     const auto palette = loadPalette(dataDirectory / ("PAL" + std::to_string(palBank) + ".PAL"));
     const auto bytes = readExactFile(dataDirectory / ("SOL" + std::to_string(solBank) + ".DAS"), 32768);
-    PlaneBank bank{{128, 128, {}}, {128, 128, {}}};
-    bank.floor.pixels.reserve(16384);
-    bank.ceiling.pixels.reserve(16384);
-    for (int y = 0; y < 128; ++y) {
-        for (int x = 0; x < 128; ++x) {
-            bank.floor.pixels.push_back(palette[bytes[y * 256 + x]]);
-            bank.ceiling.pixels.push_back(palette[bytes[y * 256 + 128 + x]]);
-        }
-    }
+    PlaneBank bank{vortex::expandIndexedTexture(bytes.data(),128,128,1,256,128,128,palette),
+                   vortex::expandIndexedTexture(bytes.data()+128,128,128,1,256,128,128,palette)};
     return bank;
 }
 
@@ -103,15 +93,9 @@ Bank load(const std::filesystem::path& dataDirectory, std::uint16_t dalleBank,
     Bank bank;
     bank.textures.reserve(bytes.size() / imageBytes);
     for (std::size_t start = 0; start < bytes.size(); start += imageBytes) {
-        Texture texture{width, height, {}};
-        texture.pixels.reserve(imageBytes);
-        // DAL stores complete top-to-bottom columns; expose ordinary row-major RGB.
-        for (int y = 0; y < height; ++y) {
-            for (int x = 0; x < width; ++x) {
-                texture.pixels.push_back(palette[bytes[start + x * height + y]]);
-            }
-        }
-        bank.textures.push_back(std::move(texture));
+        // Original DAL stores complete top-to-bottom columns.
+        bank.textures.push_back(vortex::expandIndexedTexture(bytes.data()+start,width,height,
+            height,1,width,height,palette));
     }
     return bank;
 }

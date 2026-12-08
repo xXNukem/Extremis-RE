@@ -1,3 +1,4 @@
+#include <vortex/core/graphics/indexed_blit.h>
 #include <string_view>
 #include <cstddef>
 #include <array>
@@ -135,14 +136,9 @@ void Renderer::image(std::vector<std::uint32_t>& pixels, const spr_format::Image
                      int x, int y, bool transparent, int columns) const
 {
     const int count = columns < 0 ? sprite.width : std::clamp(columns,0,sprite.width);
-    for (int sy = 0; sy < sprite.height; ++sy) {
-        if (y+sy < 0 || y+sy >= height) continue;
-        for (int sx = 0; sx < count; ++sx) {
-            if (x+sx < 0 || x+sx >= width) continue;
-            const auto index = sprite.indices[std::size_t(sy)*sprite.width+sx];
-            if (!transparent || index) pixels[std::size_t(y+sy)*width+x+sx] = colors_[index];
-        }
-    }
+    vortex::IndexedMaterial material{sprite.indices.data(),sprite.width,sprite.height,colors_.data(),nullptr,transparent?0:-1};
+    vortex::composeIndexed(material,sprite.width,{0,0,count,sprite.height},
+                           pixels.data(),width,height,width,{x,y,count,sprite.height});
 }
 
 void Renderer::slime(std::vector<std::uint32_t>& pixels, unsigned phase) const
@@ -165,13 +161,9 @@ void Renderer::slime(std::vector<std::uint32_t>& pixels, unsigned phase) const
         const int local=int(phase/2)-splats[i][2];
         if (local<0 || local>=8) continue;
         const auto& sprite=resources_.slime[local+((43-i)&1)*8];
-        for(int y=0;y<sprite.height && y+splats[i][1]<viewHeight;++y)
-            for(int x=0;x<sprite.width;++x) {
-                const int targetX=splats[i][0]+drift[local]+x;
-                const auto index=sprite.indices[y*sprite.width+x];
-                if (index && targetX>=0 && targetX<width)
-                    pixels[(splats[i][1]+y)*width+targetX]=colors_[index];
-            }
+        vortex::composeIndexed({sprite.indices.data(),sprite.width,sprite.height,colors_.data(),nullptr,0},
+            sprite.width,{0,0,sprite.width,sprite.height},pixels.data(),width,viewHeight,width,
+            {splats[i][0]+drift[local],splats[i][1],sprite.width,sprite.height});
     }
 }
 
@@ -184,11 +176,11 @@ void Renderer::corners(std::vector<std::uint32_t>& pixels) const
             const int y = bottom ? 140+row : row;
             const int count = counts[bottom ? 9-row : row];
             const auto& sprite = resources_.casque[bottom ? 3 : 2];
-            for (int x = 0; x < count; ++x) {
-                const auto color = colors_[sprite.indices[row*60+x]];
-                pixels[y*width+x] = color;
-                pixels[y*width+width-1-x] = color;
-            }
+            const vortex::IndexedMaterial material{sprite.indices.data(),sprite.width,sprite.height,colors_.data()};
+            const vortex::IndexedRect source{0,row,count,1};
+            vortex::composeIndexed(material,60,source,pixels.data(),width,height,width,{0,y,count,1});
+            vortex::composeIndexed(material,60,source,pixels.data(),width,height,width,
+                                   {width-count,y,count,1},vortex::IndexedSampling::Ratio,true);
         }
     }
 }
@@ -250,11 +242,9 @@ int Renderer::message(std::vector<std::uint32_t>& pixels, std::string_view text,
         else if (const auto index = glyph(character)) {
             const auto& sprite = resources_.casque[*index];
             if(decoded.mark=='i') {
-                for(int row=0;row<sprite.height;++row) for(int col=0;col<sprite.width;++col) {
-                    const auto index=sprite.indices[(sprite.height-1-row)*sprite.width+(sprite.width-1-col)];
-                    if(index && x+col>=0 && x+col<width && y+row>=0 && y+row<height)
-                        pixels[(y+row)*width+x+col]=colors_[index];
-                }
+                vortex::composeIndexed({sprite.indices.data(),sprite.width,sprite.height,colors_.data(),nullptr,0},
+                    sprite.width,{0,0,sprite.width,sprite.height},pixels.data(),width,height,width,
+                    {x,y,sprite.width,sprite.height},vortex::IndexedSampling::Ratio,true,true);
             } else image(pixels,sprite,x,y,true);
             if(decoded.mark && decoded.mark!='i') localization::markPixels(pixels,x,y,sprite.width,sprite.height,colors_[255],decoded.mark);
             x += sprite.width+1;
@@ -282,13 +272,9 @@ bool Renderer::draw(std::vector<std::uint32_t>& pixels, const State& state) cons
         if (contact.x<=dot.anchorX-dot.width || contact.x>45+dot.anchorX ||
             contact.y<=171+dot.anchorY-dot.height || contact.y>199+dot.anchorY) continue;
         const int left=contact.x-dot.anchorX,top=contact.y-dot.anchorY;
-        for(int y=0;y<dot.height;++y) for(int x=0;x<dot.width;++x) {
-            const int px=left+x,py=top+y;
-            if (px>=0 && px<=45 && py>=171 && py<=199) {
-                const auto index=dot.indices[y*dot.width+x];
-                if (index) pixels[py*width+px]=colors_[index];
-            }
-        }
+        vortex::composeIndexed({dot.indices.data(),dot.width,dot.height,colors_.data(),nullptr,0},
+            dot.width,{0,0,dot.width,dot.height},pixels.data()+171*width,46,29,width,
+            {left,top-171,dot.width,dot.height});
     }
 
     // Original inventory renderer 0x141d3..0x14200 clears inclusive rectangle.

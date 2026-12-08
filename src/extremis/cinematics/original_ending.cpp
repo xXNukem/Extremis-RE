@@ -1,3 +1,6 @@
+#include <vortex/core/graphics/frame_operations.h>
+#include <vortex/core/graphics/indexed_blit.h>
+#include <vortex/core/graphics/indexed_material.h>
 #include <cstddef>
 #include <array>
 #include <cstdint>
@@ -101,21 +104,24 @@ void Presentation::colors(bool blend,bool gold) {
     };
     if(scene_==Scene::Gold) entryTint_=amount_;
     if(scene_==Scene::Gold && !entryPixels_.empty()) {
-        for(unsigned i=0;i<64000;++i) pixels_[i]=convert(entryPixels_[i]);
+        vortex::ChannelTables tables{};
+        for(unsigned i=0;i<256;++i) {
+            const auto rgb=convert(i*0x01010100u);
+            tables[0][i]=rgb&0xff000000u;
+            tables[1][i]=rgb&0x00ff0000u;
+            tables[2][i]=rgb&0x0000ff00u;
+        }
+        vortex::applyChannelTables(entryPixels_.data(),pixels_.data(),64000,tables,true);
         return;
     }
     for(unsigned i=0;i<256;++i) colors[i]=convert(palette_[i]);
-    for(unsigned i=0;i<64000;++i) pixels_[i]=colors[canvas_[i]];
+    vortex::IndexedMaterial{canvas_.data(),320,200,colors.data()}.write(pixels_.data(),320);
 }
 void Presentation::sprite(unsigned bank,unsigned number,int x,int y) {
     const auto& s=resources_.sprites[bank][number-1];
-    // All FSEQ anchors are zero. Clipping is needed during FSEQ4 translation;
-    // bounds checks also keep malformed external data from writing off-canvas.
-    for(int py=std::max(0,y);py<std::min(200,y+s.height);++py)
-        for(int px=std::max(0,x);px<std::min(320,x+s.width);++px) {
-            const auto c=s.indices[std::size_t(py-y)*s.width+px-x];
-            if(c) canvas_[py*320+px]=c;
-        }
+    vortex::blitIndexed(s.indices.data(),s.width,s.height,s.width,{0,0,s.width,s.height},
+                        canvas_.data(),320,200,320,{x,y,s.width,s.height},0);
+
 }
 void Presentation::compose() {
     const auto& a=resources_.visuals[visual()];palette_=a.palette;canvas_=a.frames[0];amount_=100;

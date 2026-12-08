@@ -1,3 +1,5 @@
+#include <array>
+#include <vortex/core/graphics/indexed_material.h>
 #include <string_view>
 #include <cstddef>
 #include <filesystem>
@@ -65,17 +67,12 @@ Font::Font(SDL_Renderer* renderer, const std::filesystem::path& casqueSpr)
                 SDL_DestroySurface(surface);
                 throw std::runtime_error("Cannot map font pixel format");
             }
-            for (int y=0;y<sprite.height;++y) {
-                auto* row = reinterpret_cast<std::uint32_t*>(
-                    static_cast<std::uint8_t*>(surface->pixels)+y*surface->pitch);
-                for (int x=0;x<sprite.width;++x) {
-                    const auto index = sprite.indices[std::size_t(y)*sprite.width+x];
-                    // Keep both original pixel layers: the darker ink is
-                    // translucent and the brighter strokes remain fully lit.
-                    const Uint8 alpha = index==0 ? 0 : index==104 ? 165 : 255;
-                    row[x]=SDL_MapRGBA(format,nullptr,255,255,255,alpha);
-                }
-            }
+            std::array<std::uint32_t,256> palette;
+            palette.fill(SDL_MapRGBA(format,nullptr,255,255,255,255));
+            palette[0]=SDL_MapRGBA(format,nullptr,255,255,255,0);
+            palette[104]=SDL_MapRGBA(format,nullptr,255,255,255,165);
+            vortex::IndexedMaterial{sprite.indices.data(),sprite.width,sprite.height,palette.data()}
+                .write(static_cast<std::uint32_t*>(surface->pixels),surface->pitch/sizeof(std::uint32_t));
             glyphs_[i].texture=SDL_CreateTextureFromSurface(renderer,surface);
             glyphs_[i].width=sprite.width;
             SDL_DestroySurface(surface);

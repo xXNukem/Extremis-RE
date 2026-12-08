@@ -36,6 +36,14 @@ void testTextureSampling(double height)
     check(castWallRay(level, camera, 1, 1).segmentPosition == 1 &&
           castWallRay(level, camera, 1, -1).segmentPosition == 0,
           "Endpoint intersection fractions incorrect");
+    // Analytical oracle for this vertical wall. It is independent of ray preparation.
+    for (int i = -65; i <= 65; ++i) {
+        const double slope = i / 64.0;
+        const auto hit = castWallRay(level, camera, 1, slope);
+        if (std::abs(i) > 64) check(!std::isfinite(hit.distance), "Outside wall endpoints");
+        else check(hit.distance == 50 && hit.segmentPosition == (1 + slope) / 2,
+                   "Wall intersection disagrees with analytical segment");
+    }
     for (const auto type : {0x0003, 0x2003, 0x2016, 0x2020, 0x202a, 0x2034, 0x3003}) {
         level.sectors[0].walls[0].type = type;
         for (const auto size : {SDL_Point{101, 74}, SDL_Point{101, 75}, SDL_Point{101, 81},
