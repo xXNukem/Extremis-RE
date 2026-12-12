@@ -135,13 +135,8 @@ StartupCreditsResult prompt(SDL_Window* window,SDL_Renderer* renderer,const std:
                 if(!yes || blink<80) translatedLabel("comm.yes",text[1],30);
                 if(yes || blink<80) translatedLabel("comm.no",text[2],40);
             }
-            std::array<std::uint32_t,256> colors;
-            for(unsigned i=0;i<colors.size();++i) {
-                const auto c=background.palette[i];
-                colors[i]=(((c>>24)*brightness/100)<<24)|((((c>>16)&255)*brightness/100)<<16)|
-                          ((((c>>8)&255)*brightness/100)<<8)|255;
-            }
-            vortex::IndexedMaterial{canvas.data(),320,200,colors.data()}.write(pixels.data(),320);
+            vortex::IndexedMaterial{canvas.data(),320,200,background.palette.data()}.writeChannels(
+                pixels.data(),320,[&](unsigned,unsigned byte){return byte*(brightness)/100;});
             if(!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
                !vortex::presentation::drawFrame(renderer,texture.get(),pixels.data(),320*4) || !SDL_RenderPresent(renderer))
                 throw std::runtime_error(SDL_GetError());

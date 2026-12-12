@@ -1,3 +1,4 @@
+#include <vortex/core/frame_sequence.h>
 #include "extremis/gameplay/player/player_control.h"
 
 #include <algorithm>
@@ -20,8 +21,7 @@ unsigned update(Camera& camera, const Input& input, double seconds, const Settin
     // the ratio for the DOS deceleration of 2 per update, not render frame.
     constexpr double tick = 1.0 / 18;
     unsigned footsteps = 0;
-    double remaining = seconds;
-    while (remaining > 1e-12) {
+    vortex::advanceTimedMotion(camera.postureTime,seconds,tick,1e-12,[]{return true;},[&](double dt) {
         if (camera.postureTime == 0) {
             camera.bobStartX = camera.x;
             camera.bobStartY = camera.y;
@@ -29,7 +29,6 @@ unsigned update(Camera& camera, const Input& input, double seconds, const Settin
         const Camera before = camera;
         if (camera.postureHeight >= 150)
             camera.movementStep = input.run ? 10 * settings.runMultiplier : 10;
-        const double dt = std::min(remaining, tick - camera.postureTime);
         const double distance = input.blockMovement ? 0 :
             settings.moveSpeed * (camera.movementStep / 10) * dt;
         const collision::Point displacement{
@@ -45,24 +44,20 @@ unsigned update(Camera& camera, const Input& input, double seconds, const Settin
         camera.x = position.x;
         camera.y = position.y;
         if (constrain) constrain(before, camera);
-        remaining -= dt;
-        camera.postureTime += dt;
-        if (camera.postureTime >= tick - 1e-12) {
-            camera.postureTime = 0;
-            if (!input.blockMovement &&
-                (camera.x != camera.bobStartX || camera.y != camera.bobStartY)) {
-                camera.bobPhase += static_cast<unsigned>(std::floor(16 * camera.movementStep / 10));
-                if (camera.bobPhase >= 144) {
-                    camera.bobPhase = audioEnabled ? 28 : 7;
-                    ++footsteps;
-                }
+    },[&] {
+        if (!input.blockMovement &&
+            (camera.x != camera.bobStartX || camera.y != camera.bobStartY)) {
+            camera.bobPhase += static_cast<unsigned>(std::floor(16 * camera.movementStep / 10));
+            if (camera.bobPhase >= 144) {
+                camera.bobPhase = audioEnabled ? 28 : 7;
+                ++footsteps;
             }
-            camera.postureHeight = std::clamp(camera.postureHeight +
-                                              (input.crouch ? -10 : 10), 100.0, 165.0);
-            if (camera.postureHeight < 150)
-                camera.movementStep = std::max(10.0, camera.movementStep - 2);
         }
-    }
+        camera.postureHeight = std::clamp(camera.postureHeight +
+                                          (input.crouch ? -10 : 10), 100.0, 165.0);
+        if (camera.postureHeight < 150)
+            camera.movementStep = std::max(10.0, camera.movementStep - 2);
+    });
     return footsteps;
 }
 void recoil(Camera& camera, const collision::World& world, const collision::Settings& settings,

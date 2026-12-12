@@ -1,4 +1,5 @@
 #pragma once
+#include <vortex/core/frame_sequence.h>
 #include <vortex/input/sdl_input.h>
 #include <cstddef>
 #include <optional>
@@ -71,7 +72,8 @@ private:
     bool inventoryRequested_ = false;
     Action action_ = Action::None;
     unsigned blink_ = 0;
-    double animationTime_ = 0, planTicks_ = 0;
+    vortex::FramePlayback animation_;
+    double planTicks_ = 0;
     bool resumeAnimation_ = false;
     std::optional<std::uint16_t> pendingCard_;
     void startPhase(interaction::Phase phase);

@@ -1,3 +1,4 @@
+#include <vortex/input/sdl_input.h>
 #include <vortex/platform/sdl_presentation.h>
 #include <vortex/audio/sdl_player.h>
 #include <cstdint>
@@ -32,12 +33,9 @@ public:
         }, &mixer_, error)) SDL_Log("Original shuttle audio: %s", error.c_str());
     }
     void cues(const std::vector<int>& cues) {
-        if(!output_.lock()) return;
-        for(const auto& c:cues) {
-            auto& m=mixer_;m.clear();
-            if(c>=0) m.play(unsigned(c)+1);
-        }
-        output_.unlock();
+        output_.control(cues,[&](int c) {
+            mixer_.replace(c>=0 ? std::optional<std::size_t>(unsigned(c)+1) : std::nullopt);
+        });
     }
     void pause(bool paused) {
         output_.pause(paused);
@@ -58,22 +56,20 @@ StartupCreditsResult showOriginalShuttle(SDL_Window* window,SDL_Renderer* render
         if(!texture) throw std::runtime_error(SDL_GetError());
         ShuttleAudio audio(directory,gain);
         SDL_Log("Original shuttle: nominal PIT, 70 Hz retrace and adapted 70 Hz CPU composition (see elevator-cinematics.md)");
-        bool focused=(SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)!=0;
-        audio.pause(!focused);
+        vortex::input::WindowClock clock(SDL_GetWindowID(window),(SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)!=0,SDL_GetTicksNS());
+        audio.pause(!clock.active());
         const auto id=SDL_GetWindowID(window);
-        auto previous=SDL_GetTicksNS();
         while(ending.scene()!=original_shuttle::Scene::Done) {
             SDL_Event event;bool escape=false;
             while(SDL_PollEvent(&event)) {
                 if(event.type==SDL_EVENT_QUIT || (event.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID==id))
                     return StartupCreditsResult::Quit;
                 if(event.type==SDL_EVENT_KEY_DOWN && event.key.key==SDLK_ESCAPE) escape=true;
-                if(event.type==SDL_EVENT_WINDOW_FOCUS_LOST && event.window.windowID==id) {focused=false;audio.pause(true);}
-                if(event.type==SDL_EVENT_WINDOW_FOCUS_GAINED && event.window.windowID==id) {focused=true;audio.pause(false);}
+                clock.handle(event,SDL_GetTicksNS(),[&](bool focused){audio.pause(!focused);});
             }
             const auto now=SDL_GetTicksNS();
-            if(focused) ending.advance(double(now-previous)/1e9,escape);
-            previous=now;audio.cues(ending.takeCues());
+            if(clock.active()) ending.advance(double(clock.sample(now))/1e9,escape);
+            audio.cues(ending.takeCues());
             if(!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
                !vortex::presentation::drawFrame(renderer,texture.get(),ending.pixels().data(),320*sizeof(std::uint32_t)) || !SDL_RenderPresent(renderer))
                 throw std::runtime_error(SDL_GetError());

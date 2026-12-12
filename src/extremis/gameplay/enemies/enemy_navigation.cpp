@@ -19,52 +19,34 @@ std::optional<Point> waypoint(const game_lab::Level& level, collision::Location 
 {
     // Native routing changes the navigation polygon when within 50 of its
     // waypoint, before the physical center has necessarily crossed the portal.
-    for (std::size_t hop=0;from.sector!=target.sector && hop<level.sectors.size();++hop) {
-        const auto& sector=level.sectors.at(from.sector);
-        std::vector<bool> visited(level.sectors.size());
-        const auto choice=vortex::navigation::firstLink(from.sector,target.sector,start,visited,
-            [&](std::size_t node,const auto& visit) {
-                const auto& links=level.sectors[node].routes;
-                for(std::size_t i=0;i<links.size();++i) {
-                    const auto& link=links[i];
-                    const Point portal{double(link.x),double(link.y)};
-                    visit(i,link.sector,portal,portal);
-                }
-            },distance);
-        if (!std::isfinite(choice.cost)) return {};
-        const auto& link=sector.routes[choice.link];
-        const Point portal{double(link.x),double(link.y)};
-        if (distance(start,portal)<50) {
-            const auto next=collision::locate(level,portal,link.sector);
-            if (!next || next->sector!=link.sector) return {};
+    using Link=vortex::navigation::PositionedLink<Point>;
+    const auto region=vortex::navigation::nextWaypoint(level.sectors.size(),from.sector,target.sector,start,50,
+        [&](auto node)->const auto&{ return level.sectors[node].routes; },
+        [](const auto& link) { Point p{double(link.x),double(link.y)}; return Link{link.sector,p,p}; },
+        distance,[&](const Link& link) {
+            auto next=collision::locate(level,link.exit,link.next);
+            if (!next || next->sector!=link.next) return false;
             from=*next;
-            continue;
-        }
-        goal=portal;
+            return true;
+        });
+    if (!region) return {};
+    if (region->point) {
+        goal=*region->point;
         const auto local=collision::locate(level,goal,from.sector);
         if (!local || local->sector!=from.sector) return goal;
         target=*local;
-        break;
     }
     if (from.sector!=target.sector) return {};
     const auto& sector=level.sectors.at(from.sector);
-    for (std::size_t hop=0;from.polygon!=target.polygon && hop<sector.polygons.size();++hop) {
-        std::vector<bool> visited(sector.polygons.size());
-        const auto choice=vortex::navigation::firstLink(from.polygon,target.polygon,start,visited,
-            [&](std::size_t node,const auto& visit) {
-                const auto& links=sector.polygons[node].connections;
-                for(std::size_t i=0;i<links.size();++i) {
-                    const auto& link=links[i];
-                    const Point portal{double(link.x)+sector.gx,double(link.y)+sector.gy};
-                    visit(i,link.polygon,portal,portal);
-                }
-            },distance);
-        if (!std::isfinite(choice.cost)) return {};
-        const auto& link=sector.polygons[from.polygon].connections[choice.link];
-        const Point portal{double(link.x)+sector.gx,double(link.y)+sector.gy};
-        if (distance(start,portal)>=50) return portal;
-        from.polygon=link.polygon;
-    }
+    if (from.polygon==target.polygon) return goal;
+    const auto polygon=vortex::navigation::nextWaypoint(sector.polygons.size(),from.polygon,target.polygon,start,50,
+        [&](auto node)->const auto&{ return sector.polygons[node].connections; },
+        [&](const auto& link) {
+            const Point p{double(link.x)+sector.gx,double(link.y)+sector.gy};
+            return Link{link.polygon,p,p};
+        },distance,[](const Link&){return true;});
+    if (!polygon) return {};
+    if (polygon->point) return polygon->point;
     return goal;
 }
 }

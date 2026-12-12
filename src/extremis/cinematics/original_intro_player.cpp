@@ -1,3 +1,4 @@
+#include <vortex/input/sdl_input.h>
 #include <vortex/platform/sdl_presentation.h>
 #include <cstdint>
 #include <filesystem>
@@ -54,10 +55,9 @@ StartupCreditsResult showOriginalIntro(SDL_Window* window,SDL_Renderer* renderer
         }
         audio.cues(intro.takeCues());
         if(skipAtEntry) { SDL_ResetKeyboard(); return StartupCreditsResult::Continue; }
-        bool focused=(SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)!=0;
-        audio.pause(!focused);
+        vortex::input::WindowClock clock(SDL_GetWindowID(window),(SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)!=0,SDL_GetTicksNS());
+        audio.pause(!clock.active());
         const auto id=SDL_GetWindowID(window);
-        auto previous=SDL_GetTicksNS();
         double hostPulse=0;
         bool escape=false;
         while(intro.scene()!=original_intro::Scene::Done) {
@@ -71,15 +71,13 @@ StartupCreditsResult showOriginalIntro(SDL_Window* window,SDL_Renderer* renderer
                 }
                 if(event.type==SDL_EVENT_KEY_DOWN && event.key.windowID==id && !event.key.repeat && event.key.scancode==SDL_SCANCODE_ESCAPE)
                     escape=true;
-                if(event.type==SDL_EVENT_WINDOW_FOCUS_LOST && event.window.windowID==id) {focused=false;audio.pause(true);}
-                if(event.type==SDL_EVENT_WINDOW_FOCUS_GAINED && event.window.windowID==id) {focused=true;audio.pause(false);}
+                clock.handle(event,SDL_GetTicksNS(),[&](bool focused){audio.pause(!focused);});
             }
             const auto now=SDL_GetTicksNS();
-            if(focused) hostPulse+=double(now-previous)/1e9;
-            previous=now;
+            if(clock.active()) hostPulse+=double(clock.sample(now))/1e9;
             // Adapted 60 Hz host pulses for unpaced compositions; distinct from
             // the controller's nominal PIT clock and 70 Hz retrace gate.
-            if(focused && hostPulse>=1.0/(intro.unpaced()?60:70)) {
+            if(clock.active() && hostPulse>=1.0/(intro.unpaced()?60:70)) {
                 intro.advance(hostPulse,escape,audio.voice0Active());hostPulse=0;escape=false;
                 audio.cues(intro.takeCues());
             }
@@ -107,9 +105,8 @@ StartupCreditsResult showOriginalPresentation(SDL_Window* window,SDL_Renderer* r
            !SDL_SetRenderScale(renderer,1,1)) throw std::runtime_error(SDL_GetError());
         auto texture=vortex::presentation::createFrameTexture(renderer,320,200,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_STREAMING,SDL_SCALEMODE_NEAREST,std::nullopt);
         if(!texture) throw std::runtime_error(SDL_GetError());
-        bool focused=(SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)!=0;
+        vortex::input::WindowClock clock(SDL_GetWindowID(window),(SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)!=0,SDL_GetTicksNS());
         const auto id=SDL_GetWindowID(window);
-        auto previous=SDL_GetTicksNS();
         while(presentation.screen()!=original_presentation::Screen::Done) {
             bool key=false;
             SDL_Event event;
@@ -122,12 +119,10 @@ StartupCreditsResult showOriginalPresentation(SDL_Window* window,SDL_Renderer* r
                 }
                 if(event.type==SDL_EVENT_KEY_DOWN && event.key.windowID==id && !event.key.repeat)
                     key=true; // Escape also advances a still card, never the whole block.
-                if(event.type==SDL_EVENT_WINDOW_FOCUS_LOST && event.window.windowID==id) focused=false;
-                if(event.type==SDL_EVENT_WINDOW_FOCUS_GAINED && event.window.windowID==id) focused=true;
+                clock.handle(event,SDL_GetTicksNS(),[](bool){});
             }
             const auto now=SDL_GetTicksNS();
-            presentation.advance(focused?double(now-previous)/1e9:0,key);
-            previous=now;
+            presentation.advance(double(clock.sample(now))/1e9,key);
             if(!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
                !vortex::presentation::drawFrame(renderer,texture.get(),presentation.pixels().data(),320*sizeof(std::uint32_t)) || !SDL_RenderPresent(renderer))
                 throw std::runtime_error(SDL_GetError());

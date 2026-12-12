@@ -24,7 +24,7 @@ void ItemSession::storePanelContents(game_lab::Level& level) const
 void ItemSession::load(const game_lab::Level& level)
 {
     if (level.zoneIndex>=plans_.size()) throw std::runtime_error("Invalid map zone");
-    animationTime_=planTicks_=0; resumeAnimation_=false; pendingCard_.reset();
+    animation_={}; planTicks_=0; resumeAnimation_=false; pendingCard_.reset();
     zone_=level.zoneIndex; travel_.reset(); bombPlacement_=false;
     world_.emplace(level); accessCode_=level.accessCode;
     codeTargets_=level.codeTargets;

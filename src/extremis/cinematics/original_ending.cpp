@@ -89,33 +89,19 @@ void Presentation::enter(Scene scene) {
     phase_=Phase::Cut;canvas_.assign(64000,0);pixels_.assign(64000,255);
 }
 void Presentation::colors(bool blend,bool gold) {
-    std::array<std::uint32_t,256> colors{};
     const unsigned target[]{gold?63u:0u,gold?48u:0u,0};
-    const auto convert=[&](std::uint32_t pixel) {
-        std::uint32_t rgb=0;unsigned channel=0;
-        for(int shift:{24,16,8}) {
-            const unsigned c=(((pixel>>shift)&255)*63+127)/255;
-            // EXE 0x14611: separate target truncation and 16.16 source lookup.
-            const unsigned dac=blend?(target[channel]*amount_/100+
-                (amount_==0?c:(c*((65536u*(100-amount_))/100))>>16)):c*amount_/100;
-            rgb=(rgb<<8)|((dac*255+31)/63);++channel;
-        }
-        return (rgb<<8)|255;
+    const auto channel=[&](unsigned index,unsigned byte) {
+        const unsigned c=(byte*63+127)/255;
+        const unsigned dac=blend ? target[index]*amount_/100+
+            (amount_==0 ? c : (c*((65536u*(100-amount_))/100))>>16) : c*amount_/100;
+        return (dac*255+31)/63;
     };
     if(scene_==Scene::Gold) entryTint_=amount_;
     if(scene_==Scene::Gold && !entryPixels_.empty()) {
-        vortex::ChannelTables tables{};
-        for(unsigned i=0;i<256;++i) {
-            const auto rgb=convert(i*0x01010100u);
-            tables[0][i]=rgb&0xff000000u;
-            tables[1][i]=rgb&0x00ff0000u;
-            tables[2][i]=rgb&0x0000ff00u;
-        }
-        vortex::applyChannelTables(entryPixels_.data(),pixels_.data(),64000,tables,true);
+        vortex::applyChannelTables(entryPixels_.data(),pixels_.data(),64000,vortex::makeChannelTables(channel),true);
         return;
     }
-    for(unsigned i=0;i<256;++i) colors[i]=convert(palette_[i]);
-    vortex::IndexedMaterial{canvas_.data(),320,200,colors.data()}.write(pixels_.data(),320);
+    vortex::IndexedMaterial{canvas_.data(),320,200,palette_.data()}.writeChannels(pixels_.data(),320,channel);
 }
 void Presentation::sprite(unsigned bank,unsigned number,int x,int y) {
     const auto& s=resources_.sprites[bank][number-1];
@@ -141,12 +127,9 @@ void Presentation::presentFrame() {
 void Presentation::advance(double seconds,bool /*escape*/) {
     if(!std::isfinite(seconds) || seconds<0 || scene_==Scene::Done) return;
     constexpr double rate=extremis::pit::rate;
-    pitFraction_+=std::fmod(seconds,65536.0/rate)*rate;
-    const double whole=std::floor(pitFraction_);pitFraction_-=whole;
-    retraceFraction_+=std::min(seconds,1.0)*70;
-    const bool retrace=retraceFraction_>=1;
-    if(retrace) retraceFraction_=std::fmod(retraceFraction_,1.0);
-    step(std::uint16_t(std::fmod(whole,65536.0)),retrace);
+    const auto whole=pit_.take(std::fmod(seconds,65536.0/rate)*rate,1);
+    const bool retrace=retracesClock_.take(std::min(seconds,1.0)*70,1)!=0;
+    step(std::uint16_t(whole),retrace);
 }
 void Presentation::step(std::uint16_t elapsedTicks,bool retrace) {
     if(scene_==Scene::Done) return;
@@ -195,7 +178,7 @@ void Presentation::step(std::uint16_t elapsedTicks,bool retrace) {
     }
     if(signedWord(ticks_)<=int(interval())) return;
     ticks_=0;
-    if(++frame_==resources_.visuals[visual()].frames.size()) {
+    if(vortex::stepUntil(frame_,resources_.visuals[visual()].frames.size())) {
         if(scene_==Scene::Fseq1 && pass_<4) {++pass_;frame_=0;phase_=Phase::Frame;}
         else {
             enter(scene_==Scene::Fseq1?Scene::Fseq2:scene_==Scene::Fseq3?Scene::Fseq4Move:

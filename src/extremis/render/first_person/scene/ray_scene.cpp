@@ -42,19 +42,10 @@ vortex::PreparedRayScene prepareRayScene(const game_lab::Level& level, const Cam
     });
     if (doors) {
         scene.dynamicSurfaces.reserve(doors->size() * 2);
-        for (const auto& door : *doors) {
-            for (const auto& closedFace : door.faces) {
-                const auto face = doors::visibleFace(level, door, closedFace);
-                if (!face) continue;
-                const Point a{face->a.x, face->a.y};
-                const Point b{face->b.x, face->b.y};
-                const Point edge{b.x - a.x, b.y - a.y};
-                // Doors use their own one-sided test; static walls stay two-sided.
-                if (cross(edge, {camera.x - a.x, camera.y - a.y}) >= 0) continue;
-                scene.dynamicSurfaces.push_back(vortex::prepareRaySurface(a,b,origin,
-                    face->material,face->textureSpan));
-            }
-        }
+        vortex::prepareOpeningSurfaces(scene,origin,*doors,[&](const auto& door) {
+            return door.stateIndex<level.connectionStates.size() ?
+                doors::visibleFraction(level.connectionStates[door.stateIndex]) : 0.;
+        });
     }
     return scene;
 }

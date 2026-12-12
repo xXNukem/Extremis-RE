@@ -129,12 +129,12 @@ void Presentation::enter(Scene s) {
         // Adapted deterministic RNG. DOS RNG/state has not been recovered.
         std::uint32_t state=0x1993;
         const auto random=[&state]() { state^=state<<13;state^=state>>17;state^=state<<5;return state; };
-        for(unsigned i=0;i<stars_.size();++i) {
+        stars_.reset(400,[&](unsigned i) {
             const unsigned count=400-i;
             const int x=int(random()&2047)*(count&1?-1:1),z=1000+int(random()&2047);
             const int y=int(random()&1023)*(count&2?-1:1);
-            stars_[i]={x,z,y};
-        }
+            return vortex::effects::Star{x,y,z};
+        });
         break;
     }
     case Scene::Alarm:case Scene::Panel:cue(0,Sound::Alarm4,48);break;
@@ -184,17 +184,12 @@ void Presentation::movieFrame() {
     colors();
 }
 void Presentation::colors() {
-    std::array<std::uint32_t,256> palette{};
-    for(unsigned i=0;i<256;++i) {
-        if(brightness_==100) {palette[i]=palette_[i];continue;}
-        std::uint32_t c=0;
-        for(int shift:{24,16,8}) {
-            const unsigned dac=(((palette_[i]>>shift)&255)*63+127)/255;
-            c=(c<<8)|(((dac*brightness_/100)*255+31)/63);
-        }
-        palette[i]=(c<<8)|255;
-    }
-    vortex::IndexedMaterial{canvas_.data(),320,200,palette.data()}.write(pixels_.data(),320);
+    const vortex::IndexedMaterial image{canvas_.data(),320,200,palette_.data()};
+    if (brightness_==100) { image.write(pixels_.data(),320);return; }
+    image.writeChannels(pixels_.data(),320,[&](unsigned,unsigned value) {
+            const auto dac=(value*63+127)/255;
+            return (dac*brightness_/100*255+31)/63;
+        });
 }
 void Presentation::compose() {
     auto background=visual(scene_);
@@ -217,12 +212,9 @@ void Presentation::compose() {
         canvas_.assign(64000,0);sprite(Bank::Message,1+(p&3),169,113);drawText(1);break;
     case Scene::Stars:
         sprite(Bank::Stars,t<160?1:2+(t-160)/20,142,67);
-        for(auto& star:stars_) {
-            const int x=160+256*star[0]/star[1],y=71+256*star[2]/star[1];
-            if(x>=0 && x<320 && y>=0 && y<200 && !canvas_[y*320+x])
-                canvas_[y*320+x]=std::clamp((star[1]-1000)/136,1,15);
-            star[1]+=10;if(star[1]>=3047) star[1]-=2047;
-        }
+        stars_.advance({{0,0,320,200},160,71,256},[](int z){return std::clamp((z-1000)/136,1,15);},
+            [](int z,bool){return z+10>=3047 ? z+10-2047 : z+10;});
+        stars_.draw(canvas_.data(),320,200,320,0);
         break;
     case Scene::Panel: {
         const auto& m=motions[record_];
@@ -257,13 +249,10 @@ void Presentation::advance(double seconds,bool escape,bool voice0Active) {
     pendingEscape_|=escape;
     // Whole PIT ticks, retaining the phase of the interrupt clock across resets.
     constexpr double pitRate=extremis::pit::rate;
-    pitFraction_+=std::fmod(seconds,65536.0/pitRate)*pitRate;
-    const double whole=std::floor(pitFraction_);pitFraction_-=whole;
-    const auto delta=std::uint16_t(std::fmod(whole,65536.0));
+    const auto whole=pit_.take(std::fmod(seconds,65536.0/pitRate)*pitRate,1);
+    const auto delta=std::uint16_t(whole);
     wait_=std::uint16_t(wait_+delta);
-    retraceFraction_+=std::min(seconds,1.0)*70.0;
-    const bool retrace=retraceFraction_>=1;
-    if(retrace) retraceFraction_=std::fmod(retraceFraction_,1.0);
+    const bool retrace=retracesClock_.take(std::min(seconds,1.0)*70,1)!=0;
     if(scene_==Scene::AudioWait) { if(!voice0Active) finish();return; }
     if(scene_==Scene::Fade) {
         if(retrace) { if(brightness_==0) enter(Scene::AudioWait);else {brightness_-=4;colors();} }
@@ -280,7 +269,7 @@ void Presentation::advance(double seconds,bool escape,bool voice0Active) {
     if(movie(scene_) && !messageSprites_) {
         if(wait_<=interval(scene_) || !retrace) return;
         wait_=0;
-        if(++frame_<resources_.visuals[index(visual(scene_))].frames.size()) {movieFrame();return;}
+        if(!vortex::stepUntil(frame_,resources_.visuals[index(visual(scene_))].frames.size())) {movieFrame();return;}
         if(scene_==Scene::Radar && textPosition_<resources_.text[0].size()) {
             frame_=0;++moviePass_;cue(1,Sound::Radar,48);movieFrame();return;
         }

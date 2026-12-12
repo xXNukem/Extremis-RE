@@ -25,10 +25,7 @@ void Animation::update(Scene& scene, double elapsedSeconds)
     if (!std::isfinite(elapsedSeconds) || elapsedSeconds <= 0) return;
     // 64 original steps repeat the vertical phase (64 * 20 is divisible by 256).
     constexpr double cycleSeconds = 64 * provisionalStepSeconds;
-    const double accumulated = remainder_ + std::fmod(elapsedSeconds, cycleSeconds);
-    unsigned steps = unsigned(std::floor(accumulated / provisionalStepSeconds + 1e-9));
-    remainder_ = accumulated - steps * provisionalStepSeconds;
-    if (remainder_ < 0) remainder_ = 0;
+    auto steps=clock_.take(std::fmod(elapsedSeconds,cycleSeconds),provisionalStepSeconds,1e-9);
     if (steps == 0 && elapsedSeconds >= cycleSeconds) steps = 64;
     if (steps == 0) return;
     for (auto& object : scene.objects) {

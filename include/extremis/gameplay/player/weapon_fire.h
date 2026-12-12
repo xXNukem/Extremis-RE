@@ -1,4 +1,5 @@
 #pragma once
+#include <vortex/core/frame_sequence.h>
 
 #include <cstddef>
 #include <filesystem>
@@ -7,6 +8,7 @@
 #include "extremis/gameplay/player/camera.h"
 #include "extremis/world/player_collision.h"
 #include "extremis/render/first_person/sprites/sprite_scene.h"
+#include <vortex/effects/projectile_motion.h>
 #include <array>
 
 namespace enemies { class System; }
@@ -29,17 +31,17 @@ public:
     std::size_t activeProjectiles() const;
     const sprites::Scene& scene() const;
 private:
-    struct Projectile {
+    struct Projectile : vortex::effects::RayFlight {
         unsigned state=0, weapon=0, phase=0;
-        double x=0, y=0, angle=0;
-        double traveled=0, visualSide=0, visualDrop=0;
+        double angle=0, visualSide=0, visualDrop=0;
         double launchHeight=Camera::eyeHeight;
         bool wallImpact=false;
     };
-    std::array<Projectile,20> projectiles_{};
+    vortex::effects::ProjectileSlots<Projectile,20> projectiles_;
     sprites::Scene scene_;
     unsigned rate_=9, frames_=0, cooldown_=0, phase_=0, weapon_=0;
-    double rateTime_=0, projectileTime_=0, flashTime_=0;
+    double rateTime_=0, flashTime_=0;
+    vortex::FixedFrameClock projectileClock_;
     bool blocked_=true, pending_=false, wasActive_=false;
     void measureRate(double seconds);
     FireResult attempt(const Camera& camera, Inventory& inventory);

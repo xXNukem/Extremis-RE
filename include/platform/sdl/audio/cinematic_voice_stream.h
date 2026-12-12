@@ -3,7 +3,7 @@
 #include "extremis/audio/audio_mixer.h"
 
 #include <vortex/audio/sdl_player.h>
-#include <array>
+#include <vortex/audio/channel_pair.h>
 #include <vector>
 
 namespace platform::sdl {
@@ -27,12 +27,10 @@ public:
     void cues(const std::vector<Cue>& cues);
 
 private:
-    bool lock();
-    void unlock();
     void setCue(unsigned voice, unsigned sound, unsigned volume);
     static void feed(void* user, float* buffer, int frames);
 
-    std::array<vortex::audio::Mixer, 2> mixers_;
+    vortex::audio::ChannelPair channels_;
     vortex::audio::OutputStream stream_;
 };
 

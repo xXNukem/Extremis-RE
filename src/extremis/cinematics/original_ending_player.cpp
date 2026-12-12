@@ -1,3 +1,4 @@
+#include <vortex/input/sdl_input.h>
 #include <vortex/platform/sdl_presentation.h>
 #include <cstdint>
 #include <filesystem>
@@ -34,22 +35,20 @@ StartupCreditsResult showOriginalEnding(SDL_Window* window,SDL_Renderer* rendere
         platform::sdl::CinematicVoiceStream audio;
         audio.open(loadVoices(directory), "Original ending", gain);
         SDL_Log("Original ending: nominal PIT/70 Hz retrace timing; Escape disabled (see ending.md)");
-        bool focused=(SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)!=0;
-        audio.pause(!focused);
+        vortex::input::WindowClock clock(SDL_GetWindowID(window),(SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)!=0,SDL_GetTicksNS());
+        audio.pause(!clock.active());
         const auto id=SDL_GetWindowID(window);
-        auto previous=SDL_GetTicksNS();
         while(ending.scene()!=original_ending::Scene::Done) {
             SDL_Event event;
             while(SDL_PollEvent(&event)) {
                 if(event.type==SDL_EVENT_QUIT || (event.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID==id))
                     return StartupCreditsResult::Quit;
                 // No key can skip/advance FSEQ, including Escape.
-                if(event.type==SDL_EVENT_WINDOW_FOCUS_LOST && event.window.windowID==id) {focused=false;audio.pause(true);}
-                if(event.type==SDL_EVENT_WINDOW_FOCUS_GAINED && event.window.windowID==id) {focused=true;audio.pause(false);}
+                clock.handle(event,SDL_GetTicksNS(),[&](bool focused){audio.pause(!focused);});
             }
             const auto now=SDL_GetTicksNS();
-            if(focused) ending.advance(double(now-previous)/1e9);
-            previous=now;audio.cues(ending.takeCues());
+            if(clock.active()) ending.advance(double(clock.sample(now))/1e9);
+            audio.cues(ending.takeCues());
             const bool resident=drawEntry && (ending.scene()==original_ending::Scene::Gold ||
                 (ending.scene()==original_ending::Scene::Fseq1 && ending.phase()==original_ending::Phase::Frame && ending.pass()==1 && ending.frame()==0));
             if(!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||

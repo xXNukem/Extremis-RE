@@ -1,3 +1,4 @@
+#include <vortex/core/rational_time.h>
 #include <functional>
 #include <cstdint>
 #include <filesystem>
@@ -18,7 +19,8 @@ StartupCreditsResult show(SDL_Window* window,const std::filesystem::path& direct
         vortex::input::ModalKeyboard held(SDL_GetKeyboardFocus()==window);
         const auto* keyboard=SDL_GetKeyboardState(nullptr);
         bool blockAction=keyboard[SDL_SCANCODE_E] || keyboard[SDL_SCANCODE_SPACE];
-        const auto id=SDL_GetWindowID(window);auto previous=SDL_GetTicksNS();
+        const auto id=SDL_GetWindowID(window);
+        vortex::input::WindowClock clock(SDL_GetWindowID(window),held.focused(),SDL_GetTicksNS());
         SDL_Log("Level22 communication: nominal PIT/70 Hz presentation; DOS timing comparison pending");
         while(presentation.phase()!=Phase::Done) {
             bool pressed=false;int choice=0;
@@ -26,10 +28,10 @@ StartupCreditsResult show(SDL_Window* window,const std::filesystem::path& direct
             while(SDL_PollEvent(&event)) {
                 if(event.type==SDL_EVENT_QUIT || (event.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID==id))
                     return StartupCreditsResult::Quit;
-                if(event.type==SDL_EVENT_WINDOW_FOCUS_LOST && event.window.windowID==id) {
-                    held.focus(false);blockAction=true;
-                }
-                if(event.type==SDL_EVENT_WINDOW_FOCUS_GAINED && event.window.windowID==id) held.focus(true);
+                clock.handle(event,SDL_GetTicksNS(),[&](bool focused) {
+                    held.focus(focused);
+                    if (!focused) blockAction=true;
+                });
                 if((event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_KEY_UP) && event.key.windowID==id) {
                     const auto k=event.key.scancode;
                     if(held.update(k,event.type==SDL_EVENT_KEY_DOWN,event.key.repeat)) {
@@ -47,8 +49,7 @@ StartupCreditsResult show(SDL_Window* window,const std::filesystem::path& direct
             input.action=pressed || (!blockAction && (held[SDL_SCANCODE_E] || held[SDL_SCANCODE_SPACE]));
             input.escape=held[SDL_SCANCODE_ESCAPE];
             const auto now=SDL_GetTicksNS();
-            if(held.focused()) presentation.advance(double(now-previous)/1e9,input);
-            previous=now;
+            if(held.focused()) presentation.advance(double(clock.sample(now))/1e9,input);
             if(!present(presentation.pixels())) return StartupCreditsResult::Error;
             SDL_Delay(1);
         }

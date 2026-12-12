@@ -1,4 +1,4 @@
-#include <vortex/platform/sdl_presentation.h>
+#include <vortex/input/sdl_input.h>
 #include <vortex/platform/sdl_presentation.h>
 #include <cstdint>
 #include <filesystem>
@@ -28,23 +28,20 @@ StartupCreditsResult showOriginalElevator(SDL_Window* window,SDL_Renderer* rende
            !SDL_SetRenderScale(renderer,1,1)) throw std::runtime_error(SDL_GetError());
         audio.stopEffects();
         const auto id=SDL_GetWindowID(window);
-        bool focused=SDL_GetKeyboardFocus()==window,motor=false;
-        auto next=SDL_GetTicksNS();
+        vortex::input::WindowClock clock(id,SDL_GetKeyboardFocus()==window,SDL_GetTicksNS());
+        bool motor=false;
         while(presentation.phase()!=original_elevator::Phase::Done) {
             SDL_Event event;
             while(SDL_PollEvent(&event)) {
                 if(event.type==SDL_EVENT_QUIT || (event.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID==id))
                     return StartupCreditsResult::Quit;
                 // Consume all keyboard/mouse events. Escape cannot skip or commit travel.
-                if(event.type==SDL_EVENT_WINDOW_FOCUS_LOST && event.window.windowID==id) {
-                    focused=false;audio.stopEffects();motor=false;
-                }
-                if(event.type==SDL_EVENT_WINDOW_FOCUS_GAINED && event.window.windowID==id) {
-                    focused=true;next=SDL_GetTicksNS();
-                }
+                clock.handle(event,SDL_GetTicksNS(),[&](bool focused) {
+                    if (!focused) { audio.stopEffects(); motor=false; }
+                });
             }
-            const auto now=SDL_GetTicksNS();
-            if(!focused || now<next) {SDL_Delay(1);continue;}
+            // Nominal 70 Hz with a full period after every procedural draw.
+            if(!clock.ready(SDL_GetTicksNS(),1000000000/70)) {SDL_Delay(1);continue;}
             presentation.step();
             if(presentation.motor()!=motor) {
                 motor=presentation.motor();
@@ -53,8 +50,6 @@ StartupCreditsResult showOriginalElevator(SDL_Window* window,SDL_Renderer* rende
             if(!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
                !vortex::presentation::drawFrame(renderer,texture.get(),presentation.pixels().data(),320*sizeof(std::uint32_t)) || !SDL_RenderPresent(renderer))
                 throw std::runtime_error(SDL_GetError());
-            // Host adaptation: nominal 70 Hz retrace, never skip procedural draws.
-            next=now+1000000000/70;
         }
         return StartupCreditsResult::Continue;
     } catch(const std::exception& error) {

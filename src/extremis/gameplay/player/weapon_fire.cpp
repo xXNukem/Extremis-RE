@@ -45,7 +45,7 @@ void WeaponFire::loadGraphics(const std::filesystem::path& directory, unsigned p
 
 std::size_t WeaponFire::activeProjectiles() const
 {
-    return std::count_if(projectiles_.begin(),projectiles_.end(),[](const auto& p){return p.state!=0;});
+    return projectiles_.size();
 }
 void WeaponFire::measureRate(double seconds)
 {
@@ -59,17 +59,17 @@ void WeaponFire::measureRate(double seconds)
 FireResult WeaponFire::attempt(const Camera& camera, Inventory& inventory)
 {
     if (inventory.ammunition()==0) return FireResult::Empty;
-    const auto free=std::find_if(projectiles_.begin(),projectiles_.end(),[](const auto& p){return p.state==0;});
-    if (free==projectiles_.end()) return FireResult::Full;
+    const auto slot=projectiles_.firstFree();
+    if (!slot) return FireResult::Full;
     if (!inventory.consumeShot()) return FireResult::Empty;
     const auto& d=weaponDefinitions[weapon_];
     phase_=(phase_+1)&3;
     // Port aiming convention: projectile line is the optical axis, not DOS's
     // camera-30 plane / alternating parallel barrel offsets. Keep visual recoil.
-    *free={1,weapon_,0,camera.x,camera.y,camera.angle};
-    free->launchHeight=camera.viewHeight();
+    auto& shot=projectiles_.admit(*slot,{{camera.x,camera.y,0},1,weapon_,0,camera.angle});
+    shot.launchHeight=camera.viewHeight();
     trace::event("create", "slot=%td weapon=%u x=%.6f y=%.6f angle=%.6f",
-                 free-projectiles_.begin(), weapon_, free->x, free->y, free->angle);
+                 std::ptrdiff_t(*slot), weapon_, shot.x, shot.y, shot.angle);
     // Project the center of the ORIGINAL ARME[2] firing layer back into world
     // coordinates at the first native projectile step. No guessed world offset.
     constexpr std::array<std::array<int,2>,6> flashSizes{{{14,11},{13,12},{13,13},{14,21},{28,18},{15,25}}};
@@ -78,8 +78,8 @@ FireResult WeaponFire::attempt(const Camera& camera, Inventory& inventory)
     const double muzzleX=d.gunX+offset[0]+flashSizes[weapon_][0]*0.5;
     const double muzzleY=d.gunY+5+offset[1]+flashSizes[weapon_][1]*0.5;
     const double focal=160/std::tan(Camera::horizontalFov*.5);
-    free->visualSide=(muzzleX-160)*d.speed/focal;
-    free->visualDrop=(muzzleY-75)*d.speed/focal;
+    shot.visualSide=(muzzleX-160)*d.speed/focal;
+    shot.visualDrop=(muzzleY-75)*d.speed/focal;
     cooldown_=d.wait*rate_/18+1;
     flashTime_=shotStep;
     return FireResult::Fired;
@@ -95,28 +95,37 @@ void WeaponFire::advanceProjectiles(const Camera& camera, const collision::World
         return door ? door : wall;
     };
     scene_.objects.clear();
-    for (auto& p:projectiles_) {
-        if (!p.state) continue;
-        const auto slot=&p-projectiles_.data();
-        auto shotView=camera;
-        shotView.postureHeight=p.launchHeight;
-        shotView.bobPhase=0; // launchHeight already includes the camera offset at firing.
-        std::optional<::enemies::ShotHit> enemyImpact;
-        if (p.state==1) {
-            const double distance=weaponDefinitions[p.weapon].speed;
-            const collision::Point direction{std::cos(p.angle),std::sin(p.angle)};
-            bool hitsDoor=false;
-            const auto wall=surfaceDistance({p.x,p.y},direction,distance,&hitsDoor);
-            const auto enemy=enemies ? enemies->trace(shotView,{p.x,p.y},direction,wall.value_or(std::nextafter(distance,std::numeric_limits<double>::infinity()))) : std::nullopt;
-            const auto hit=enemy ? std::optional<double>{enemy->distance} : wall;
-            const double travel=hit?std::max(0.0,*hit-(enemy?0:collision::Settings{}.skin)):distance;
-            enemyImpact=enemy;
-            p.x+=direction.x*travel; p.y+=direction.y*travel; p.traveled+=travel;
-            if (hit) {
-                p.state=2; p.phase=1; p.wallImpact=!enemy;
-                trace::event("impact", "slot=%td target=%s x=%.6f y=%.6f", slot,
-                             enemy?"enemy":hitsDoor?"door":"wall", p.x, p.y);
-            }
+    struct Hit {
+        double distance;
+        std::optional<::enemies::ShotHit> enemy;
+        bool door;
+    };
+    const auto motion=[](const Projectile& p)->std::optional<vortex::effects::RayDisplacement> {
+        if (p.state!=1) return {};
+        return vortex::effects::RayDisplacement{{std::cos(p.angle),std::sin(p.angle)},double(weaponDefinitions[p.weapon].speed)};
+    };
+    const auto view=[&](const Projectile& p) {
+        auto result=camera;
+        result.postureHeight=p.launchHeight;
+        result.bobPhase=0;
+        return result;
+    };
+    const auto query=[&](const Projectile& p,auto origin,auto ray,double range)->std::optional<Hit> {
+        bool door=false;
+        const auto wall=surfaceDistance(origin,ray,range,&door);
+        if (enemies) {
+            const auto enemy=enemies->trace(view(p),origin,ray,
+                wall.value_or(std::nextafter(range,std::numeric_limits<double>::infinity())));
+            if (enemy) return Hit{std::max(0.0,enemy->distance),enemy,false};
+        }
+        if (wall) return Hit{std::max(0.0,*wall-collision::Settings{}.skin),{},door};
+        return {};
+    };
+    projectiles_.advanceRays(motion,query,[&](std::ptrdiff_t slot,Projectile& p,const std::optional<Hit>& hit) {
+        if (hit) {
+            p.state=2; p.phase=1; p.wallImpact=!hit->enemy;
+            trace::event("impact", "slot=%td target=%s x=%.6f y=%.6f", slot,
+                         hit->enemy?"enemy":hit->door?"door":"wall", p.x, p.y);
         }
         const double dx=p.x-camera.x, dy=p.y-camera.y;
         const double forward=dx*std::cos(camera.angle)+dy*std::sin(camera.angle);
@@ -128,15 +137,15 @@ void WeaponFire::advanceProjectiles(const Camera& camera, const collision::World
         // Guard the signed-word coordinate domain; exact DOS wrap/quantization is not emulated.
         if (forward<=0 || std::abs(dx)>=32768 || std::abs(dy)>=32768) {
             trace::event("remove", "slot=%td reason=forward_or_range", slot);
-            p.state=0; continue;
+            return false;
         }
         const double screenX=160+side*200/depth;
         if (screenX<0 || screenX>=320) {
             trace::event("remove", "slot=%td reason=horizontal_cull", slot);
-            p.state=0; continue;
+            return false;
         }
-        if (enemyImpact) {
-            const auto index=enemyImpact->enemy;
+        if (hit && hit->enemy) {
+            const auto index=hit->enemy->enemy;
             const unsigned before=trace::mode ? enemies->records()[index].health : 0;
             enemies->hit(index,p.weapon,p.angle,
                 vortex::effects::Vec3{p.x,p.y,p.launchHeight});
@@ -151,7 +160,7 @@ void WeaponFire::advanceProjectiles(const Camera& camera, const collision::World
             auto remaining=surfaceDistance({p.x,p.y},
                 {std::cos(p.angle),std::sin(p.angle)},32767);
             if (enemies) {
-                const auto target=enemies->trace(shotView,{p.x,p.y},{std::cos(p.angle),std::sin(p.angle)},remaining.value_or(32767));
+                const auto target=enemies->trace(view(p),{p.x,p.y},{std::cos(p.angle),std::sin(p.angle)},remaining.value_or(32767));
                 if (target) remaining=target->distance;
             }
             const double extent=remaining.value_or(0)+std::max(0.0,p.traveled-d.speed);
@@ -167,11 +176,12 @@ void WeaponFire::advanceProjectiles(const Camera& camera, const collision::World
         // EXE 0x180e9..0x180fe: impact phases 1..5, then FREE, no invented TTL.
         trace::event("sprite", "slot=%td state=%u phase=%u image=%u x=%.6f y=%.6f height=%.6f",
                      slot,p.state,p.phase,p.weapon*4+frame,visualX,visualY,p.launchHeight-p.visualDrop*blend);
-        if (p.state==2 && ++p.phase==6) {
-            p.state=0;
+        if (p.state==2 && vortex::stepUntil(p.phase,6)) {
             trace::event("remove", "slot=%td reason=last_phase_queued", slot);
+            return false;
         }
-    }
+        return true;
+    });
 }
 FireResult WeaponFire::update(const Camera& camera, const collision::World& walls, Inventory& inventory,
                              FireTrigger trigger, bool active, double seconds, enemies::System* enemies,
@@ -196,16 +206,11 @@ FireResult WeaponFire::update(const Camera& camera, const collision::World& wall
     // Keep the last queued impact image for its full step, even after its slot is free.
     bool shotInProgress=!scene_.objects.empty() || activeProjectiles()!=0;
     if (shotInProgress) {
-        projectileTime_+=shotElapsed;
-        while (projectileTime_+timeEpsilon>=shotStep) {
-            projectileTime_=std::max(0.0,projectileTime_-shotStep);
+        projectileClock_.run(shotElapsed,shotStep,timeEpsilon/shotStep,[&] {
             advanceProjectiles(camera,walls,enemies,doorLeaves);
             shotInProgress=!scene_.objects.empty() || activeProjectiles()!=0;
-            if (!shotInProgress) {
-                projectileTime_=0;
-                break;
-            }
-        }
+            return shotInProgress;
+        });
     }
 
     // Trigger admission and the DOS-inspired cooldown are independent of shot steps.

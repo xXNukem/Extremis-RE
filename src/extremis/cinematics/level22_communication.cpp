@@ -1,3 +1,4 @@
+#include <vortex/core/frame_sequence.h>
 #include "extremis/resources/executable_text.h"
 #include <vortex/core/graphics/indexed_blit.h>
 #include <string_view>
@@ -74,7 +75,7 @@ Presentation::Presentation(Resources resources):resources_(std::move(resources))
     for(const auto& s:resources_.question) if(s.empty() || s.size()>128) throw std::runtime_error("Invalid communication question");
     screens_={resources_.first.frames[0],resources_.second.frames[0]};render();
 }
-void Presentation::enter(Phase phase) { phase_=phase;wait_=0;pulse_=0; }
+void Presentation::enter(Phase phase) { phase_=phase;wait_=0;pulse_={}; }
 void Presentation::beginPage(bool escape) {
     for(auto& screen:screens_) clearText(screen);
     characters_=0;
@@ -96,13 +97,12 @@ void Presentation::advance(double seconds,Input input) {
     if(phase_==Phase::Done || !std::isfinite(seconds) || seconds<0) return;
     // Existing port convention: nominal PIT and retrace, bounded host service;
     // unpaced acknowledgement effects use 70 Hz, not a claim about DOS CPU speed.
-    pitFraction_+=seconds*(extremis::pit::rate);
-    const auto ticks=static_cast<unsigned>(std::min(65535.0,std::floor(pitFraction_)));
-    pitFraction_-=std::floor(pitFraction_);wait_=std::min(65535u,wait_+ticks);
+    const auto ticks=pit_.takeBounded(seconds*extremis::pit::rate,65535);
+    wait_=std::min(65535u,wait_+ticks);
     if(phase_==Phase::Choice || phase_==Phase::Typing || phase_==Phase::Acknowledge) {
         blink_+=ticks;if(blink_>=160) blink_=0;
     }
-    pulse_+=seconds*70;const bool pulse=pulse_>=1;if(pulse) pulse_=0;
+    const bool pulse=pulse_.pulse(seconds*70);
     switch(phase_) {
     case Phase::PromptIn:case Phase::ScreenIn:
         if(pulse) {
@@ -124,7 +124,10 @@ void Presentation::advance(double seconds,Input input) {
             else enter(Phase::Done);
         } break;
     case Phase::Opening:
-        if(wait_>20) {wait_=0;if(frame_<73) ++frame_;else {blink_=0;beginPage(input.escape);}} break;
+        if (vortex::consumeSampleInterval(wait_,21) && !vortex::advanceToFrame(frame_,73)) {
+            blink_=0;
+            beginPage(input.escape);
+        } break;
     case Phase::Typing:
         if(wait_>4) {
             wait_=0;animate();
@@ -138,7 +141,10 @@ void Presentation::advance(double seconds,Input input) {
             else {++page_;beginPage(input.escape);}
         } break;
     case Phase::Closing:
-        if(wait_>20) {wait_=0;if(frame_>70) --frame_;else {image(screens_[0],resources_.sprites[69],46,53);enter(Phase::ScreenOut);}} break;
+        if (vortex::consumeSampleInterval(wait_,21) && !vortex::advanceToFrame(frame_,70)) {
+            image(screens_[0],resources_.sprites[69],46,53);
+            enter(Phase::ScreenOut);
+        } break;
     case Phase::Done:break;
     }
     render();
@@ -191,12 +197,8 @@ void Presentation::render() {
         canvas=screens_[0];image(canvas,resources_.sprites[frame_-1],46,53);
     }
     const auto& palette=prompt?resources_.prompt.palette:resources_.first.palette;
-    auto colors=palette;
-    for(auto& entry:colors) {
-        const auto c=entry;const unsigned b=phase_==Phase::Done?0:brightness_;
-        entry=(((c>>24)*b/100)<<24)|((((c>>16)&255)*b/100)<<16)|((((c>>8)&255)*b/100)<<8)|255;
-    }
-    vortex::IndexedMaterial{canvas.data(),320,200,colors.data()}.write(pixels_.data(),320);
+    vortex::IndexedMaterial{canvas.data(),320,200,palette.data()}.writeChannels(
+        pixels_.data(),320,[&](unsigned,unsigned byte){return byte*(phase_==Phase::Done ? 0 : brightness_)/100;});
 }
 }
 

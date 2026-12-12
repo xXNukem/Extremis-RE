@@ -46,7 +46,7 @@ public:
     unsigned simulationTicks() const;
     const DeathEffects& effects() const;
     const std::vector<vortex::effects::Decal>& goreDecals() const { return gore_.decals(); }
-    const vortex::effects::ParticleVisuals& goreVisuals() const { return goreVisuals_; }
+    const vortex::effects::ParticleVisuals& goreVisuals() const { return gore_.visuals(); }
     void setEnhancedGore(bool enabled);
     void syncGoreSurfaces(const game_lab::Level& level, const std::vector<doors::Door>& doors);
     const sprites::Scene& scene() const;
@@ -60,9 +60,8 @@ private:
     std::vector<std::uint16_t> objectRecords_;
     DeathEffects effects_;
     std::vector<game_lab::EnemyRecord> records_;
-    vortex::effects::System gore_{vortex::effects::Limits{160,1024,true,static_cast<std::size_t>(-1)}};
+    vortex::effects::ParticleScene gore_{vortex::effects::Limits{160,1024,true,static_cast<std::size_t>(-1)}};
     collision::World goreWorld_;
-    vortex::effects::ParticleVisuals goreVisuals_;
     bool enhancedGore_ = false;
     std::vector<doors::EnemyDoorAttempt> doorRequestCandidates_;
     std::vector<collision::Point> origins_;
@@ -82,6 +81,9 @@ private:
     void advance5(std::size_t index, const game_lab::Level& level, const Camera& camera,
                   const collision::World& walls, std::optional<collision::Location> playerLocation,
                   const std::vector<doors::Door>& dynamicDoors, const sprites::Scene* objets);
+    void placeEnemy(std::size_t i,const game_lab::Level&,const collision::World&,collision::Point start,
+                    collision::Point motion,bool crossSector,bool roundLocal,bool connectionMode,
+                    const std::vector<doors::Door>&,const sprites::Scene* objets);
     void displace5(std::size_t index, const game_lab::Level& level,
                    const collision::World& walls, double distance, bool crossSector, bool connectionMode,
                    const std::vector<doors::Door>& dynamicDoors, const sprites::Scene* objets);

@@ -1,3 +1,4 @@
+#include <vortex/core/frame_sequence.h>
 #include <vortex/render/first_person/sprites/image_edits.h>
 #include <cstddef>
 #include <cstdint>
@@ -29,21 +30,19 @@ void composeImages(Scene& scene, unsigned tick, bool scroll)
     };
     const auto flow=[&](unsigned target,const auto& table) {
         if(!scroll) return;
-        for(unsigned col=0;col<table[1];++col) {
-            if(((table[1]-col)&1)!=(tick&1)) continue;
-            const unsigned x=table[0]+col,y=table[2+2*col],length=table[3+2*col];
-            if (!vortex::sprites::rotateImageColumn(scene.bank,target-1,x,y,length+1))
-                throw std::runtime_error("Invalid original OBJET column rotation");
-        }
+        const auto count=table[1];
+        if (!vortex::sprites::rotateImageColumns(scene.bank,target-1,count,(count^tick)&1,2,[&](unsigned col) {
+            return vortex::sprites::ColumnRun{int(table[0]+col),int(table[2+2*col]),int(table[3+2*col]+1)};
+        })) throw std::runtime_error("Invalid original OBJET column rotation");
     };
-    const unsigned ping4=(tick&7)<4?(tick&7):((~tick)&3);
-    const unsigned ping3=(tick&3)==3?1:(tick&3);
+    const unsigned ping4=vortex::FrameSequence{4,vortex::Playback::alternate}.sample(tick).frame;
+    const unsigned ping3=vortex::FrameSequence{3,vortex::Playback::reflect}.sample(tick).frame;
     switch(scene.objetBank) {
     case 1:
         flow(5,original::flow1); flow(6,original::flow2);
         patch(16,23+2*(tick&3),3,27); patch(16,24+2*(tick&3),3,51);
         patch(17,31+ping3,2,21);
-        patch(18,34+((tick&7)<=4?(tick&7):8-(tick&7)),15,65);
+        patch(18,34+vortex::FrameSequence{5,vortex::Playback::reflect}.sample(tick).frame,15,65);
         patch(18,39+(tick&1),15,88); patch(18,41+(tick&3),15,104); break;
     case 2:
         patch(19,22+((tick&2)>>1),6,37);
@@ -64,7 +63,7 @@ void composeImages(Scene& scene, unsigned tick, bool scroll)
         patch(21,24+tick%5,2,6); patch(22,29+ping3,4,14);
         flow(23,original::flow8); break;
     case 9: {
-        const unsigned phase=(tick&15)<8?(tick&15):((~tick)&7);
+        const unsigned phase=vortex::FrameSequence{8,vortex::Playback::alternate}.sample(tick).frame;
         for(int y:{21,30,40,48,57}) patch(18,28+std::min(phase,5u),2,y);
         patch(19,34+std::min(phase,4u),7,36); break;
     }

@@ -1,4 +1,5 @@
 #pragma once
+#include <vortex/core/frame_sequence.h>
 #include <cstdint>
 #include <filesystem>
 #include <vector>
@@ -58,7 +59,7 @@ private:
     unsigned frame_=0,pass_=1,pose_=0,amount_=0,retraces_=0;
     std::uint16_t ticks_=0,motionTime_=0;
     unsigned entryTint_=0;
-    double pitFraction_=0,retraceFraction_=0;
+    vortex::FixedFrameClock pit_,retracesClock_;
     std::array<std::uint32_t,256> palette_{};
     std::vector<std::uint8_t> canvas_;
     std::vector<std::uint32_t> pixels_=std::vector<std::uint32_t>(64000,255);

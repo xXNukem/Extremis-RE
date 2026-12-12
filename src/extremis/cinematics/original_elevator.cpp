@@ -35,17 +35,11 @@ void Presentation::draw(int q) {
 
 }
 void Presentation::colors() {
-    std::array<std::uint32_t,256> palette{};
-    for(unsigned i=0;i<256;++i) {
-        std::uint32_t rgb=0;
-        for(int shift:{24,16,8}) {
-            const unsigned c=(((resources_.background.palette[i]>>shift)&255)*63+127)/255;
-            const unsigned dac=c*unsigned(brightness_)/100;
-            rgb=(rgb<<8)|((dac*255+31)/63);
-        }
-        palette[i]=(rgb<<8)|255;
-    }
-    vortex::IndexedMaterial{canvas_.data(),320,200,palette.data()}.write(pixels_.data(),320);
+    vortex::IndexedMaterial{canvas_.data(),320,200,resources_.background.palette.data()}.writeChannels(
+        pixels_.data(),320,[&](unsigned,unsigned value) {
+            const auto dac=(value*63+127)/255;
+            return (dac*brightness_/100*255+31)/63;
+        });
 }
 void Presentation::step() {
     switch(phase_) {

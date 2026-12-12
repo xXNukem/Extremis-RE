@@ -112,27 +112,19 @@ void Presentation::logo(int t,bool scaled) {
     colors();
 }
 void Presentation::colors() {
-    std::array<std::uint32_t,256> colors{};
-    for(unsigned i=0;i<256;++i) {
-        std::uint32_t rgb=0;
-        for(int shift:{24,16,8}) {
-            const unsigned dac=(((palette_[i]>>shift)&255)*63+127)/255;
-            rgb=(rgb<<8)|(((dac*brightness_/100)*255+31)/63);
-        }
-        colors[i]=(rgb<<8)|255;
-    }
-    vortex::IndexedMaterial{canvas_.data(),320,200,colors.data()}.write(pixels_.data(),320);
+    vortex::IndexedMaterial{canvas_.data(),320,200,palette_.data()}.writeChannels(
+        pixels_.data(),320,[&](unsigned,unsigned value) {
+            const auto dac=(value*63+127)/255;
+            return (dac*brightness_/100*255+31)/63;
+        });
 }
 void Presentation::advance(double seconds,bool key) {
     if(screen_==Screen::Done || !std::isfinite(seconds) || seconds<0) return;
     pendingKey_|=key;
     constexpr double pitRate=extremis::pit::rate;
-    pitFraction_+=std::fmod(seconds,65536.0/pitRate)*pitRate;
-    const double whole=std::floor(pitFraction_);pitFraction_-=whole;
-    ticks_=std::uint16_t(ticks_+std::uint16_t(std::fmod(whole,65536.0)));
-    retraceFraction_+=std::min(seconds,1.0)*70;
-    const bool retrace=retraceFraction_>=1;
-    if(retrace) retraceFraction_=std::fmod(retraceFraction_,1.0);
+    const auto whole=pit_.take(std::fmod(seconds,65536.0/pitRate)*pitRate,1);
+    ticks_=std::uint16_t(ticks_+std::uint16_t(whole));
+    const bool retrace=retracesClock_.take(std::min(seconds,1.0)*70,1)!=0;
     // Key polling in 0x676a is only in the hold; no global Escape skip.
     if(phase_==Phase::Hold && screen_!=Screen::LogoHold) {
         if(pendingKey_ || ticks_>800) {
@@ -167,9 +159,8 @@ void Presentation::advance(double seconds,bool key) {
             else enter(Screen::LogoOut);
         }
     } else if(phase_==Phase::Movie) {
-        if(ticks_<=(screen_==Screen::Title?8u:6u)) return;
-        ticks_=0;
-        if(frame_+1<movie().frames.size()) {canvas_=movie().frames[++frame_];colors();}
+        if (!vortex::consumeSampleInterval(ticks_,screen_==Screen::Title?9u:7u)) return;
+        if (vortex::advanceToFrame(frame_,unsigned(movie().frames.size()-1))) {canvas_=movie().frames[frame_];colors();}
         else if(screen_==Screen::LogoMovie) enter(Screen::LogoHold);
         else if(pass_==1) {++pass_;enter(Screen::Title);}
         else enter(Screen::Who1);

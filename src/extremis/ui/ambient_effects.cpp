@@ -1,4 +1,7 @@
 #include <vortex/core/graphics/frame_operations.h>
+#include <vortex/core/graphics/indexed_light_grid.h>
+#include <vortex/core/geometry/point.h>
+#include <optional>
 #include <cstddef>
 #include <array>
 #include <cstdint>
@@ -14,38 +17,29 @@ PaletteTint lampTint(const game_lab::Level& level, unsigned index, double x, dou
 {
     if (!enabled || level.objetBank != 1 || index >= level.sectors.size()) return {};
     const auto& sector = level.sectors[index];
-    for (const auto& entity : sector.entitiesA) {
-        const auto image = entity.type & 255u;
-        if ((entity.type & 0x3000) || (image != 2 && image != 3) ||
-            entity.vertex >= sector.vertices.size()) continue;
-        const auto vertex = sector.vertices[entity.vertex];
-        const double distance = std::max(std::abs(std::trunc(x) - sector.gx - vertex.x),
-                                         std::abs(std::trunc(y) - sector.gy - vertex.y));
-        if (distance < 160) {
-            return {80u - static_cast<unsigned>(distance) / 2,
-                    image == 2 ? std::array<unsigned, 3>{63, 0, 0}
-                               : std::array<unsigned, 3>{0, 63, 0}};
-        }
-    }
-    return {};
+    const auto [lamp,distance]=vortex::firstSquareEmitter(sector.entitiesA,
+        std::trunc(x)-sector.gx,std::trunc(y)-sector.gy,160,[&](const auto& entity)->std::optional<vortex::Point> {
+            const unsigned image=entity.type&255u;
+            if ((entity.type&0x3000) || (image!=2 && image!=3) || entity.vertex>=sector.vertices.size()) return {};
+            const auto vertex=sector.vertices[entity.vertex];
+            return vortex::Point{double(vertex.x),double(vertex.y)};
+        });
+    if (lamp==sector.entitiesA.end()) return {};
+    return {80u-static_cast<unsigned>(distance)/2,(lamp->type&255u)==2 ?
+        std::array<unsigned,3>{63,0,0} : std::array<unsigned,3>{0,63,0}};
 }
 
 vortex::ChannelTables tintChannels(PaletteTint tint,bool quantize,unsigned fade) {
     const auto amount = std::min(tint.percent, 100u);
     const auto scale = ((100 - amount) * 65536u) / 100;
-    constexpr unsigned shifts[]{24, 16, 8};
-    std::array<std::array<std::uint32_t, 256>, 3> table{};
-    for (unsigned channel = 0; channel < 3; ++channel) {
-        const auto target = tint.dac[channel] * amount / 100;
-        for (unsigned value = 0; value < 256; ++value) {
-            auto dac = (value * 63 + 127) / 255;
-            if (tint.optics) dac = channel==1 ? std::min(63u,dac*2) : 0;
-            const auto mixed = ((dac * scale) >> 16) + target;
-            const auto byte=amount || tint.optics || quantize ? (mixed*255+31)/63 : value;
-            table[channel][value]=(byte*(100-std::min(fade,100u))/100)<<shifts[channel];
-        }
-    }
-    return table;
+    return vortex::makeChannelTables([&](unsigned channel,unsigned value) {
+        const auto target=tint.dac[channel]*amount/100;
+        auto dac=(value*63+127)/255;
+        if (tint.optics) dac=channel==1 ? std::min(63u,dac*2) : 0;
+        const auto mixed=((dac*scale)>>16)+target;
+        const auto byte=amount || tint.optics || quantize ? (mixed*255+31)/63 : value;
+        return byte*(100-std::min(fade,100u))/100;
+    });
 }
 
 void tintFrame(const std::uint32_t* source, std::uint32_t* output, std::size_t count, PaletteTint tint)
@@ -79,12 +73,10 @@ bool PowerSurge::update(std::uint16_t ticks, bool higherPriorityEffect)
 bool PowerSurge::updateElapsed(double seconds, bool higherPriorityEffect)
 {
     if (!std::isfinite(seconds) || seconds < 0) return false;
-    const double total = fractionalTicks_ + seconds * extremis::pit::inputHz / extremis::pit::divisor;
-    const double whole = std::floor(total);
-    fractionalTicks_ = total - whole;
+    const auto whole=pit_.take(seconds*extremis::pit::inputHz/extremis::pit::divisor,1);
     // The surge owns only its fractional PIT phase. The shared door counter's
     // one-unit-per-frame reset must not shorten this event at higher FPS.
-    return update(static_cast<std::uint16_t>(static_cast<std::uint64_t>(whole)), higherPriorityEffect);
+    return update(static_cast<std::uint16_t>(whole), higherPriorityEffect);
 }
 
 PaletteTint PowerSurge::tint() const { return {darkness_, {0, 0, 0}}; }

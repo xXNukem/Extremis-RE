@@ -1,4 +1,5 @@
 #pragma once
+#include <vortex/core/frame_sequence.h>
 
 #include "extremis/render/first_person/sprites/sprite_scene.h"
 
@@ -11,7 +12,7 @@ public:
     void update(Scene& scene, double elapsedSeconds);
 
 private:
-    double remainder_ = 0;
+    vortex::FixedFrameClock clock_;
 };
 
 } // namespace sprites

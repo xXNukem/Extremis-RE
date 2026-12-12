@@ -32,7 +32,7 @@ unsigned frames(Phase phase)
 }
 void ItemSession::startPhase(interaction::Phase phase)
 {
-    interface_->phase=phase; interface_->frame=0; animationTime_=0;
+    interface_->phase=phase; interface_->frame=0; animation_={};
 }
 void ItemSession::closePanel(GameAudio& audio)
 {
@@ -113,12 +113,12 @@ bool ItemSession::animate(double seconds, SurvivalSession& player, GameAudio& au
     }
     // Geometry loops have no recovered universal tick duration. A nominal VGA
     // 70 Hz presentation makes them independent of host FPS; see step 207.
-    animationTime_+=seconds*70;
     unsigned count=frames(s.phase);
     if(s.phase==Phase::HandIn && s.elevator) count=19;
     if(s.phase==Phase::HandIn && s.screen==interaction::Screen::Codes) count=21;
     if(s.phase==Phase::CardCheck || s.phase==Phase::CardResult) count+=2*unsigned(s.notice.size());
-    s.frame=unsigned(std::min(double(count-1),std::floor(animationTime_+1e-9)));
-    if (animationTime_+1e-9>=count) finishPhase(player,audio,security);
+    const auto sample=animation_.advance(count,seconds*70,1e-9);
+    s.frame=sample.frame;
+    if (sample.complete) finishPhase(player,audio,security);
     return true; // Input during a transition is consumed, never replayed.
 }

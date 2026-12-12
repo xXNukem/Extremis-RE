@@ -1,5 +1,6 @@
-#include <vortex/core/graphics/frame_operations.h>
 #pragma once
+#include <vortex/core/graphics/frame_operations.h>
+#include <vortex/core/frame_sequence.h>
 
 #include <array>
 #include <cstddef>
@@ -28,7 +29,7 @@ private:
     std::int32_t remaining_ = 9600;
     std::uint32_t random_ = 0x7481c5d3u;
     unsigned darkness_ = 0;
-    double fractionalTicks_ = 0;
+    vortex::FixedFrameClock pit_;
 };
 
 PaletteTint ambientTint(PaletteTint lamp, PaletteTint transient, bool optics = false);

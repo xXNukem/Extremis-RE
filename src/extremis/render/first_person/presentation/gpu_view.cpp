@@ -12,7 +12,8 @@ namespace fp=vortex::first_person;
 namespace {
 constexpr auto format=SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 }
-GpuView::GpuView(SDL_Renderer* r):renderer(r),device(gpu::presenterDevice(r)) {
+GpuView::GpuView(SDL_Renderer* r):renderer(r),device(gpu::presenterDevice(r)),
+    catalog_(device,{wallBaseColor(0),wallBaseColor(0x2000),wallBaseColor(0x3000)},true) {
     for (int y=0;y<hud::viewHeight;++y) margins.push_back(helmetMargin(y));
 }
 GpuView::~GpuView()=default;
@@ -32,50 +33,10 @@ bool GpuView::validate(SDL_Renderer* renderer) {
 bool GpuView::init() {
     return device && scene.initialize() && compositor.initialize();
 }
-bool GpuView::prepareMaterials(const WallMaterials& m,const PlaneBank* surfaces) {
-    if(!atlas || m.bank!=bank || surfaces!=planeBank ||
-       (m.bank && m.bank->generation.value()!=generation) || (m.overrideTexture && !ids.count(m.overrideTexture))) {
-        decltype(ids) candidateIds;
-        decltype(bindings) candidateBindings;
-        std::vector<gpu::SurfaceMaterial> sources;
-        auto add=[&](const Texture* t,Rgb color) {
-            if(t) candidateIds.emplace(t,sources.size());
-            sources.push_back({t,color});
-        };
-        if(m.bank) for(size_t i=0;i<m.bank->textures.size();++i) {
-            const auto& texture=m.bank->textures[i];
-            if (!validTexture(texture)) continue;
-            candidateBindings.push_back({i,sources.size()});
-            add(&texture,{});
-            sources.back().revision=m.bank->stamp(i);
-        }
-        if(m.overrideTexture && !candidateIds.count(m.overrideTexture)) add(m.overrideTexture,{});
-        const auto next_flat=sources.size();
-        for(unsigned type:{0u,0x2000u,0x3000u}) add(nullptr,wallBaseColor(type));
-        const auto next_floor=sources.size();add(surfaces?&surfaces->floor:nullptr,{45,39,34});
-        const auto next_ceiling=sources.size();add(surfaces?&surfaces->ceiling:nullptr,{20,23,32});
-        if(!gpu::Materials::replace(atlas,device,sources)) return false;
-        ids.swap(candidateIds);
-        bindings.swap(candidateBindings);
-        flat=next_flat; floor=next_floor; ceiling=next_ceiling;
-        bank=m.bank; planeBank=surfaces;
-        generation=bank ? bank->generation.value() : 0;
-    } else if(bank && revision!=bank->revision) {
-        if (!atlas->synchronize(*bank,bindings)) return false;
-    }
-    revision=bank?bank->revision:0;
-    return true;
-}
 bool GpuView::world(const fp::View& v,const fp::SceneStyle& style,const WallMaterials& materials) {
     auto& p=v.projection;
-    if(!init() || !prepareMaterials(materials,style.planes)) return false;
-    struct Context {GpuView& self;const WallMaterials& m;} context{*this,materials};
-    if(!scene.render(v,style,*atlas,[](const void* ctx,const RayHit& hit) {
-        auto& c=*static_cast<const Context*>(ctx);
-        auto sample=resolveWallSample(&c.m,hit);
-        auto id=sample.texture?c.self.ids.at(sample.texture):c.self.flat+((hit.type&0xf000)==0x2000?1:(hit.type&0xf000)==0x3000?2:0);
-        return c.self.atlas->wall(id,sample.textureX);
-    },&context,atlas->tile(floor),atlas->tile(ceiling),{5.0/6.0,style.fisheye?0.20:0.0})) return false;
+    if(!init() || !catalog_.render(scene,v,style,materials.bank,materials.overrideTexture,
+                                 {5.0/6.0,style.fisheye?0.20:0.0})) return false;
     if(width!=p.width || height!=p.height) output.reset();
     width=p.width; height=p.height;
     return true;
@@ -85,8 +46,8 @@ bool GpuView::present(const std::vector<Uint32>& overlay,const hud::Renderer* hu
     const int targetW=entry ? layout.logicalWidth : width;
     const int h=entry ? layout.logicalRows : hud ? layout.rows() : height;
     if(!output || h!=fullHeight || targetW!=outputWidth) {
-        platform::sdl::FrameTexture candidate(SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA32,SDL_TEXTUREACCESS_TARGET,targetW,h));
-        if(!candidate || !SDL_SetTextureScaleMode(candidate.get(),SDL_SCALEMODE_NEAREST) || !SDL_SetTextureBlendMode(candidate.get(),SDL_BLENDMODE_NONE)) return false;
+        auto candidate=platform::sdl::createFrameTexture(renderer,targetW,h,SDL_PIXELFORMAT_RGBA32,SDL_TEXTUREACCESS_TARGET);
+        if (!candidate) return false;
         output=std::move(candidate);
         fullHeight=h;outputWidth=targetW;
     }

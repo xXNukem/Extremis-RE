@@ -6,7 +6,7 @@ add_library(session_interfaces STATIC
     session/map_session.cpp
     session/item_input.cpp)
 target_compile_definitions(session_interfaces PRIVATE $<$<CONFIG:Debug>:EXTREMIS_DEBUG_MENU=1>)
-target_link_libraries(session_interfaces PUBLIC Vortex::InputSDL survival_session original_hud door_control SDL3::SDL3)
+target_link_libraries(session_interfaces PUBLIC Vortex::Core Vortex::InputSDL survival_session original_hud door_control SDL3::SDL3)
 target_compile_features(session_interfaces PUBLIC cxx_std_17)
 set_target_properties(session_interfaces PROPERTIES CXX_EXTENSIONS NO)
 
@@ -68,4 +68,4 @@ target_link_libraries(InExtremisPort PRIVATE
     shuttle_session level22_communication victory_session
     original_ending_player original_elevator original_intro
     port_menu extremis_render weapon_fire enemies session_interfaces player_control wall_animation
-    wall_material sprites Vortex::CPU SDL3::SDL3 sdl_input sdl_audio)
+    wall_material sprites Vortex::CPU Vortex::InputSDL Vortex::PresentationSDL SDL3::SDL3 sdl_input sdl_audio)

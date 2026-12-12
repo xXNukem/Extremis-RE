@@ -1,4 +1,5 @@
 #pragma once
+#include <vortex/core/frame_sequence.h>
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -47,7 +48,7 @@ private:
     unsigned page_=0,characters_=0,brightness_=0,frame_=70,portrait_=0;
     int scan_=11,scanDelta_=4;
     bool yes_=true;
-    double pulse_=0,pitFraction_=0;
+    vortex::FixedFrameClock pulse_,pit_;
     unsigned wait_=0,blink_=0;
     std::array<std::vector<std::uint8_t>,2> screens_;
     std::vector<std::uint32_t> pixels_=std::vector<std::uint32_t>(64000,255);

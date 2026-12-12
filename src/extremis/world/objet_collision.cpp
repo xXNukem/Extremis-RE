@@ -36,10 +36,11 @@ Point constrainObjets(const game_lab::Level& level, unsigned sectorIndex,
 {
     if (sectorIndex >= level.sectors.size()) return candidate;
     const auto& sector = level.sectors[sectorIndex];
-    for (std::size_t i = 0; i < sector.entitiesA.size(); ++i) {
+    return vortex::resolveBoxEntries(before,candidate,sector.entitiesA.size(),vortex::BoxBoundary::halfOpen,
+        [&](std::size_t i)->std::optional<vortex::BoxBounds> {
         const auto& entity = sector.entitiesA[i];
         if ((entity.type & 0x2000) || !(entity.type & 0x1000) ||
-            entity.vertex >= sector.vertices.size()) continue;
+            entity.vertex >= sector.vertices.size()) return {};
         std::size_t image = entity.type & 0xff;
         if (scene && scene->objetBank == level.objetBank &&
             scene->placements.size() == scene->objects.size()) {
@@ -52,13 +53,13 @@ Point constrainObjets(const game_lab::Level& level, unsigned sectorIndex,
             }
         }
         const double r = objetExtent(level.objetBank,image);
-        if (r == 0) continue;
+        if (r == 0) return {};
         const auto [x, y] = game_lab::worldVertex(sector, entity.vertex);
-        const auto face=vortex::resolveBoxEntry(before,candidate,{x-r,y-r},{x+r,y+r},vortex::BoxBoundary::halfOpen);
-        if (!face) continue;
+        return vortex::BoxBounds{{x-r,y-r},{x+r,y+r}};
+    },[&](std::size_t,vortex::BoxFace face) {
         if (enemyAngle) {
             constexpr int normals[]{0,180,360,540};
-            const int normal=normals[unsigned(*face)];
+            const int normal=normals[unsigned(face)];
             // DOS 0x10ff7 / 0x3e9e: normalize each angle to [-360,360]
             // before subtracting; preserve the sign at the antipodal tie.
             const auto signedAngle = [](int angle) {
@@ -69,8 +70,7 @@ Point constrainObjets(const game_lab::Level& level, unsigned sectorIndex,
             const int delta = signedAngle(signedAngle(*enemyAngle)-signedAngle(normal));
             *enemyAngle = std::uint16_t((int(*enemyAngle)+(delta < 0 ? -80 : 80)+720)%720);
         }
-    }
-    return candidate;
+    });
 }
 
 Point constrainEnemyObjets(const game_lab::Level& level, unsigned destinationSector,

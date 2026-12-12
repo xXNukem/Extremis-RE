@@ -1,5 +1,6 @@
 #pragma once
 
+#include <vortex/core/geometry/opening_geometry.h>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -9,6 +10,17 @@
 #include "extremis/world/player_collision.h"
 
 namespace doors {
+// One native clearance query per candidate connection. Geometry traversal
+// and re-sweeping a corrected displacement belong to Vortex.
+struct EnemyClearance {
+    const game_lab::Level& level;
+    const std::vector<Door>& doors;
+    unsigned sectorIndex;
+    collision::Point before;
+    bool connectionMode;
+    std::size_t count() const;
+    void operator()(std::size_t index,collision::Point& candidate) const;
+};
 // Apply native clearance against recognized, non-passable door faces before OBJET.
 collision::Point moveEnemy(const game_lab::Level& level, const std::vector<Door>& doors,
                            const collision::World& walls, unsigned sectorIndex,
@@ -34,7 +46,7 @@ public:
     void resetCounter(Time now = Clock::now());
     // Share the gameplay PIT word without changing its reset/suspension lifecycle.
     std::uint16_t gameplayTicks(Time now = Clock::now());
-    void rebuildWorld();
+    void rebuildWorld(std::optional<std::uint8_t> delta={});
     enum class CardResult { Unlocked, AlreadyDisabled, Rejected, NoCard, InvalidTarget };
     CardResult useCardReader(std::uint16_t parameter, std::optional<std::uint16_t> card);
     const collision::World& movementWorld() const;
@@ -44,8 +56,7 @@ private:
     const collision::World& staticWorld_;
     const std::vector<doors::Door>& doors_;
     game_lab::Level& level_;
-    collision::World movementWorld_;
-    collision::World projectileLeaves_;
+    vortex::OpeningGeometry geometry_;
     doors::dos::Counter counter_;
     bool active_ = false;
 };

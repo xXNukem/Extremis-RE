@@ -1,4 +1,5 @@
 #pragma once
+#include <vortex/core/frame_sequence.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -27,7 +28,7 @@ public:
     std::uint16_t tick() const;
 
 private:
-    double phase_ = 0.0;
+    vortex::LoopClock clock_{65536,provisionalTickSeconds,1e-9};
 };
 
 } // namespace wall_animation

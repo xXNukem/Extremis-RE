@@ -9,6 +9,9 @@
 namespace enemies::gore {
 namespace {
 constexpr double ceiling = 256.0;
+vortex::effects::LeafTravel leafTravel(std::uint16_t state) {
+    return {doors::visibleFraction(state),std::min<unsigned>(doors::dos::phase(state),60)/60.0};
+}
 
 }
 
@@ -17,47 +20,15 @@ std::optional<vortex::effects::Impact> trace(void* context,
 {
     const auto* env=static_cast<const Environment*>(context);
     if (!env || !env->level || !env->walls) return {};
-    const double dx=to.x-from.x,dy=to.y-from.y;
-    vortex::effects::NearestImpact best;
-    const auto horizontal=[&](double z,vortex::effects::Surface surface,double nz) {
-        const auto h=vortex::effects::horizontalContact(from,to,z,nz);
-        if(h && collision::locate(*env->level,{h->point.x,h->point.y}))
-            best.consider(h->time,{h->point,h->normal,0,surface});
-    };
-    if (from.z>0 && to.z<=0) horizontal(0,vortex::effects::Surface::Floor,1);
-    if (from.z<ceiling && to.z>=ceiling) horizontal(ceiling,vortex::effects::Surface::Ceiling,-1);
-    if (dx*dx+dy*dy>1e-16) {
-        for (std::size_t i=0;i<env->walls->size();++i) {
-            const auto& segment=(*env->walls)[i];
-            const auto h=vortex::effects::verticalContact(from,to,segment.a,segment.b,0,ceiling,false);
-            if(h) best.consider(h->time,{h->point,h->normal,static_cast<std::uint32_t>(i),vortex::effects::Surface::Wall});
-        }
-    }
-    // Moving leaves are NOT part of the static wall list. Trace against their
-    // currently visible faces and store a stable attachment ID + rest position.
-    if (env->movingDoors && dx*dx+dy*dy>1e-16) {
-        for (std::size_t doorIndex=0;doorIndex<env->movingDoors->size();++doorIndex) {
-            const auto& door=(*env->movingDoors)[doorIndex];
-            if (door.stateIndex>=env->level->connectionStates.size()) continue;
-            const double fraction=std::min<unsigned>(doors::dos::phase(
-                env->level->connectionStates[door.stateIndex]),60u)/60.0;
-            for (unsigned faceIndex=0;faceIndex<2;++faceIndex) {
-                const auto& closed=door.faces[faceIndex];
-                const auto moving=doors::visibleFace(*env->level,door,closed);
-                if (!moving) continue;
-                const auto h=vortex::effects::verticalContact(from,to,moving->a,moving->b,0,ceiling,true);
-                if(!h) continue;
-                const auto rest=vortex::effects::translateAlong(h->point,closed.a,closed.b,-fraction);
-                const std::uint32_t faceId=static_cast<std::uint32_t>(doorIndex*2+faceIndex);
-                if (doorIndex*2+faceIndex>0xffffffffu) continue;
-                vortex::effects::Impact impact{h->point,h->normal,faceId,
-                    vortex::effects::Surface::Wall,true,rest};
-                best.consider(h->time,impact);
-            }
-        }
-    }
-    if (best.time>1) return {};
-    return best.impact;
+    return vortex::effects::traceOpeningWorld(from,to,0,ceiling,*env->walls,env->movingDoors,
+        [&](auto point){return collision::locate(*env->level,point).has_value();},
+        [&](const auto& door)->std::optional<vortex::effects::LeafTravel> {
+            if (door.stateIndex>=env->level->connectionStates.size()) return {};
+            return leafTravel(env->level->connectionStates[door.stateIndex]);
+        },[](std::size_t door,std::size_t face)->std::optional<std::uint32_t> {
+            if (door>(UINT32_MAX-face)/2) return {};
+            return std::uint32_t(2*door+face);
+        });
 }
 
 std::optional<vortex::effects::SurfacePose> resolveDoor(const void* context,
@@ -69,18 +40,8 @@ std::optional<vortex::effects::SurfacePose> resolveDoor(const void* context,
     const auto& door=(*env->doors)[faceId/2];
     if (door.stateIndex>=env->level->connectionStates.size()) return {};
     const auto& closed=door.faces[faceId%2];
-    const double ex=closed.b.x-closed.a.x,ey=closed.b.y-closed.a.y;
-    const double squared=ex*ex+ey*ey;
-    if (squared<1e-12) return {};
-    const unsigned phase=doors::dos::phase(env->level->connectionStates[door.stateIndex]);
-    const double fraction=std::min(phase,60u)/60.0;
-    const auto point=vortex::effects::translateAlong(restPoint,closed.a,closed.b,fraction);
-    const double along=((point.x-closed.a.x)*ex+(point.y-closed.a.y)*ey)/squared;
-    // A sliding mark disappears only after it moves behind the jamb. It is
-    // not erased: closing the door reveals it again at its attached location.
-    const bool visible=phase<60 && along>=fraction-1e-6 && along<=1.0+1e-6;
-    const double length=std::sqrt(squared);
-    return vortex::effects::SurfacePose{point,{ey/length,-ex/length,0},visible};
+    return vortex::effects::openingMarkPose(restPoint,{closed.a,closed.b},
+                                            leafTravel(env->level->connectionStates[door.stateIndex]));
 }
 
 void emit(vortex::effects::System& system, collision::Point origin,

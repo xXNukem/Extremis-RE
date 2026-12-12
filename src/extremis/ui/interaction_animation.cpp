@@ -80,13 +80,8 @@ void Renderer::movie(std::vector<std::uint32_t>& pixels,const State& s) const
     const unsigned percent=s.phase==Phase::MovieIn?std::min(100u,4*s.frame):
         s.phase==Phase::MovieOut?100-std::min(100u,2*s.frame):100;
     const auto& film=resources_.pickupMovie;
-    auto palette=film.palette;
-    for(auto& color:palette) {
-        const auto r=((color>>24)&255)*percent/100, g=((color>>16)&255)*percent/100,
-                   b=((color>>8)&255)*percent/100;
-        color=(r<<24)|(g<<16)|(b<<8)|255;
-    }
-    vortex::IndexedMaterial{film.frames[frame].data(),320,200,palette.data()}.write(pixels.data(),320);
+    vortex::IndexedMaterial{film.frames[frame].data(),320,200,film.palette.data()}.writeChannels(
+        pixels.data(),320,[&](unsigned,unsigned byte){return byte*(percent)/100;});
 }
 bool Renderer::sequence(std::vector<std::uint32_t>& pixels,const State& s) const
 {

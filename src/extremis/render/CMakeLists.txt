@@ -3,12 +3,12 @@ add_library(sprites STATIC
     first_person/sprites/sprite_scene.cpp
     first_person/sprites/sprite_animation.cpp
     first_person/sprites/decorative_animation.cpp)
-target_link_libraries(sprites PUBLIC texture_bank game_lab)
+target_link_libraries(sprites PUBLIC Vortex::Core texture_bank game_lab)
 target_compile_features(sprites PUBLIC cxx_std_17)
 set_target_properties(sprites PROPERTIES CXX_EXTENSIONS NO)
 
 add_library(wall_animation STATIC first_person/materials/wall_animation.cpp)
-target_link_libraries(wall_animation PUBLIC texture_bank)
+target_link_libraries(wall_animation PUBLIC Vortex::Core texture_bank)
 target_compile_features(wall_animation PUBLIC cxx_std_17)
 set_target_properties(wall_animation PROPERTIES CXX_EXTENSIONS NO)
 

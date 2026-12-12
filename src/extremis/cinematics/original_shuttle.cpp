@@ -1,3 +1,4 @@
+#include <vortex/core/frame_sequence.h>
 #include "extremis/resources/executable_text.h"
 #include <vortex/core/graphics/indexed_material.h>
 #include <vortex/core/graphics/indexed_blit.h>
@@ -107,17 +108,12 @@ void Presentation::callback() {
     textDone_=characters_>=text.size();if(!textDone_) ++characters_;
 }
 void Presentation::colors(unsigned brightness) {
-    std::array<std::uint32_t,256> colors;
-    for(unsigned i=0;i<colors.size();++i) {
-        auto c=palette_[i];std::uint32_t out=255;
-        for(int shift:{24,16,8}) {
-            unsigned v=(c>>shift)&255;
-            if(brightness!=100) {v=(v>>2)*brightness/100;v=(v<<2)|(v>>4);}
-            out|=v<<shift;
-        }
-        colors[i]=out;
-    }
-    vortex::IndexedMaterial{canvas_.data(),320,200,colors.data()}.write(pixels_.data(),320);
+    vortex::IndexedMaterial{canvas_.data(),320,200,palette_.data()}.writeChannels(
+        pixels_.data(),320,[&](unsigned,unsigned value) {
+            if (brightness==100) return value;
+            const auto v=(value>>2)*brightness/100;
+            return (v<<2)|(v>>4);
+        });
 }
 void Presentation::enter(Scene s) {
     scene_=s;ticks_=0;frame_=0;waiting_=false;cut_=false;
@@ -131,8 +127,12 @@ void Presentation::enter(Scene s) {
         callback();background_=canvas_;
         // Host deterministic RNG adaptation; original seed/state remains uncalibrated.
         std::uint32_t rng=0x22;auto next=[&](){rng=rng*1664525u+1013904223u;return rng>>8;};
-        for(unsigned i=0;i<200;++i) {auto& a=stars_[i];a.x=next()&2047;if((200-i)&1) a.x=-a.x;
-            a.z=(next()&4095)+1000;a.y=int(next()&1023)-500;}
+        stars_.reset(200,[&](unsigned i) {
+            int x=next()&2047;
+            if ((200-i)&1) x=-x;
+            const int z=(next()&4095)+1000;
+            return vortex::effects::Star{x,int(next()&1023)-500,z};
+        });
     } else background_=canvas_;
     cut_=true;std::fill(pixels_.begin(),pixels_.end(),255);
 }
@@ -149,14 +149,13 @@ void Presentation::draw() {
         if(textDone_) {characters_=1;if(total_>3200) script_=3;}
         canvas_=background_;callback();background_=canvas_;
         constexpr unsigned char colors[]{255,6,13,17,25,31,43,82,132,159,188,248};
-        for(auto& a:stars_) {
-            int x=160+256*a.x/a.z,y=71+256*a.y/a.z;
-            if(x>=0 && x<320 && y>=39 && y<=103) {
-                if(canvas_[y*320+x]==0) canvas_[y*320+x]=colors[std::min(11,a.z/500)];
-                a.z-=10;if(a.z<1000) a.z+=4000;
-            } else a.z+=4000;
-        }
-    } else if(scene_==Scene::Base) {canvas_=background_;sprite(3,pose_,154,y_);}
+        stars_.advance({{0,39,320,65},160,71,256},[&](int z){return colors[std::min(11,z/500)];},
+            [](int z,bool inside) {
+                if (!inside) return z+4000;
+                return z-10<1000 ? z-10+4000 : z-10;
+            });
+        stars_.draw(canvas_.data(),320,200,320,0);
+    } else if(scene_==Scene::Base) {canvas_=background_;sprite(3,1+vortex::FrameSequence{7,vortex::Playback::reflect}.sample(delta_).frame,154,y_);}
     colors();
 }
 void Presentation::step(unsigned ticks,bool retrace,bool compose,bool escape) {
@@ -169,7 +168,7 @@ void Presentation::step(unsigned ticks,bool retrace,bool compose,bool escape) {
             if(escape_ && escape) {next();return;}
             if(ticks_<=stage(scene_).interval) return;
             ticks_=0;waiting_=false;
-            if(++frame_==stage(scene_).frames) {escape_=false;next();return;}
+            if(vortex::stepUntil(frame_,stage(scene_).frames)) {escape_=false;next();return;}
         }
         if(retrace) {draw();waiting_=true;ticks_=0;} return;
     }
@@ -180,7 +179,7 @@ void Presentation::step(unsigned ticks,bool retrace,bool compose,bool escape) {
         if(!waiting_) {draw();waiting_=true;ticks_=0;return;}
         if(ticks_<=10) return;
         ticks_=0;constexpr int deltas[]{-1,-3,-2,-1,0,0,-2,-2,-1,-1,-1,-1};
-        y_+=deltas[delta_++%12];pose_+=direction_;if(pose_==7) direction_=-1;if(pose_==1) direction_=1;
+        y_+=deltas[delta_++%12];
         if(y_<=100) {cues_.push_back(-1);fade_=true;brightness_=100;} else {draw();}return;
     }
     if(!compose) return;
@@ -193,11 +192,10 @@ void Presentation::step(unsigned ticks,bool retrace,bool compose,bool escape) {
     }
 }
 void Presentation::advance(double seconds,bool escape) {
-    pit_+=std::max(0.0,seconds)*(extremis::pit::rate);unsigned ticks=unsigned(pit_);pit_-=ticks;
-    retrace_+=seconds*70;cpu_+=seconds*70;
-    bool retrace=retrace_>=1,compose=cpu_>=1;
-    if(retrace) retrace_=0;if(compose) cpu_=0;
-    step(ticks,retrace,compose,escape);
+    const auto elapsed=std::max(0.0,seconds);
+    const auto ticks=pit_.take(elapsed*extremis::pit::rate,1);
+    const bool sample=retrace_.pulse(elapsed*70);
+    step(static_cast<unsigned>(ticks),sample,sample,escape);
 }
 }
 

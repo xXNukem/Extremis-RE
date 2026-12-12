@@ -1,3 +1,4 @@
+#include <vortex/core/frame_sequence.h>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -36,19 +37,8 @@ void System::displace5(std::size_t i, const game_lab::Level& level,
     const double angle=e.angle*pi/360;
     // MONS5 uses its own displacement routine, but the same real-move gate.
     if (connectionMode && distance>0) doorRequestCandidates_.push_back({e,distance});
-    auto moved=doors::moveEnemy(level,dynamicDoors,walls,e.sector,p,
-                                {distance*std::cos(angle),distance*std::sin(angle)},connectionMode);
-    // Commit only a representable, physically located position, also while airborne.
-    moved={std::round(moved.x),std::round(moved.y)};
-    auto next=collision::locate(level,moved,e.sector);
-    if (!next || (!crossSector && next->sector!=e.sector)) return;
-    moved=collision::constrainEnemyObjets(level,next->sector,e,moved,objets);
-    next=collision::locate(level,moved,next->sector);
-    if (!next || (!crossSector && next->sector!=e.sector)) return;
-    const auto& sector=level.sectors[next->sector];
-    e.sector=std::uint16_t(next->sector); e.polygon=std::uint16_t(next->polygon);
-    origins_[i]={double(sector.gx),double(sector.gy)};
-    e.x=std::uint16_t(moved.x-sector.gx); e.y=std::uint16_t(moved.y-sector.gy);
+    placeEnemy(i,level,walls,p,{distance*std::cos(angle),distance*std::sin(angle)},
+               crossSector,false,connectionMode,dynamicDoors,objets);
 }
 void System::advance5(std::size_t i, const game_lab::Level& level, const Camera& camera,
                       const collision::World& walls, std::optional<collision::Location> playerLocation,
@@ -71,7 +61,7 @@ void System::advance5(std::size_t i, const game_lab::Level& level, const Camera&
         e.sprite=std::uint16_t(0x8000|(dying ? 0 : e.sprite&0x2000)|((e.phase&1)?9:5));
         e.elevation=std::uint16_t((e.elevation&255)/2);
         if (e.behavior) displace5(i,level,walls,-double(recoil5_[i]),true,false,dynamicDoors,objets);
-        if (dying && ++e.phase>=8) {
+        if (dying && vortex::stepUntil(e.phase,8)) {
             e.health=0xffff; sounds_.push_back(17);
             effects_.begin({origins_[i].x+e.x,origins_[i].y+e.y},e.elevation&255,
                            camera,baseHeight_,true,bank_);
@@ -141,7 +131,7 @@ void System::advance5(std::size_t i, const game_lab::Level& level, const Camera&
         }
     }
     if (!travel && !(e.elevation&255)) {
-        e.state=6; e.phase=(e.phase+1)&31;
+        e.state=6; e.phase=vortex::FrameSequence{32,vortex::Playback::loop}.sample(e.phase+1).frame;
         if (!e.phase) e.sprite^=0x2000;
         e.sprite=std::uint16_t(0x8000|(e.sprite&0x2000)|original::waiting5[e.phase]);
         return;

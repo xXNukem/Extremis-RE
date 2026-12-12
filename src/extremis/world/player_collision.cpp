@@ -10,15 +10,6 @@
 #include <optional>
 
 namespace collision {
-namespace {
-Point add(Point a, Point b) { return {a.x + b.x, a.y + b.y}; }
-Point subtract(Point a, Point b) { return {a.x - b.x, a.y - b.y}; }
-Point scale(Point a, double factor) { return {a.x * factor, a.y * factor}; }
-double dot(Point a, Point b) { return a.x * b.x + a.y * b.y; }
-double length(Point a) { return std::hypot(a.x, a.y); }
-
-} // namespace
-
 bool insidePolygon(Point point, const game_lab::Sector& sector, const game_lab::Polygon& polygon)
 {
     return vortex::polygonContains(point,polygon.vertices.size(),[&](std::size_t i) {
@@ -28,27 +19,22 @@ bool insidePolygon(Point point, const game_lab::Sector& sector, const game_lab::
 std::optional<Location> locate(const game_lab::Level& level, Point point, std::optional<unsigned> preferred)
 {
     if (!std::isfinite(point.x) || !std::isfinite(point.y)) return {};
-    if (preferred && *preferred<level.sectors.size()) {
-        const auto& sector=level.sectors[*preferred];
-        for (unsigned p=0;p<sector.polygons.size();++p)
-            if (insidePolygon(point,sector,sector.polygons[p])) return Location{*preferred,p};
-    }
-    for (unsigned s=0;s<level.sectors.size();++s)
-        for (unsigned p=0;p<level.sectors[s].polygons.size();++p)
-            if (insidePolygon(point,level.sectors[s],level.sectors[s].polygons[p])) return Location{s,p};
+    const auto found=vortex::locatePolygon(level.sectors,preferred,[&](const auto& sector,const auto& polygon) {
+        return insidePolygon(point,sector,polygon);
+    });
+    if (found) return Location{unsigned(found->first),unsigned(found->second)};
     return {};
 }
 
 double distanceToSegment(Segment segment, Point point)
 {
-    return length(subtract(point, vortex::closestSegmentPoint(segment.a, segment.b, point)));
+    const auto nearest=vortex::closestSegmentPoint(segment.a,segment.b,point);
+    return std::hypot(point.x-nearest.x,point.y-nearest.y);
 }
 
 double signedDistanceToLine(Segment segment, Point point)
 {
-    const auto edge = subtract(segment.b, segment.a);
-    const double extent = length(edge);
-    return extent > 0 ? cross(edge, subtract(point, segment.a)) / extent : 0;
+    return vortex::orientedLineDistance(segment.a,segment.b,point);
 }
 
 bool overlaps(Segment segment, Point center, double radius)

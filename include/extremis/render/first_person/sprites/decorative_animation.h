@@ -1,4 +1,5 @@
 #pragma once
+#include <vortex/core/frame_sequence.h>
 
 #include <cstdint>
 #include "extremis/render/first_person/sprites/sprite_scene.h"
@@ -14,7 +15,7 @@ public:
     std::uint16_t tick() const;
 
 private:
-    double remainder_ = 0;
+    vortex::FixedFrameClock clock_;
     std::uint16_t tick_ = 0;
 };
 

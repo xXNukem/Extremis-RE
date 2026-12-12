@@ -1,4 +1,6 @@
 #pragma once
+#include <vortex/effects/indexed_starfield.h>
+#include <vortex/core/frame_sequence.h>
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -40,14 +42,13 @@ private:
     Scene scene_=Scene::Startup;
     bool escape_=false,cut_=false,waiting_=false,textDone_=false,tick_=true,fade_=false;
     unsigned frame_=0,ticks_=0,total_=0,script_=0,characters_=1,hangarStep_=0,c_=0,delta_=0,brightness_=100;
-    int y_=150,pose_=1,direction_=1;
+    int y_=150;
     std::array<int,9> states_{};
-    struct Star {int x,z,y;};
-    std::array<Star,200> stars_{};
+    vortex::effects::IndexedStarfield stars_;
     std::array<std::uint32_t,256> palette_{};
     std::vector<std::uint8_t> canvas_,background_;
     std::vector<std::uint32_t> pixels_=std::vector<std::uint32_t>(64000,255);
     std::vector<int> cues_;
-    double pit_=0,retrace_=0,cpu_=0;
+    vortex::FixedFrameClock pit_,retrace_;
 };
 }

@@ -1,3 +1,4 @@
+#include <vortex/core/frame_sequence.h>
 #include "extremis/resources/executable_text.h"
 #include <vortex/core/graphics/frame_operations.h>
 #include <vortex/core/graphics/indexed_blit.h>
@@ -42,16 +43,10 @@ void blit(std::vector<std::uint8_t>& pixels,const spr_format::Image& image,int x
 }
 // Palette arithmetic is in six-bit DAC units, with separate truncation of each
 // contribution, as in 0x14611. RGBA is only the presentation representation.
-std::uint32_t color(std::uint32_t rgba,unsigned amount,unsigned target,bool brightness=false)
-{
-    std::uint32_t result=0;
-    for(int shift:{24,16,8}) {
-        const unsigned v=(((rgba>>shift)&255)*63+127)/255;
-        const unsigned c=brightness ? v*amount/100 :
-            (v*((100-amount)*65536/100))/65536+target*amount/100;
-        result=(result<<8)|((c*255+31)/63);
-    }
-    return (result<<8)|255;
+unsigned channel(unsigned byte,unsigned amount,unsigned target,bool brightness=false) {
+    const unsigned v=(byte*63+127)/255;
+    const unsigned c=brightness ? v*amount/100 : (v*((100-amount)*65536/100))/65536+target*amount/100;
+    return (c*255+31)/63;
 }
 }
 DeathResources loadDeathResources(const std::filesystem::path& directory)
@@ -127,7 +122,7 @@ void DeathPresentation::advance(double seconds,bool keyPressed,bool keyHeld)
         if(ticks_>=(cause_==DeathCause::SelfDestruction?12:26)) {
             ticks_=0;
             const auto& movie=cause_==DeathCause::SelfDestruction?resources_.explosion:resources_.oxygen;
-            if(++frame_==movie.frames.size()) { --frame_; enter(Stage::Hold); }
+            if (!vortex::advanceToFrame(frame_,unsigned(movie.frames.size()-1))) enter(Stage::Hold);
         }
         break;
     case Stage::Hold:
@@ -168,15 +163,9 @@ void DeathPresentation::compose()
     if(stage_==Stage::Tint) {
         pixels_=background_;
         const unsigned amount=tintPercent();
-        vortex::ChannelTables tables{};
-        for(unsigned i=0;i<256;++i) {
-            const auto grey=i*0x01010100u;
-            const auto light=color(grey,amount,63);
-            const auto other=cause_==DeathCause::Health?color(grey,amount,0):light;
-            tables[0][i]=light&0xff000000u;
-            tables[1][i]=other&0x00ff0000u;
-            tables[2][i]=other&0x0000ff00u;
-        }
+        const auto tables=vortex::makeChannelTables([&](unsigned c,unsigned byte) {
+            return channel(byte,amount,c && cause_==DeathCause::Health ? 0 : 63);
+        });
         vortex::applyChannelTables(background_.data(),pixels_.data(),pixels_.size(),tables,true);
         return;
     }
@@ -231,18 +220,15 @@ void DeathPresentation::compose()
         }
     }
     pixels_.resize(64000);
-    auto colors=resource.palette;
-    for(auto& p:colors) {
-        if(stage_==Stage::Body && step_<=25) {
-            const auto r=color(p,100-step_*4,63),gb=color(p,100-step_*4,0);
-            p=(r&0xff000000)|(gb&0x00ffffff);
-        } else if(stage_==Stage::MovieReveal) p=color(p,100-step_*4,63);
-        else if(stage_==Stage::Fade) p=color(p,100-step_*(cause_==DeathCause::Health?5:2),0,true);
-        else if(stage_==Stage::GameOverReveal) p=color(p,step_*4,0,true);
-        else if(stage_==Stage::GameOverFade) p=color(p,100-step_,0,true);
-        else if(stage_==Stage::Finished) p=255;
-    }
-    vortex::IndexedMaterial{indices.data(),320,200,colors.data()}.write(pixels_.data(),320);
+    vortex::IndexedMaterial{indices.data(),320,200,resource.palette.data()}.writeChannels(
+        pixels_.data(),320,[&](unsigned c,unsigned byte) {
+            if(stage_==Stage::Body && step_<=25) return channel(byte,100-step_*4,c ? 0 : 63);
+            if(stage_==Stage::MovieReveal) return channel(byte,100-step_*4,63);
+            if(stage_==Stage::Fade) return channel(byte,100-step_*(cause_==DeathCause::Health?5:2),0,true);
+            if(stage_==Stage::GameOverReveal) return channel(byte,step_*4,0,true);
+            if(stage_==Stage::GameOverFade) return channel(byte,100-step_,0,true);
+            return stage_==Stage::Finished ? 0u : byte;
+        });
 }
 }
 

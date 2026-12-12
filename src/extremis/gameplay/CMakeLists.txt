@@ -31,7 +31,7 @@ target_compile_features(enemies PUBLIC cxx_std_17)
 set_target_properties(enemies PROPERTIES CXX_EXTENSIONS NO)
 
 add_library(weapon_fire STATIC player/weapon_fire.cpp)
-target_link_libraries(weapon_fire PUBLIC player_inventory sprites PRIVATE enemies)
+target_link_libraries(weapon_fire PUBLIC Vortex::Core player_inventory sprites PRIVATE enemies)
 target_compile_features(weapon_fire PUBLIC cxx_std_17)
 set_target_properties(weapon_fire PROPERTIES CXX_EXTENSIONS NO)
 

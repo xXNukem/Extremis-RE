@@ -59,17 +59,11 @@ void compose(wall_textures::Bank& materials, const wall_textures::Bank& images,
 
 bool Clock::advance(double elapsedSeconds)
 {
-    if (!std::isfinite(elapsedSeconds) || elapsedSeconds <= 0) return false;
-    const auto previous = tick();
-    constexpr double cycle = 65536 * provisionalTickSeconds;
-    phase_ = std::fmod(phase_ + std::fmod(elapsedSeconds, cycle), cycle);
-    return previous != tick();
+    return clock_.advance(elapsedSeconds);
 }
 
 std::uint16_t Clock::tick() const
 {
-    // Small tolerance prevents frame partition rounding from delaying a boundary.
-    return static_cast<std::uint16_t>(
-        static_cast<unsigned>(std::floor(phase_ / provisionalTickSeconds + 1e-9)) & 65535);
+    return static_cast<std::uint16_t>(clock_.frame());
 }
 } // namespace wall_animation
