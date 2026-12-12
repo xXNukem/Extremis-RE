@@ -43,6 +43,7 @@ void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchO
             ,&profiler
 #endif
         );
+        view->setEnhancedMapPreference(&settings.enhancedMap);
         if (data) {
             view->enableRenderWorkers();
             view->setRaycastLevel(data->level);
@@ -53,6 +54,7 @@ void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchO
     DoorControl doorControl(collisionWorld, levelDoors, data ? data->level : emptyLevel);
     PlayerInput playerInput(window, doorControl);
     playerInput.setClassicControls(settings.classicControls);
+    survival.inventory().setMultipleWeaponSlots(settings.enableMultipleWeaponSlots);
     GameAudio gameAudio;
     gameAudio.setMasterGain(settings.audioGain());
     if (data) gameAudio.load(std::filesystem::u8path(options.labPath).parent_path() / "DATA");
@@ -228,6 +230,10 @@ void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchO
 #endif
             );
             if (restartRequested && !running) exitCode=1;
+            survival.inventory().setMultipleWeaponSlots(settings.enableMultipleWeaponSlots);
+            // DOS codes define the equipped gun; add earlier guns only for enabled multi-slots.
+            if (running && restartRequested && events.checkpoint && settings.enableMultipleWeaponSlots)
+                survival.inventory().populatePreviousWeaponSlots();
             previousTicks=SDL_GetTicks();
             continue; // Never simulate with elapsed time or input from the old world.
         }

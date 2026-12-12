@@ -141,24 +141,25 @@ void session()
     const auto send=[&](SDL_Event e,bool permission,bool blocked=false,bool available=true,bool gameplay=true) {
         return map.handleEvent(e,17,&camera,gameplay,permission,blocked,available,player);
     };
-    send(key(SDL_SCANCODE_M),false);
+    check(!send(key(SDL_SCANCODE_M),true) && !map.modal(),"Legacy M still opens map");
+    send(key(SDL_SCANCODE_TAB),false);
     check(!map.modal() && player.hudState().messages[0]==messages::text(messages::Id::MapUnavailable),"No-plan denial failed");
-    send(key(SDL_SCANCODE_M,false),false);
-    send(key(SDL_SCANCODE_M),true,true);
-    check(!map.modal(),"Enemy block ignored"); send(key(SDL_SCANCODE_M,false),true);
-    send(key(SDL_SCANCODE_M),true,false,false);
-    check(!map.modal(),"Invisible map opened"); send(key(SDL_SCANCODE_M,false),true);
-    send(key(SDL_SCANCODE_M),true,false,true,false);
-    check(!map.modal(),"Map opened over another context"); send(key(SDL_SCANCODE_M,false),true);
-    send(key(SDL_SCANCODE_M,true,99),true); check(!map.modal(),"Foreign window opened map");
-    auto repeat=key(SDL_SCANCODE_M); repeat.key.repeat=true; send(repeat,true);
-    check(!map.modal(),"Key repeat opened map"); send(key(SDL_SCANCODE_M,false),true);
+    send(key(SDL_SCANCODE_TAB,false),false);
+    send(key(SDL_SCANCODE_TAB),true,true);
+    check(!map.modal(),"Enemy block ignored"); send(key(SDL_SCANCODE_TAB,false),true);
+    send(key(SDL_SCANCODE_TAB),true,false,false);
+    check(!map.modal(),"Invisible map opened"); send(key(SDL_SCANCODE_TAB,false),true);
+    send(key(SDL_SCANCODE_TAB),true,false,true,false);
+    check(!map.modal(),"Map opened over another context"); send(key(SDL_SCANCODE_TAB,false),true);
+    send(key(SDL_SCANCODE_TAB,true,99),true); check(!map.modal(),"Foreign window opened map");
+    auto repeat=key(SDL_SCANCODE_TAB); repeat.key.repeat=true; send(repeat,true);
+    check(!map.modal(),"Key repeat opened map"); send(key(SDL_SCANCODE_TAB,false),true);
     // No battery and no cards: the transferred plan alone grants access.
     send(key(SDL_SCANCODE_SEMICOLON),true);
     check(map.modal() && !map.state()->markerVisible && player.inventory().batteryCharge()==-1,
           "Native physical key or access changed inventory");
-    check(send(key(SDL_SCANCODE_TAB),true) && send(key(SDL_SCANCODE_ESCAPE),true) && map.modal(),
-          "Unconfirmed close control or debug toggle leaked through map");
+    check(send(key(SDL_SCANCODE_M),true) && send(key(SDL_SCANCODE_ESCAPE),true) && map.modal(),
+          "Legacy M/Escape unexpectedly closed the map");
     map.beginFrame(0); map.update(20./160,true); check(!map.state()->markerVisible,"Blink used >=20 instead of >20");
     map.update(1./160,true); check(map.state()->markerVisible,"21st tick did not toggle marker");
     map.update(21./160,true); check(!map.state()->markerVisible,"Second blink did not restore");
@@ -170,22 +171,22 @@ void session()
     check(player.vitals().oxygen()==oxygen && player.inventory().batteryCharge()==charge &&
           player.vitals().health()==health && player.inventory().ammunition()==ammunition,"Map did not pause vitals/inventory");
     camera.x=9999; check(map.state()->camera.x==3500,"Map did not snapshot camera");
-    send(key(SDL_SCANCODE_SPACE),true); check(!map.modal() && map.blocksSimulation(),"Close transition not isolated");
+    send(key(SDL_SCANCODE_TAB),true); check(!map.modal() && map.blocksSimulation(),"Tab close transition not isolated");
     check(send(key(SDL_SCANCODE_E),true),"Close-frame interaction leaked");
     player.update(60,!map.blocksSimulation(),audio);
     map.beginFrame(0); player.update(60,!map.blocksSimulation(),audio);
     check(player.vitals().oxygen()==oxygen && player.inventory().batteryCharge()==charge,"Resume charged paused interval");
     for(unsigned i=0;i<5;++i) {
-        send(key(SDL_SCANCODE_SPACE,false),true); send(key(SDL_SCANCODE_M,false),true);
-        send(key(SDL_SCANCODE_M),true); check(map.modal(),"Reopening failed");
+        send(key(SDL_SCANCODE_SPACE,false),true); send(key(SDL_SCANCODE_TAB,false),true);
+        send(key(SDL_SCANCODE_TAB),true); check(map.modal(),"Reopening failed");
         send(key(SDL_SCANCODE_SPACE),true); map.beginFrame(0);
     }
-    send(key(SDL_SCANCODE_M,false),true); send(key(SDL_SCANCODE_M),true);
+    send(key(SDL_SCANCODE_TAB,false),true); send(key(SDL_SCANCODE_TAB),true);
     map.beginFrame(1); check(!map.modal() && map.blocksSimulation(),"Level change retained old map");
     // Equal elapsed time at distinct rendering rates has the same marker phase.
     for(unsigned rate:{30u,60u,120u}) {
         original_map::Session clock; clock.beginFrame(0);
-        clock.handleEvent(key(SDL_SCANCODE_M),17,&camera,true,true,false,true,player);
+        clock.handleEvent(key(SDL_SCANCODE_TAB),17,&camera,true,true,false,true,player);
         clock.beginFrame(0);
         for(unsigned frame=0;frame<rate;++frame) clock.update(1./rate,true);
         check(clock.state()->markerVisible,"Blink depends on render FPS");
@@ -249,7 +250,7 @@ void originals(const std::filesystem::path& directory)
     transfer(items,player,audio,{3250,1100,3.14159265358979323846},walls);
     const auto camera=initialCamera(level);
     original_map::Session session; session.beginFrame(level.zoneIndex);
-    session.handleEvent(key(SDL_SCANCODE_M),17,&camera,true,items.planTransferred(),false,true,player);
+    session.handleEvent(key(SDL_SCANCODE_TAB),17,&camera,true,items.planTransferred(),false,true,player);
     check(session.modal(),"Real transfer did not unlock playable map");
     enemies::System enemies; enemies.load(level,directory);
     check(!enemies.blocksInterface(level,camera),"Initial location incorrectly blocked by alien");
@@ -281,6 +282,20 @@ void originals(const std::filesystem::path& directory)
     draw(nullptr); check(surfaceBytes(surface.get())==normal,"Closing map did not restore HUD/scene/palette");
     draw(session.state()); check(surfaceBytes(surface.get())!=normal,"Reopened map missing");
     draw(nullptr); check(surfaceBytes(surface.get())==normal,"Repeated close left map pixels");
+    // The full-screen enhanced modal must cover both lower corners, rather
+    // than being routed through the helmet-shaped HUD margin composition.
+    bool enhanced=true;
+    view.setEnhancedMapPreference(&enhanced);
+    draw(session.state());
+    check(surfaceBytes(surface.get())!=firstMap,"Enhanced option still drew the DOS sprite map");
+    for(int x:{4,315}) {
+        Uint8 r=0,g=0,b=0,a=0;
+        check(SDL_ReadSurfacePixel(surface.get(),x,220,&r,&g,&b,&a) &&
+              g>=18 && g>r && g>b && a==255,"Helmet stencil clipped an enhanced-map corner");
+    }
+    enhanced=false;
+    draw(session.state()); check(surfaceBytes(surface.get())==firstMap,"Classic map changed after toggling enhanced map off");
+    draw(nullptr); check(surfaceBytes(surface.get())==normal,"Enhanced map damaged the live HUD frame");
     std::cout<<"30 original maps, real IJEKAH transfer, modal enemies and SDL palette/HUD restoration passed\n";
 }
 }

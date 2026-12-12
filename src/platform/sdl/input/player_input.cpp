@@ -49,9 +49,9 @@ bool PlayerInput::handleEvent(const SDL_Event& event, bool gameplay)
 
     devices_.handleEvent(event, gameplay);
 #ifdef EXTREMIS_DEBUG_MENU
-    // Even multiple TAB toggles in one event pump must discard accumulated motion.
+    // Even multiple Debug F8 toggles in one event pump must discard accumulated motion.
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.windowID == devices_.windowId() &&
-        event.key.key == SDLK_TAB && !event.key.repeat)
+        event.key.scancode == SDL_SCANCODE_F8 && !event.key.repeat)
         devices_.requestCaptureReset();
 #endif
     return false;

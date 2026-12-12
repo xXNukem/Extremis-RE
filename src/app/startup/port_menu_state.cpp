@@ -123,8 +123,10 @@ unsigned PortMenuState::rowCount() const
     switch(page_) {
     case PortMenuPage::Main: return inGame_?5:4;
     case PortMenuPage::Options: return unsigned(optionsLabels.size());
-    case PortMenuPage::Video: case PortMenuPage::Graphics: return 5;
-    case PortMenuPage::Audio: case PortMenuPage::Controls: case PortMenuPage::Gameplay: return 2;
+    case PortMenuPage::Video: return 6;
+    case PortMenuPage::Graphics: return 5;
+    case PortMenuPage::Audio: case PortMenuPage::Controls: return 2;
+    case PortMenuPage::Gameplay: return 4;
     case PortMenuPage::Language: return 4;
     case PortMenuPage::Password: return 3;
     }
@@ -173,6 +175,7 @@ std::string PortMenuState::label(unsigned row) const
                 backend==platform::sdl::RenderBackend::GPU?"VORTEX GPU":localization::byId("options.automatic",settings_.language);
             return std::string(localization::byId("options.renderer",settings_.language))+" : "+std::string(value);
         }
+        case 4: return std::string(localization::byId("options.field_of_view",settings_.language))+" : "+std::to_string(video.fovDegrees);
         default: return std::string(localization::byId("options.back",settings_.language));
         }
     }
@@ -186,10 +189,13 @@ std::string PortMenuState::label(unsigned row) const
     }
     case PortMenuPage::Audio:
         return row==0?std::string(localization::byId("options.master_volume",settings_.language))+" : "+std::to_string(settings_.masterVolume):std::string(localization::byId("options.back",settings_.language));
-    case PortMenuPage::Gameplay:
-        if (row==1) return std::string(localization::byId("options.back",settings_.language));
-        return std::string(localization::byId("options.ignore_locker_codes",settings_.language))+" : "+
-               std::string(localization::byId(settings_.ignoreLockerCodes?"options.on":"options.off",settings_.language));
+    case PortMenuPage::Gameplay: {
+        if (row==3) return std::string(localization::byId("options.back",settings_.language));
+        const std::string_view names[]{"options.ignore_locker_codes","options.multiple_weapon_slots","options.enhanced_map"};
+        const bool enabled=row==0 ? settings_.ignoreLockerCodes : row==1 ? settings_.enableMultipleWeaponSlots : settings_.enhancedMap;
+        return std::string(localization::byId(names[row],settings_.language))+" : "+
+               std::string(localization::byId(enabled?"options.on":"options.off",settings_.language));
+    }
     case PortMenuPage::Controls:
         return row==0?std::string(localization::byId("options.control_scheme",settings_.language))+" : "+(settings_.classicControls?std::string(localization::byId("options.classic",settings_.language)):std::string(localization::byId("options.modern",settings_.language))):std::string(localization::byId("options.back",settings_.language));
     case PortMenuPage::Password:
@@ -236,6 +242,12 @@ void PortMenuState::changeValue(int delta)
                 if (!vsyncChangeFailed_) settings_.vsync = requested != SDL_RENDERER_VSYNC_DISABLED;
             }
             break;
+        case 4: {
+            const int next=int(video.fovDegrees)+delta*int(VideoPreferences::fovStep);
+            video.fovDegrees=unsigned(next>int(VideoPreferences::maxFov)?VideoPreferences::minFov:
+                next<int(VideoPreferences::minFov)?VideoPreferences::maxFov:next);
+            break;
+        }
         }
         break;
     case PortMenuPage::Graphics:
@@ -254,6 +266,8 @@ void PortMenuState::changeValue(int delta)
         break;
     case PortMenuPage::Gameplay:
         if(selection_==0) settings_.ignoreLockerCodes=!settings_.ignoreLockerCodes;
+        else if(selection_==1) settings_.enableMultipleWeaponSlots=!settings_.enableMultipleWeaponSlots;
+        else if(selection_==2) settings_.enhancedMap=!settings_.enhancedMap;
         break;
     case PortMenuPage::Language:
         if (selection_<3) settings_.language=languageValues[selection_];
@@ -289,11 +303,17 @@ PortMenuChoice PortMenuState::activate()
             }
         }
         break;
-    case PortMenuPage::Video: case PortMenuPage::Graphics:
+    case PortMenuPage::Video:
+        if(selection_==5) back(); else changeValue(1);
+        break;
+    case PortMenuPage::Graphics:
         if(selection_==4) back(); else changeValue(1);
         break;
-    case PortMenuPage::Audio: case PortMenuPage::Controls: case PortMenuPage::Gameplay:
+    case PortMenuPage::Audio: case PortMenuPage::Controls:
         if(selection_==1) back(); else changeValue(1);
+        break;
+    case PortMenuPage::Gameplay:
+        if(selection_==3) back(); else changeValue(1);
         break;
     case PortMenuPage::Password:
         if (selection_==2 && !passwordSubmitted_) {

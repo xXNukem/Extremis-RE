@@ -68,7 +68,7 @@ void DebugMenu::refresh(unsigned zone) {
 bool DebugMenu::event(const SDL_Event& e, player::Inventory& inventory, unsigned zone) {
     refresh(zone);
     cards_=inventory.cards();
-    if (e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.scancode==SDL_SCANCODE_TAB) {
+    if (e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.scancode==SDL_SCANCODE_F8) {
         open_=!open_; replacement_.reset(); return true;
     }
     if (!open_) return false;
@@ -127,7 +127,7 @@ bool DebugMenu::draw(SDL_Renderer* renderer, unsigned zone) {
     if(list.empty()) SDL_RenderDebugText(renderer,24,72,"SIN ENTRADAS ORIGINALES");
     SDL_RenderDebugText(renderer,16,388,notice_.c_str());
     if(replacement_) SDL_RenderDebugTextFormat(renderer,16,406,"CAMBIAR %u: %s POR %s (ARRIBA/ABAJO, ENTER, ESC)",slot_+1,interaction::cardName(cards_[slot_]).c_str(),interaction::cardName(*replacement_-0x3000).c_str());
-    else SDL_RenderDebugText(renderer,16,406,"FLECHAS: CATEGORIA/FILA  ENTER: APLICAR  TAB/ESC: CERRAR");
+    else SDL_RenderDebugText(renderer,16,406,"FLECHAS: CATEGORIA/FILA  ENTER: APLICAR  F8/ESC: CERRAR");
     SDL_RenderDebugTextFormat(renderer,16,428,"FILA %u/%zu - S/P: SECTOR/PARED (BASE 0)",list.empty()?0:row_+1,list.size());
     return SDL_SetRenderScale(renderer,1,1);
 }

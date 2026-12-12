@@ -38,6 +38,10 @@ void validate(const Resources& r)
 constexpr std::string_view zones="C200B101A002B103C204D305E406C207B108A009C210B111A012B113C214D315E416D317F518H719G620H721I822G623H724H725F526I827F528G629";
 constexpr int compassOffsets[8][2]={{20,12},{18,8},{13,5},{8,8},{6,12},{8,18},{13,19},{20,18}};
 }
+std::string_view zoneCode(unsigned zone)
+{
+    return zone<levelCount ? zones.substr(zone*4,4) : std::string_view{};
+}
 Resources load(const std::filesystem::path& directory)
 {
     Resources r;
@@ -89,7 +93,7 @@ bool Renderer::draw(std::vector<std::uint32_t>& pixels, const State& state,bool 
     image(pixels,resources_.compass[p->direction+1],
           8+compassOffsets[p->direction][0],16+compassOffsets[p->direction][1]);
     interface_font::draw(pixels,resources_.font,colors_[102],
-                         "ZONE "+std::string(zones.substr(state.zone*4,4)),6,52);
+                         "ZONE "+std::string(zoneCode(state.zone)),6,52);
     return true;
 }
 }

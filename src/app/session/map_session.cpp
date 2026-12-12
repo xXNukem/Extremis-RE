@@ -26,7 +26,7 @@ bool Session::handleEvent(const SDL_Event& e, std::uint32_t windowId, const Came
     if ((e.type!=SDL_EVENT_KEY_DOWN && e.type!=SDL_EVENT_KEY_UP) || e.key.windowID!=windowId) return false;
     const auto key=e.key.scancode;
     if (key<=SDL_SCANCODE_UNKNOWN || key>=SDL_SCANCODE_COUNT) return blocksSimulation();
-    const bool opening=key==SDL_SCANCODE_M || key==SDL_SCANCODE_SEMICOLON;
+    const bool opening=key==SDL_SCANCODE_TAB || key==SDL_SCANCODE_SEMICOLON;
     if (e.type==SDL_EVENT_KEY_UP) { keys_.update(key,false,false); return blocksSimulation() || opening; }
     const bool held=keys_[key];
     keys_.update(key,true,e.key.repeat);

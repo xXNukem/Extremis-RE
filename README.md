@@ -60,6 +60,13 @@ The project has now entered its **public testing phase**. Community feedback wil
 
 Future development will also explore **gameplay improvements**, including more advanced enemy AI and many other potential enhancements. These features are not yet defined or scheduled and will be planned separately from beta bug fixes.
 
+### New in v0.2.0-beta.4
+
+- **Adjustable field of view (60°–120°):** configurable from the video menu, with 70° as the original reference, including ultrawide and CPU/GPU support.
+- **Optional multiple weapon slots:** six selectable weapons with independent ammunition and DOS continuation-code loadout compatibility.
+- **Optional enhanced map:** full-level geometry, directional player arrow, elevators, lockers and terminals, localized collision-aware markers and full legends in the original font.
+- **Quality-of-life controls:** Tab opens the map; F8 opens the Debug menu in Debug builds. FOV menu controls have been unified.
+
 ### New in v0.2.0
 
 - **Hardware-accelerated rendering:** Vortex GPU, powered by SDL3 GPU, with Metal, Direct3D 12 and Vulkan backends.
@@ -75,7 +82,7 @@ Enhanced gore is disabled by default to preserve the original experience. Both r
 
 Metal has been validated natively on macOS. Native Direct3D 12 testing identified storage buffer and window presentation incompatibilities addressed in beta.2 and beta.3.
 
-The current public release is [v0.2.0-beta.3](https://github.com/xXNukem/Extremis-RE/releases/tag/v0.2.0-beta.3). Extended gameplay and cross-platform validation remain ongoing.
+The current public release is [v0.2.0-beta.4](https://github.com/xXNukem/Extremis-RE/releases/tag/v0.2.0-beta.4). Extended gameplay and cross-platform validation remain ongoing.
 
 ### Feature status
 
@@ -212,6 +219,10 @@ The [technical field guide](docs/README.md) describes the file formats, implemen
 | Known differences | [Technical limitations](docs/reference/known-differences.md) |
 
 Development uses Ghidra, AI-assisted tools, handwritten C++ code, original DOS data, automated tests and manual gameplay checks.
+
+### AI assistance disclosure
+
+AI has been used to assist with reverse engineering and to optimize the generation of technical documentation.
 
 ## Credits and rights
 

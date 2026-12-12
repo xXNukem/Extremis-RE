@@ -18,7 +18,9 @@ In level 1, the identified panel is at **sector 1, wall 6**, a `0x3606` type sur
 
 The map's block condition uses the original sector-connection traversal, not a line-of-sight ray. So that alien can be behind you and still ruin your cartographic plans.
 
-[`original_map.cpp`](../../src/extremis/ui/original_map.cpp) renders the original maps and marker. In the port, **M** is a convenient map key and the physical original map scancode is also accepted. The developer-only TAB menu is a separate feature in Debug builds.
+[`original_map.cpp`](../../src/extremis/ui/original_map.cpp) renders the original maps and marker. In the port, **Tab** toggles the original map and the physical original map scancode is also accepted. The developer-only menu uses **F8** in Debug builds.
+
+**Optional enhanced map (MAP-ENH-001).** Options → Gameplay → Enhanced Map is off by default. When on, the same Tab-driven modal session displays a complete top-down projection of every sector's walls and walkable polygon boundaries, with a bright directional player arrow. Green phosphor-style ink and the original 3×8 interface font give it the period monitor appearance. Access permissions, the map's frozen position, pause logic and close controls remain unchanged. The original sprite map is preserved without modification when the option is off. MAP-ENH-002 now draws six distinct interactive landmark classes from all GAME.LAB panel wall families, including elevators, weapon lockers, supply lockers, terminals, card/code readers and security panels, with a legend in the original 3×8 font. It uses the original DOS zone code in the header. The optional enhanced map is presented as an independent full 320×200 modal frame, avoiding the helmet-mask corners on both CPU and GPU; the original map uses its prior presentation path when enhanced mode is off.
 
 ## Modals have their own world rules
 

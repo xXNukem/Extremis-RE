@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 #include "extremis/render/first_person/presentation/first_person_view.h"
+#include "extremis/ui/enhanced_map.h"
 #include "extremis/gameplay/enemies/gore_palette.h"
 #ifdef EXTREMIS_DEBUG_MENU
 #include "platform/sdl/video/frame_profiler.h" // VORTEX_DEBUG_PROFILER_V1
@@ -79,7 +80,7 @@ struct ShotCapture {
 
 bool drawFlatView(SDL_Renderer* renderer, const game_lab::Level& level, const Camera& camera,
                   const std::vector<doors::Door>* doors, StaticRayGrid* grid,
-                  profiling::FrameProfiler* profiler)
+                   profiling::FrameProfiler* profiler, double horizontalFov)
 {
     int width = 0, height = 0;
     if (!SDL_GetRenderOutputSize(renderer, &width, &height)) {
@@ -90,7 +91,7 @@ bool drawFlatView(SDL_Renderer* renderer, const game_lab::Level& level, const Ca
     }
     const auto timing = renderTiming(profiler);
     const auto scene = prepareProfiledScene(level, camera, doors, timing);
-    const auto projection = cpu::standardProjection(width,height,camera.angle,camera.viewHeight(),fov).columns;
+    const auto projection = cpu::standardProjection(width,height,camera.angle,camera.viewHeight(),horizontalFov).columns;
     return vortex::presentation::drawFlatView(renderer,
         {camera.renderPose(),projection,wallHeight,projection.focal,scene,grid ? &grid->index : nullptr},
         0x141720ff,0x2d2722ff,[](const WallHit& hit) { return wallBaseColor(hit.type); },timing);
@@ -101,7 +102,7 @@ bool drawFlatView(SDL_Renderer* renderer, const game_lab::Level& level, const Ca
 bool drawFirstPerson(SDL_Renderer* renderer, const game_lab::Level& level,
                      const Camera& camera, const std::vector<doors::Door>* doors)
 {
-    return drawFlatView(renderer, level, camera, doors, nullptr, nullptr);
+    return drawFlatView(renderer, level, camera, doors, nullptr, nullptr, fov);
 }
 
 FirstPersonRenderer::FirstPersonRenderer(SDL_Renderer* renderer,
@@ -181,9 +182,11 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
                      const std::vector<vortex::effects::Decal>* enhancedDecals,
                                const vortex::effects::ParticleVisuals* particleVisuals)
 {
+    const bool enhancedMap=enhancedMapPreference_ && *enhancedMapPreference_;
     auto* grid = rayGrid_ && rayGrid_->matches(level) ? rayGrid_.get() : nullptr;
+    const double horizontalFov=video_.preferences.fovDegrees*vortex::math::pi/180.0;
     if (!provisionalTexture && !materials && !planes && !spriteScene && !projectileScene && !hudRenderer) {
-        return drawFlatView(renderer_, level, camera, doors, grid, profiler_);
+        return drawFlatView(renderer_, level, camera, doors, grid, profiler_, horizontalFov);
     }
     if (provisionalTexture && !vortex::validTexture(*provisionalTexture)) {
         return SDL_SetError("Invalid wall texture dimensions or pixel count");
@@ -196,6 +199,19 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
         return true;
     }
     const int outputWidth = width, outputHeight = height;
+    // Enhanced map is a complete modal 320x200 screen, not HUD ink. Present it
+    // through the existing full-frame SDL path (used by pickup cinematics) so
+    // neither CPU's helmet margins nor GPU's overlay shader can clip corners.
+    if (enhancedMap && hudRenderer && map && mapState) {
+        if (!pickupTexture_) pickupTexture_=platform::sdl::createFrameTexture(renderer_,hud::width,hud::height);
+        if (!pickupTexture_) return false;
+        composed_.resize(hud::width*hud::height);
+        if (!enhanced_map::Renderer{}.draw(composed_,level,*mapState,map->interfaceFont()))
+            return SDL_SetError("Invalid enhanced map framebuffer");
+        residentFrame_=frameReady_=showingMap_=false;
+        return platform::sdl::queueFrameTexture(renderer_,pickupTexture_.get(),composed_.data(),
+                                                hud::width,outputWidth,outputHeight,4.f/3.f);
+    }
     if (hudRenderer && interactionRenderer && interactionState &&
         interaction::isPickupMovie(interactionState->phase)) {
         // A_ARME replaces the entire DOS canvas, including the HUD rows.
@@ -243,7 +259,7 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
     showingMap_=false;
     const auto timing = renderTiming(profiler_);
     const auto scene = prepareProfiledScene(level, camera, doors, timing);
-    const auto projection = cpu::standardProjection(width,height,camera.angle,camera.viewHeight(),fov,
+    const auto projection = cpu::standardProjection(width,height,camera.angle,camera.viewHeight(),horizontalFov,
         hudRenderer ? projectionReferenceWidth : 0,projectionReferenceWidth);
     const cpu::View view{camera.renderPose(), projection.columns, wallHeight, projection.planeAndSpriteFocal,
                          scene, grid ? &grid->index : nullptr};

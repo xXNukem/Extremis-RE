@@ -47,6 +47,28 @@ Supplies and weapons are taken through the original panel/inventory flow; a weap
 
 We also still need to compare the **visible shot origin** to the original weapon's muzzle and the on-screen crosshair. A projectile that hits correctly but appears to fly out of the screen centre can still feel plainly wrong.
 
+## Optional multiple-weapon slots (MWS-001)
+
+**Options → Gameplay → Enable Multiple Weapon Slots** defaults to Off and leaves
+all original single-weapon exchanges unchanged. When enabled, weapon descriptors
+0–5 occupy slots **1–6** on the keyboard (numeric row or keypad). Ammunition is
+tracked independently for each owned weapon; a zero-ammo weapon remains owned.
+Picking up a new type equips it and empties its locker; picking up an already
+owned type replaces that slot's ammunition and deposits its previous copy in
+the same locker. Other slots remain untouched. Existing projectiles continue
+using their launching weapon's descriptor.
+
+The preference persists in `settings.ini` and applies when resuming from the
+menu, between levels, and on new games. Turning it Off suspends access to other
+slots without deleting them. A subsequent **classic** weapon exchange drops the
+previous hidden arsenal (preventing duplication); re-enabling then keeps only
+the newly equipped gun. Original continuation codes remain unchanged. When the option is ON at the
+moment a code is loaded, its specified weapon keeps its original ammunition,
+while every lower weapon index gets 150 rounds (e.g. template weapon 3 gives
+weapon 1 and 2 with 150 each). Higher weapon types are not granted. When OFF,
+only the code's original weapon is restored. Starting a new game does not
+seed an arsenal; the game has no on-disk saved-inventory format in this version.
+
 ## Where to look
 
 [`weapon_fire.h`](../../include/extremis/gameplay/player/weapon_fire.h) is the compact descriptor catalogue; [`weapon_fire.cpp`](../../src/extremis/gameplay/player/weapon_fire.cpp) advances shots; [`player_inventory.h`](../../include/extremis/gameplay/player/player_inventory.h) owns the equipped weapon and ammunition; [`enemy_system.cpp`](../../src/extremis/gameplay/enemies/enemy_system.cpp) handles enemy damage and reaction. The original bank graphics are read at runtime — they are not distributed here.

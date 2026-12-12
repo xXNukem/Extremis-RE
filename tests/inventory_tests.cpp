@@ -110,6 +110,105 @@ bool canCollect(Camera camera, const collision::World& extra = {})
     return world.collect(camera,true,inventory,extra).transfer == player::Transfer::Taken;
 }
 
+void multipleWeaponSlots()
+{
+    using player::Transfer;
+    player::Inventory inventory;
+    check(!inventory.multipleWeaponSlots() && !inventory.selectWeapon(1),
+          "Classic mode must not allow weapon hotkeys");
+    inventory.setMultipleWeaponSlots(true);
+    check(inventory.weaponSlotAmmunition(0)==500 && inventory.weaponSlotAmmunition(1)==-1 &&
+          inventory.weaponSlotAmmunition(6)==-1 && !inventory.selectWeapon(6),
+          "Initial ownership or slot bounds incorrect");
+    std::uint16_t gun1=0x1064;
+    check(inventory.exchangeWeapon(gun1)==Transfer::Taken && gun1==0xffff &&
+          inventory.weapon()==1 && inventory.ammunition()==100 && inventory.weaponSlotAmmunition(0)==500,
+          "First pickup must preserve the starter gun and empty the cabinet");
+    std::uint16_t gun2=0x2032;
+    check(inventory.exchangeWeapon(gun2)==Transfer::Taken && gun2==0xffff &&
+          inventory.weapon()==2 && inventory.ammunition()==50 && inventory.weaponSlotAmmunition(1)==100,
+          "Different weapon must occupy its own slot without losing the previous one");
+    check(inventory.selectWeapon(0) && inventory.consumeShot() && inventory.ammunition()==499 &&
+          inventory.weaponSlotAmmunition(0)==499 && inventory.selectWeapon(1) && inventory.ammunition()==100,
+          "Changing weapon duplicated or lost the active ammunition");
+    std::uint16_t replacement=0x10c8;
+    check(inventory.exchangeWeapon(replacement)==Transfer::Exchanged && replacement==0x1064 &&
+          inventory.weapon()==1 && inventory.ammunition()==200 && inventory.weaponSlotAmmunition(2)==50,
+          "Replacing a matching gun must leave its old ammunition in the cabinet");
+    inventory.setMultipleWeaponSlots(false);
+    check(!inventory.selectWeapon(0) && inventory.ammunition()==200,
+          "Disabling slots must retain the currently equipped gun");
+    inventory.setMultipleWeaponSlots(true);
+    check(inventory.selectWeapon(0) && inventory.ammunition()==499 && inventory.selectWeapon(2) &&
+          inventory.ammunition()==50,
+          "Toggling the option without a classic exchange lost stored slots");
+    inventory.setMultipleWeaponSlots(false);
+    std::uint16_t classic=0x3000;
+    check(inventory.exchangeWeapon(classic)==Transfer::Exchanged && classic==0x2032 &&
+          inventory.weapon()==3 && inventory.ammunition()==0,
+          "Classic exchange no longer replaces the equipped weapon");
+    inventory.setMultipleWeaponSlots(true);
+    check(!inventory.selectWeapon(0) && !inventory.selectWeapon(1) && !inventory.selectWeapon(2) &&
+          inventory.weaponSlotAmmunition(0)==-1 && inventory.weaponSlotAmmunition(3)==0 &&
+          !inventory.consumeShot(),
+          "Classic exchange resurrected previously discarded weapons or fired an empty gun");
+    std::uint16_t invalid=0x7001;
+    check(inventory.exchangeWeapon(invalid)==Transfer::Unsupported && invalid==0x7001,
+          "Multi-slot inventory accepted an unsupported weapon");
+    const player::Inventory::Loadout checkpoint{{0,1,-1},{100,-1},-1,-1,-1,5,333};
+    inventory.startWith(checkpoint);
+    check(inventory.multipleWeaponSlots() && inventory.weapon()==5 && inventory.ammunition()==333 &&
+          inventory.weaponSlotAmmunition(5)==333 && inventory.weaponSlotAmmunition(3)==-1,
+          "Continuation start did not reset the multi-slot arsenal");
+    inventory.populatePreviousWeaponSlots();
+    check(inventory.weapon()==5 && inventory.ammunition()==333 &&
+          inventory.weaponSlotAmmunition(5)==333 &&
+          inventory.weaponSlotAmmunition(0)==150 && inventory.weaponSlotAmmunition(1)==150 &&
+          inventory.weaponSlotAmmunition(2)==150 && inventory.weaponSlotAmmunition(3)==150 &&
+          inventory.weaponSlotAmmunition(4)==150,
+          "DOS continuation did not seed all earlier weapons with 150 rounds");
+    check(inventory.selectWeapon(0) && inventory.ammunition()==150 &&
+          inventory.selectWeapon(5) && inventory.ammunition()==333,
+          "Template weapon switching lost the original equipped gun/ammo");
+    auto level=fixture();
+    level.sectors[0].walls[0].type=0x3105;
+    level.sectors[0].walls[0].extra=0x2140;
+    items::World world(level);
+    check(world.take(0,inventory)==Transfer::Exchanged && world.panels()[0].contents==0x2096 &&
+          inventory.weapon()==2 && inventory.ammunition()==320 && inventory.weaponSlotAmmunition(5)==333,
+          "A prefilled weapon slot must exchange its 150-round copy with the locker");
+    world.storePanelContents(level);
+    items::World revisited(level);
+    check(revisited.take(0,inventory)==Transfer::Exchanged && revisited.panels()[0].contents==0x2140 &&
+          inventory.ammunition()==150,
+          "Revisiting a level must preserve the previous weapon and its ammunition");
+    inventory.setMultipleWeaponSlots(false);
+    inventory.startWith(checkpoint);
+    inventory.populatePreviousWeaponSlots();
+    check(inventory.weapon()==5 && inventory.ammunition()==333 &&
+          inventory.weaponSlotAmmunition(5)==333 && inventory.weaponSlotAmmunition(4)==-1,
+          "Classic continuation must not grant extra weapons");
+    inventory.setMultipleWeaponSlots(true);
+    check(inventory.weaponSlotAmmunition(4)==-1,
+          "Enabling multi-slots after loading must not invent weapons retroactively");
+    inventory.startWith(checkpoint);
+    inventory.populatePreviousWeaponSlots();
+    check(inventory.weaponSlotAmmunition(4)==150,
+          "Re-loading a continuation with the option ON must seed previous weapons");
+    const player::Inventory::Loadout third{{0,1,-1},{100,-1},-1,-1,-1,2,490};
+    inventory.startWith(third);
+    inventory.populatePreviousWeaponSlots();
+    check(inventory.weapon()==2 && inventory.ammunition()==490 &&
+          inventory.weaponSlotAmmunition(0)==150 && inventory.weaponSlotAmmunition(1)==150 &&
+          inventory.weaponSlotAmmunition(2)==490 && inventory.weaponSlotAmmunition(3)==-1,
+          "Third-weapon template must seed exactly the first two guns");
+    const player::Inventory::Loadout first{{0,1,-1},{100,-1},-1,-1,-1,0,500};
+    inventory.startWith(first);
+    inventory.populatePreviousWeaponSlots();
+    check(inventory.weaponSlotAmmunition(0)==500 && inventory.weaponSlotAmmunition(1)==-1,
+          "First-weapon template must not add later weapons");
+}
+
 void reachAndPersistence()
 {
     auto batteryLevel=fixture(); batteryLevel.sectors[0].walls[0].extra=900;
@@ -201,7 +300,7 @@ void originals(const std::filesystem::path& path)
 int main(int argc, char* argv[])
 {
     try {
-        cardsAndWeapon(); injectors(); oxygen(); reachAndPersistence();
+        cardsAndWeapon(); multipleWeaponSlots(); injectors(); oxygen(); reachAndPersistence();
         if (argc == 2) originals(argv[1]);
         std::cout << "Original panel items, fixed inventory, recovery, access and persistence passed.\n";
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }

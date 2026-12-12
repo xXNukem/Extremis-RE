@@ -119,7 +119,7 @@ bool AppSession::loadInitialLevel(const LaunchOptions& options)
                       << "Sectors: " << level.sectors.size() << " | Walls: " << walls
                       << " | Entities A: " << entities << '\n'
                       << "Polygons B: " << polygons << " | Connections: " << connections << '\n'
-                      << "M / physical semicolon: toggle original map after plan transfer; Space: close map.\n"
+                      << "TAB / physical semicolon: toggle original map after plan transfer; Space: close map.\n"
                       << "Left/Right: rotate in 3D.\n"
                       << "WASD: move/navigate; Shift: run; mouse: look; left button: fire equipped weapon.\n"
                       << "E: interact/confirm; I: toggle inventory; Z: heal; X: oxygen; Escape: port menu; Backspace: close interface.\n"

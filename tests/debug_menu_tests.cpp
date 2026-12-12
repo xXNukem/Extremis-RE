@@ -16,7 +16,9 @@ struct DebugMenuChecks {
         require(zones.size()==30 && weapons.size()==6);
         player::Inventory inventory;
         auto key=[&](SDL_Scancode code) { SDL_Event e{}; e.type=SDL_EVENT_KEY_DOWN; e.key.scancode=code; menu.event(e,inventory,menu.zone_==999?0:menu.zone_); };
-        key(SDL_SCANCODE_TAB); require(menu.open());
+        key(SDL_SCANCODE_TAB); require(!menu.open()); // Tab belongs to the map.
+        key(SDL_SCANCODE_F8); require(menu.open());
+        key(SDL_SCANCODE_TAB); require(menu.open()); // Tab does not close Debug.
         for(unsigned i=0;i<menu.entries_[0].size();++i) {
             menu.row_=i; key(SDL_SCANCODE_RETURN);
             auto travel=menu.takeTravel(); require(travel.has_value() && !travel->elevator);
@@ -43,7 +45,7 @@ struct DebugMenuChecks {
         auto* renderer=SDL_CreateSoftwareRenderer(surface); require(renderer);
         for(unsigned c=0;c<6;++c) { menu.category_=c; menu.row_=0; require(menu.draw(renderer,0)); }
         SDL_DestroyRenderer(renderer); SDL_DestroySurface(surface); SDL_Quit();
-        key(SDL_SCANCODE_TAB); require(!menu.open());
+        key(SDL_SCANCODE_F8); require(!menu.open());
         std::cout<<"30 levels, "<<menu.entries_[0].size()<<" arrivals, 6 weapons, "<<codes<<" code rows, "<<pending<<" pending; replacement and six category rendering OK\n";
     }
 };

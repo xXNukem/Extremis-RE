@@ -17,6 +17,8 @@ struct UserSettings {
     bool classicControls = false;
     UserLanguage language = UserLanguage::English;
     bool ignoreLockerCodes = false;
+    bool enableMultipleWeaponSlots = false;
+    bool enhancedMap = false;
 
     platform::sdl::RenderBackend backend=platform::sdl::RenderBackend::Automatic;
 

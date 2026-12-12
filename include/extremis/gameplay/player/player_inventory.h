@@ -21,6 +21,11 @@ public:
     void startWith(const Loadout& loadout);
     Transfer takeSupply(std::uint16_t& contents, bool exchangeChargedBattery = false);
     Transfer exchangeWeapon(std::uint16_t& panelContents);
+    void setMultipleWeaponSlots(bool enabled);
+    bool multipleWeaponSlots() const;
+    bool selectWeapon(unsigned index);
+    void populatePreviousWeaponSlots(int ammunition = 150); // DOS continuation templates only.
+    int weaponSlotAmmunition(unsigned index) const; // -1 when not owned.
     Transfer replaceCard(std::uint16_t& panelContents, unsigned slot);
     bool useInjector(Vitals& vitals);
     bool useInjector(Vitals& vitals, unsigned slot);
@@ -50,5 +55,7 @@ private:
     BatteryMode batteryMode_ = BatteryMode::Off;
     unsigned weapon_ = 0;
     int ammunition_ = 500; // Original new-game template.
+    bool multipleWeaponSlots_ = false;
+    std::array<int,6> weaponAmmo_{500,-1,-1,-1,-1,-1}; // -1 = no weapon; 0 = empty.
 };
 } // namespace player

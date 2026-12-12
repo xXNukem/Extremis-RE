@@ -94,6 +94,45 @@ void testTextureSampling(double height)
     }
 }
 
+void testAdjustableFov()
+{
+    // Rendering must consume the live preference without touching Vortex or the camera pose.
+    game_lab::Level level{};
+    game_lab::Sector sector{};
+    sector.vertices={{100,0},{100,100}};
+    sector.walls={{0,1,0,0}};
+    level.sectors.push_back(sector);
+    wall_textures::Texture texture{60,74,{}};
+    for(int y=0;y<74;++y) for(int x=0;x<60;++x)
+        texture.pixels.push_back({std::uint8_t(x*4),std::uint8_t(x*2),17});
+    std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)> surface(
+        SDL_CreateSurface(320,150,SDL_PIXELFORMAT_RGBA32),SDL_DestroySurface);
+    check(bool(surface),"FOV test surface failed");
+    std::unique_ptr<SDL_Renderer,decltype(&SDL_DestroyRenderer)> renderer(
+        SDL_CreateSoftwareRenderer(surface.get()),SDL_DestroyRenderer);
+    check(bool(renderer),"FOV software renderer failed");
+    VideoRenderSettings video;
+    FirstPersonRenderer view(renderer.get(),&video);
+    const Camera camera{50,50,0};
+    const auto sample=[&](unsigned degrees) {
+        video.preferences.fovDegrees=degrees;
+        check(view.draw(level,camera,&texture) && SDL_RenderPresent(renderer.get()),
+              "FOV test rendering failed");
+        Uint8 r=0,g=0,b=0,a=0;
+        check(SDL_ReadSurfacePixel(surface.get(),80,75,&r,&g,&b,&a) && a==255,
+              "FOV test sample failed");
+        return r;
+    };
+    const auto classic=sample(70);
+    check(classic!=sample(120),"FOV adjustment did not affect the world projection");
+    check(classic==sample(70),"Original FOV was not restored exactly");
+    const auto original=vortex::first_person::standardProjection(320,150,0,Camera::eyeHeight,Camera::horizontalFov,320,320);
+    const auto wide=vortex::first_person::standardProjection(560,150,0,Camera::eyeHeight,Camera::horizontalFov,320,320);
+    check(std::abs(wide.columns.plane/original.columns.plane-560.0/320.0)<1e-12 &&
+          std::abs(wide.planeAndSpriteFocal-original.planeAndSpriteFocal)<1e-12,
+          "Ultrawide expanded view or sprite focal changed");
+}
+
 void testWallMaterials()
 {
     check(wallTextureColumnCount(0x2003, 60) == 30 &&
@@ -192,6 +231,7 @@ int main()
     try {
         testTextureSampling(165);
         testTextureSampling(100);
+        testAdjustableFov();
         testWallMaterials();
         testSharedDiagonal();
         game_lab::Level level{};

@@ -82,7 +82,7 @@ void testMapOwnsQueuedActions()
     DoorControl control(walls,doors,level);
     original_map::Session map; map.beginFrame(0);
     // Synthetic permission fixture: real transfer authorization has separate integration tests.
-    for (const auto code:{SDL_SCANCODE_M,SDL_SCANCODE_E,SDL_SCANCODE_I,SDL_SCANCODE_Z,
+    for (const auto code:{SDL_SCANCODE_TAB,SDL_SCANCODE_E,SDL_SCANCODE_I,SDL_SCANCODE_Z,
                          SDL_SCANCODE_SPACE,SDL_SCANCODE_E}) {
         auto event=keyEvent(SDL_EVENT_KEY_DOWN,code);
         if (!map.handleEvent(event,31,&camera,!items.busy(),true,false,true,player))
@@ -95,8 +95,8 @@ void testMapOwnsQueuedActions()
     check(!items.modal() && level.connectionStates[7]==0,"Map left pending gameplay actions");
     // A pending inventory request must win over a later map-open key in the same pump.
     items.handleEvent(keyEvent(SDL_EVENT_KEY_DOWN,SDL_SCANCODE_I),31);
-    map.handleEvent(keyEvent(SDL_EVENT_KEY_UP,SDL_SCANCODE_M),31,&camera,false,true,false,true,player);
-    map.handleEvent(keyEvent(SDL_EVENT_KEY_DOWN,SDL_SCANCODE_M),31,&camera,!items.busy(),true,false,true,player);
+    map.handleEvent(keyEvent(SDL_EVENT_KEY_UP,SDL_SCANCODE_TAB),31,&camera,false,true,false,true,player);
+    map.handleEvent(keyEvent(SDL_EVENT_KEY_DOWN,SDL_SCANCODE_TAB),31,&camera,!items.busy(),true,false,true,player);
     items.update(&camera,true,walls,player,audio,&control);
     check(items.modal() && !map.modal(),"Map opened over pending inventory");
 }
@@ -159,18 +159,18 @@ void testPlayerDeviceTransitions()
         trigger = input.takeFireTrigger();
         check(trigger.held && trigger.pressed, "Fresh click after recapture did not arm firing");
 
-        auto tab = keyEvent(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_TAB);
-        tab.key.windowID = mouse.button.windowID;
-        tab.key.key = SDLK_TAB;
-        input.handleEvent(tab, true);
-        input.handleEvent(tab, true);
-        check(input.fireReady(), "TAB invalidated readiness before the update");
-        check(input.update(&camera, true, tick, true), "Update after TAB failed");
+        auto debugKey = keyEvent(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_F8);
+        debugKey.key.windowID = mouse.button.windowID;
+        debugKey.key.key = SDLK_F8;
+        input.handleEvent(debugKey, true);
+        input.handleEvent(debugKey, true);
+        check(input.fireReady(), "F8 invalidated readiness before the update");
+        check(input.update(&camera, true, tick, true), "Update after F8 failed");
 #ifdef EXTREMIS_DEBUG_MENU
-        check(!input.fireReady(), "Same-pump Debug TABs did not force the capture guard");
-        check(input.update(&camera, true, tick, true) && input.fireReady(), "Debug TAB left input blocked");
+        check(!input.fireReady(), "Same-pump Debug F8 events did not force the capture guard");
+        check(input.update(&camera, true, tick, true) && input.fireReady(), "Debug F8 left input blocked");
 #else
-        check(input.fireReady(), "Release TAB unexpectedly reset capture");
+        check(input.fireReady(), "Release F8 unexpectedly reset capture");
 #endif
         replacement.reset(SDL_CreateWindow("Replacement input test",64,64,0));
         check(bool(replacement), "Cannot create replacement input window");

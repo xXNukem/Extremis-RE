@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <string_view>
 #include <vector>
 #include "extremis/gameplay/player/camera.h"
 #include "extremis/resources/spr_format.h"
@@ -17,6 +18,8 @@ struct Resources {
     std::array<wall_textures::Rgb,256> palette{};
 };
 Resources load(const std::filesystem::path& directory);
+// Return the exact 4-character zone code from the original DOS map table.
+std::string_view zoneCode(unsigned zone);
 struct Placement { int x, y, markerX, markerY; unsigned direction; };
 std::optional<Placement> placement(int width, int height, const Camera& camera);
 struct State { unsigned zone=0; Camera camera; bool markerVisible=false; };
@@ -27,6 +30,7 @@ public:
     bool draw(std::vector<std::uint32_t>& pixels, const State& state,bool preserveWorld=false) const;
     std::uint32_t backdropColor(unsigned sum) const { return colors_[std::min(254u,255u-sum/6)]; }
     const std::vector<std::uint32_t>& backdropPalette() const { return backdrop_; }
+    const std::vector<std::uint8_t>& interfaceFont() const { return resources_.font; }
 private:
     std::vector<std::uint32_t> backdrop_;
     Resources resources_;

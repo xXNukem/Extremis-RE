@@ -57,6 +57,8 @@ UserSettings loadUserSettings(const std::filesystem::path& path,
         if (parsed.ec != std::errc{} || parsed.ptr != end) continue;
 
         if (key == "aspect" && value <= 3) video.aspectChoice = value;
+        else if (key == "fov" && value >= VideoPreferences::minFov &&
+                 value <= VideoPreferences::maxFov && value % VideoPreferences::fovStep == 0) video.fovDegrees = value;
         else if (key=="render_backend" && value<=unsigned(platform::sdl::RenderBackend::GPU))
             settings.backend=static_cast<platform::sdl::RenderBackend>(value);
         else if (key == "resolution" && value <= maxDosResolutionScale) {
@@ -71,6 +73,8 @@ UserSettings loadUserSettings(const std::filesystem::path& path,
         else if (key == "master_volume" && value <= 100) settings.masterVolume = value;
         else if (key == "classic_controls" && value <= 1) settings.classicControls = value != 0;
         else if (key == "ignore_locker_codes" && value <= 1) settings.ignoreLockerCodes = value != 0;
+        else if (key == "enable_multiple_weapon_slots" && value <= 1) settings.enableMultipleWeaponSlots = value != 0;
+        else if (key == "enhanced_map" && value <= 1) settings.enhancedMap = value != 0;
         else if (key == "language" && value <= unsigned(UserLanguage::Spanish))
             settings.language = static_cast<UserLanguage>(value);
     }
@@ -91,6 +95,7 @@ bool saveUserSettings(const std::filesystem::path& path, const UserSettings& set
     const auto& mode = settings.render.mode;
     std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
     output << "aspect=" << video.aspectChoice << '\n'
+           << "fov=" << video.fovDegrees << '\n'
            << "render_backend=" << unsigned(settings.backend) << '\n'
            << "resolution=" << (mode.nativeMax ? 0 : mode.renderScale) << '\n'
            << "fisheye=" << video.fisheyeEnabled << '\n'
@@ -101,6 +106,8 @@ bool saveUserSettings(const std::filesystem::path& path, const UserSettings& set
            << "master_volume=" << settings.masterVolume << '\n'
            << "classic_controls=" << settings.classicControls << '\n'
            << "ignore_locker_codes=" << settings.ignoreLockerCodes << '\n'
+           << "enable_multiple_weapon_slots=" << settings.enableMultipleWeaponSlots << '\n'
+           << "enhanced_map=" << settings.enhancedMap << '\n'
            << "language=" << unsigned(settings.language) << '\n';
     output.close();
     std::error_code error;

@@ -13,6 +13,8 @@ void Inventory::startWith(const Loadout& loadout)
     battery_ = loadout.battery;
     weapon_ = loadout.weapon;
     ammunition_ = loadout.ammunition;
+    weaponAmmo_.fill(-1);
+    if (weapon_<weaponAmmo_.size()) weaponAmmo_[weapon_] = ammunition_;
     batteryMode_ = BatteryMode::Off;
 }
 
@@ -80,10 +82,58 @@ Transfer Inventory::exchangeWeapon(std::uint16_t& contents)
     const unsigned next = contents >> 12;
     if (next > 5) return Transfer::Unsupported;
     const unsigned ammunition = contents & 0xfff;
-    contents = std::uint16_t((weapon_<<12) | unsigned(ammunition_));
+    if (!multipleWeaponSlots_) {
+        // Exact original exchange: the previous equipped gun returns to the cabinet.
+        contents = std::uint16_t((weapon_<<12) | unsigned(ammunition_));
+        weapon_ = next;
+        ammunition_ = int(ammunition);
+        // Classic exchanges invalidate any dormant arsenal to prevent duplication.
+        weaponAmmo_.fill(-1);
+        weaponAmmo_[weapon_] = ammunition_;
+        return Transfer::Exchanged;
+    }
+    weaponAmmo_[weapon_] = ammunition_;
+    const int previous = weaponAmmo_[next];
+    // Same weapon family: replace only its own slot, leaving that gun in the cabinet.
+    // First pickup: the cabinet becomes empty, other weapon slots are untouched.
+    contents = previous<0 ? 0xffff : std::uint16_t((next<<12) | unsigned(previous));
+    weaponAmmo_[next] = int(ammunition);
     weapon_ = next;
     ammunition_ = int(ammunition);
-    return Transfer::Exchanged;
+    return previous<0 ? Transfer::Taken : Transfer::Exchanged;
+}
+
+void Inventory::setMultipleWeaponSlots(bool enabled)
+{
+    if (multipleWeaponSlots_==enabled) return;
+    if (weapon_<weaponAmmo_.size()) weaponAmmo_[weapon_] = ammunition_;
+    multipleWeaponSlots_ = enabled;
+}
+
+bool Inventory::multipleWeaponSlots() const { return multipleWeaponSlots_; }
+
+bool Inventory::selectWeapon(unsigned index)
+{
+    if (!multipleWeaponSlots_ || index>=weaponAmmo_.size() || index==weapon_ || weaponAmmo_[index]<0)
+        return false;
+    if (weapon_<weaponAmmo_.size()) weaponAmmo_[weapon_] = ammunition_;
+    weapon_ = index;
+    ammunition_ = weaponAmmo_[index];
+    return true;
+}
+
+void Inventory::populatePreviousWeaponSlots(int ammunition)
+{
+    // Only the caller loading a DOS continuation template invokes this.
+    // Do not change the template's current weapon or its original ammunition.
+    if (!multipleWeaponSlots_ || weapon_>=weaponAmmo_.size() || ammunition<0 || ammunition>0xfff) return;
+    for (unsigned slot=0;slot<weapon_;++slot)
+        if (weaponAmmo_[slot]<0) weaponAmmo_[slot]=ammunition;
+}
+
+int Inventory::weaponSlotAmmunition(unsigned index) const
+{
+    return index<weaponAmmo_.size() ? weaponAmmo_[index] : -1;
 }
 
 bool Inventory::useInjector(Vitals& vitals)
@@ -112,7 +162,9 @@ int Inventory::ammunition() const { return ammunition_; }
 bool Inventory::consumeShot()
 {
     if (weapon_>=6 || ammunition_<=0) return false;
-    --ammunition_; return true;
+    --ammunition_;
+    weaponAmmo_[weapon_] = ammunition_;
+    return true;
 }
 } // namespace player
 

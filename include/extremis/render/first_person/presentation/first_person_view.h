@@ -49,6 +49,8 @@ public:
                                  platform::sdl::video_profiling::FrameProfiler* profiler = nullptr);
     ~FirstPersonRenderer();
     void enableRenderWorkers();
+    // Borrow the live Gameplay preference, just as this renderer borrows video settings.
+    void setEnhancedMapPreference(const bool* enabled) { enhancedMapPreference_=enabled; }
     // Call when replacing the active level or its static geometry.
     void clearSurfacePaint();
     void setRaycastLevel(const game_lab::Level& level);
@@ -80,6 +82,7 @@ private:
 
     SDL_Renderer* renderer_;
     const VideoRenderSettings& video_;
+    const bool* enhancedMapPreference_ = nullptr;
     [[maybe_unused]] platform::sdl::video_profiling::FrameProfiler* profiler_;
     std::unique_ptr<extremis::render_detail::StaticRayGrid> rayGrid_;
 #ifdef EXTREMIS_VORTEX_GPU

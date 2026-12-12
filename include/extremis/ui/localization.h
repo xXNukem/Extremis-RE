@@ -5,7 +5,7 @@
 namespace localization {
 enum class Language : unsigned { French=0, English=1, Spanish=2 };
 struct Entry { std::string_view id,en,es,fr; };
-inline constexpr std::array<Entry,126> entries{{
+inline constexpr std::array<Entry,143> entries{{
     {"menu.new_game","NEW GAME","NUEVA PARTIDA","NOUVELLE PARTIE"},
     {"menu.load_game","LOAD GAME","CARGAR PARTIDA","CHARGER UNE PARTIE"},
     {"menu.options","OPTIONS","OPCIONES","OPTIONS"},
@@ -20,9 +20,26 @@ inline constexpr std::array<Entry,126> entries{{
     {"options.language","LANGUAGE","IDIOMA","LANGUE"},
     {"options.gameplay","GAMEPLAY","JUGABILIDAD","JOUABILITÉ"},
     {"options.ignore_locker_codes","IGNORE LOCKER CODES","IGNORAR CÓDIGOS DE TAQUILLAS","IGNORER LES CODES DES CASIERS"},
+    {"options.multiple_weapon_slots","ENABLE MULTIPLE WEAPON SLOTS","HABILITAR VARIAS RANURAS DE ARMAS","ACTIVER PLUSIEURS EMPLACEMENTS D'ARMES"},
+    {"options.enhanced_map","ENHANCED MAP","MAPA MEJORADO","CARTE AMÉLIORÉE"},
+    {"map.enhanced_hint","TAB / SPACE: CLOSE","TAB / ESPACIO: CERRAR","TAB / ESPACE : FERMER"},
+    {"map.name_elevator","ELEVATOR","ASCENSOR","ASCENSEUR"},
+    {"map.name_weapons","WEAPONS","ARMAS","ARMES"},
+    {"map.name_supplies","SUPPLIES","SUMINISTROS","RAVITAILLEMENT"},
+    {"map.name_terminal","TERMINAL","TERMINAL","TERMINAL"},
+    {"map.name_reader","READER","LECTOR","LECTEUR"},
+    {"map.name_security","SECURITY PANEL","PANEL DE SEGURIDAD","PANNEAU DE SÉCURITÉ"},
+    {"map.enhanced_zone","ZONE","ZONA","ZONE"},
+    {"map.marker_elevator","EL","AS","AS"},
+    {"map.marker_weapons","WE","AR","AR"},
+    {"map.marker_supplies","SU","SU","RA"},
+    {"map.marker_terminal","TE","TE","TE"},
+    {"map.marker_reader","RE","LE","LE"},
+    {"map.marker_security","SE","PS","SE"},
     {"options.back","BACK","VOLVER","RETOUR"},
     {"options.aspect_ratio","ASPECT RATIO","RELACIÓN DE ASPECTO","FORMAT D’IMAGE"},
     {"options.resolution","RESOLUTION","RESOLUCIÓN","RÉSOLUTION"},
+    {"options.field_of_view","FIELD OF VIEW","CAMPO DE VISIÓN","CHAMP DE VISION"},
     {"options.renderer","RENDERER","RENDERIZADOR","MOTEUR GRAPHIQUE"},
     {"options.automatic","AUTOMATIC","AUTOMÁTICO","AUTOMATIQUE"},
     {"options.active_renderer","ACTIVE","ACTIVO","ACTIF"},

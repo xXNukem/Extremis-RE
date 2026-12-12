@@ -120,7 +120,7 @@ AppSession::EventBatch AppSession::pollEvents(SDL_Window*& window, SDL_Renderer*
 #endif
         const bool wasMap=mapSession.modal();
         const bool mapKey=event.type==SDL_EVENT_KEY_DOWN &&
-            (event.key.scancode==SDL_SCANCODE_M || event.key.scancode==SDL_SCANCODE_SEMICOLON);
+            (event.key.scancode==SDL_SCANCODE_TAB || event.key.scancode==SDL_SCANCODE_SEMICOLON);
         const bool mapBlocked=mapKey && result.activeEnemies && camera && data &&
             result.activeEnemies->blocksInterface(data->level,*camera,levelDoors);
         const bool mapEvent=mapSession.handleEvent(event,SDL_GetWindowID(window),
@@ -139,6 +139,19 @@ AppSession::EventBatch AppSession::pollEvents(SDL_Window*& window, SDL_Renderer*
         if (modalEvent) continue;
         if ((event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_KEY_UP) &&
             event.key.windowID!=SDL_GetWindowID(window)) continue;
+        // The extra arsenal is a gameplay-only option; modal UI and focus loss block selection.
+        if (pressed && gameplay && !items.busy() && SDL_GetKeyboardFocus()==window &&
+            settings.enableMultipleWeaponSlots
+#ifdef EXTREMIS_DEBUG_MENU
+            && !debugMenu.open()
+#endif
+            && ((event.key.scancode>=SDL_SCANCODE_1 && event.key.scancode<=SDL_SCANCODE_6) ||
+                (event.key.scancode>=SDL_SCANCODE_KP_1 && event.key.scancode<=SDL_SCANCODE_KP_6))) {
+            const unsigned slot=unsigned(event.key.scancode>=SDL_SCANCODE_KP_1 && event.key.scancode<=SDL_SCANCODE_KP_6
+                ? event.key.scancode-SDL_SCANCODE_KP_1 : event.key.scancode-SDL_SCANCODE_1);
+            survival.inventory().selectWeapon(slot);
+            continue;
+        }
         survival.handleInput(platform::sdl::survivalInput(event,SDL_GetWindowID(window)));
         if (pressed && event.key.scancode==SDL_SCANCODE_F) {
             auto& enabled=settings.render.preferences.floorAndCeiling;
@@ -187,6 +200,7 @@ void AppSession::openMenu(SDL_Window*& window, SDL_Renderer*& renderer, std::opt
     gameAudio.setMasterGain(settings.audioGain());
     gameAudio.pause(false);
     playerInput.setClassicControls(settings.classicControls);
+    survival.inventory().setMultipleWeaponSlots(settings.enableMultipleWeaponSlots);
     items.clearInput();mapSession.clearInput();playerInput.invalidateContext();
     SDL_ResetKeyboard();
     SDL_FlushEvents(SDL_EVENT_KEY_DOWN,SDL_EVENT_KEY_UP);

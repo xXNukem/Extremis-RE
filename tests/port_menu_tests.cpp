@@ -39,11 +39,11 @@ static void queueKey(SDL_Window* window, SDL_Scancode key)
 static void gameplayTranslations(SDL_Renderer* renderer, SDL_Surface* surface, const original_font::Font* font)
 {
     using namespace app::menu_detail;
-    struct Labels { UserLanguage language; const char *page, *option, *on, *off, *back; };
+    struct Labels { UserLanguage language; const char *page, *option, *multi, *map, *on, *off, *back; };
     for (const auto& text : std::array<Labels,3>{{
-        {UserLanguage::English,"GAMEPLAY","IGNORE LOCKER CODES","ON","OFF","BACK"},
-        {UserLanguage::Spanish,"JUGABILIDAD","IGNORAR CÓDIGOS DE TAQUILLAS","ACTIVADO","DESACTIVADO","VOLVER"},
-        {UserLanguage::French,"JOUABILITÉ","IGNORER LES CODES DES CASIERS","ACTIVÉ","DÉSACTIVÉ","RETOUR"}
+        {UserLanguage::English,"GAMEPLAY","IGNORE LOCKER CODES","ENABLE MULTIPLE WEAPON SLOTS","ENHANCED MAP","ON","OFF","BACK"},
+        {UserLanguage::Spanish,"JUGABILIDAD","IGNORAR CÓDIGOS DE TAQUILLAS","HABILITAR VARIAS RANURAS DE ARMAS","MAPA MEJORADO","ACTIVADO","DESACTIVADO","VOLVER"},
+        {UserLanguage::French,"JOUABILITÉ","IGNORER LES CODES DES CASIERS","ACTIVER PLUSIEURS EMPLACEMENTS D'ARMES","CARTE AMÉLIORÉE","ACTIVÉ","DÉSACTIVÉ","RETOUR"}
     }}) {
         for (bool paused : {false,true}) {
             UserSettings settings;
@@ -53,7 +53,7 @@ static void gameplayTranslations(SDL_Renderer* renderer, SDL_Surface* surface, c
             assert(menu.label(4)==text.page);
             choose(menu,4);
             assert(menu.page()==PortMenuPage::Gameplay && menu.pageTitle()==std::string_view(text.page));
-            assert(menu.rowCount()==2 && menu.label(1)==text.back);
+            assert(menu.rowCount()==4 && menu.label(3)==text.back);
             const auto top=rowTop(0,menu.rowCount(),true);
             for (bool enabled : {false,true}) {
                 assert(settings.ignoreLockerCodes==enabled);
@@ -85,7 +85,19 @@ static void gameplayTranslations(SDL_Renderer* renderer, SDL_Surface* surface, c
                 menu.pointerClick(320,top+rowHeight/2);
             }
             assert(!settings.ignoreLockerCodes);
-            choose(menu,1);
+            menu.key(SDL_SCANCODE_DOWN); // Focus the new option without toggling it.
+            assert(menu.selection()==1 && menu.label(1)==std::string(text.multi)+" : "+text.off);
+            menu.key(SDL_SCANCODE_RIGHT);
+            assert(settings.enableMultipleWeaponSlots && menu.label(1)==std::string(text.multi)+" : "+text.on);
+            menu.key(SDL_SCANCODE_LEFT);
+            assert(!settings.enableMultipleWeaponSlots && menu.label(1)==std::string(text.multi)+" : "+text.off);
+            menu.key(SDL_SCANCODE_DOWN);
+            assert(menu.selection()==2 && menu.label(2)==std::string(text.map)+" : "+text.off);
+            menu.key(SDL_SCANCODE_RIGHT);
+            assert(settings.enhancedMap && menu.label(2)==std::string(text.map)+" : "+text.on);
+            menu.key(SDL_SCANCODE_LEFT);
+            assert(!settings.enhancedMap && menu.label(2)==std::string(text.map)+" : "+text.off);
+            choose(menu,3);
             assert(menu.page()==PortMenuPage::Options);
             choose(menu,5);
             assert(menu.page()==PortMenuPage::Graphics);
@@ -137,10 +149,11 @@ static void persistence(const std::filesystem::path& directory)
     std::ofstream(cfg,std::ios::binary) << std::string(13,'\0');
     std::ofstream(lab,std::ios::binary) << labContents;
     const auto defaults = loadUserSettings(path);
-    assert(!defaults.ignoreLockerCodes);
+    assert(!defaults.ignoreLockerCodes && !defaults.enableMultipleWeaponSlots && !defaults.enhancedMap);
     assert(defaults.backend==platform::sdl::RenderBackend::Automatic);
     assert(defaults.masterVolume == 80 && !defaults.classicControls && !defaults.vsync);
-    assert(defaults.render.preferences.aspectChoice == 3 && !defaults.render.preferences.fisheyeEnabled &&
+    assert(defaults.render.preferences.aspectChoice == 3 && defaults.render.preferences.fovDegrees == 70 &&
+           !defaults.render.preferences.fisheyeEnabled &&
            defaults.render.preferences.floorAndCeiling && defaults.render.preferences.coloredLights);
     assert(defaults.render.mode.renderScale == 1 && !defaults.render.mode.nativeMax);
     assert(defaults.language == UserLanguage::English);
@@ -148,14 +161,18 @@ static void persistence(const std::filesystem::path& directory)
 
     {
         std::ofstream file(path);
-        file << "garbage\naspect=-1\nresolution=99999\nfisheye=not-a-number\nfloor_and_ceiling=2\n"
+        file << "garbage\naspect=-1\nresolution=99999\nfov=130\nfov=69\nfov=90suffix\n"
+                "fisheye=not-a-number\nfloor_and_ceiling=2\n"
                 "colored_lights=-9\nvsync=0x1\nmaster_volume=500\nclassic_controls=9\nlanguage=3\n"
+                "enable_multiple_weapon_slots=9\nenable_multiple_weapon_slots=-1\n"
+                "enhanced_map=2\nenhanced_map=-1\n"
                 "master_volume=50\n";
     }
     auto settings = loadUserSettings(path);
-    assert(!settings.ignoreLockerCodes); // Existing INI predating the preference.
+    assert(!settings.ignoreLockerCodes && !settings.enableMultipleWeaponSlots && !settings.enhancedMap); // Existing/invalid preferences.
     assert(settings.masterVolume == 50 && settings.audioGain() == .5f);
-    assert(settings.render.preferences.aspectChoice == 3 && !settings.render.preferences.fisheyeEnabled &&
+    assert(settings.render.preferences.aspectChoice == 3 && settings.render.preferences.fovDegrees == 70 &&
+           !settings.render.preferences.fisheyeEnabled &&
            settings.render.preferences.floorAndCeiling && settings.render.preferences.coloredLights);
     assert(settings.render.mode.renderScale == 1 && !settings.render.mode.nativeMax &&
            !settings.vsync && !settings.classicControls && settings.language == UserLanguage::English);
@@ -175,10 +192,11 @@ static void persistence(const std::filesystem::path& directory)
     SDL_FlushEvents(SDL_EVENT_FIRST,SDL_EVENT_LAST);
     queueClick(window,273); // OPTIONS from pause
     queueClick(window,110); // VIDEO
-    queueClick(window,133); // aspect
-    queueClick(window,179); // resolution
-    queueClick(window,225); // backend
-    queueClick(window,271); // VSync
+    queueClick(window,110); // aspect (Video has six rows)
+    queueClick(window,156); // resolution
+    queueClick(window,202); // backend
+    queueClick(window,248); // VSync
+    queueClick(window,294); // FOV
     queueKey(window,SDL_SCANCODE_ESCAPE);
     queueClick(window,294); // Graphics
     for(int y:{133,179,225,271}) queueClick(window,float(y));
@@ -190,23 +208,26 @@ static void persistence(const std::filesystem::path& directory)
     queueKey(window,SDL_SCANCODE_RETURN);
     queueKey(window,SDL_SCANCODE_ESCAPE);
     queueClick(window,255); // GAMEPLAY
-    queueKey(window,SDL_SCANCODE_RIGHT);
+    queueKey(window,SDL_SCANCODE_RIGHT); // Locker bypass
+    queueClick(window,216); // Enable Multiple Weapon Slots (second gameplay row)
+    queueClick(window,250); // Enhanced Map (third gameplay row)
     for (int i=0; i<3; ++i) queueKey(window,SDL_SCANCODE_ESCAPE);
     std::vector<float> liveGains;
     assert(showPortMenu(window,renderer,{},true,settings,path,
         [&](float gain) { liveGains.push_back(gain); }).choice == PortMenuChoice::Resume);
-    assert(settings.ignoreLockerCodes);
+    assert(settings.ignoreLockerCodes && settings.enableMultipleWeaponSlots && settings.enhancedMap);
     assert(liveGains.size()==5 && liveGains.front()==.4f && liveGains.back()==0.f);
 
     SDL_DestroyRenderer(renderer);
     settings = loadUserSettings(path,cfg);
     assert(settings.render.preferences.enhancedGore);
+    assert(settings.render.preferences.fovDegrees == 75);
     assert(!settings.render.preferences.effectiveGore("0"));
     assert(settings.render.preferences.effectiveGore(nullptr));
     assert(!defaults.render.preferences.effectiveGore(nullptr));
     assert(defaults.render.preferences.effectiveGore("1"));
     assert(settings.backend==platform::sdl::RenderBackend::CPU);
-    assert(settings.ignoreLockerCodes);
+    assert(settings.ignoreLockerCodes && settings.enableMultipleWeaponSlots && settings.enhancedMap);
     assert(settings.render.preferences.aspectChoice == 0 && settings.render.preferences.fisheyeEnabled &&
            !settings.render.preferences.floorAndCeiling && !settings.render.preferences.coloredLights);
     assert(settings.render.mode.renderScale == 2 && !settings.render.mode.nativeMax);
@@ -393,7 +414,7 @@ int main(int argc,char** argv)
     assert(start.label(4)=="GAMEPLAY" && start.label(5)=="GRAPHICS" && start.label(6)=="BACK");
 
     choose(start,0);
-    assert(start.page()==PortMenuPage::Video && start.rowCount()==5);
+    assert(start.page()==PortMenuPage::Video && start.rowCount()==6);
     assert(start.label(0)=="ASPECT RATIO : AUTO (16:9)");
     assert(start.label(1)=="RESOLUTION : 320 X 200 (ORIGINAL)");
     start.key(SDL_SCANCODE_RIGHT);
@@ -409,8 +430,20 @@ int main(int argc,char** argv)
     start.key(SDL_SCANCODE_RIGHT);
     assert(start.label(2)=="RENDERER : AUTOMATIC");
     assert(start.label(3)=="VSYNC : UNAVAILABLE");
-    choose(start,4);
-    choose(start,5);
+    assert(start.label(4)=="FIELD OF VIEW : 70");
+    choose(start,4); // Enter/click increases FOV just like resolution selection.
+    assert(start.label(4)=="FIELD OF VIEW : 75");
+    for(int i=0;i<9;++i) start.key(SDL_SCANCODE_RIGHT);
+    assert(start.label(4)=="FIELD OF VIEW : 120");
+    const float fovRowY=app::menu_detail::rowTop(4,start.rowCount(),true)+app::menu_detail::rowHeight*.5f;
+    assert(start.pointerClick(320.f,fovRowY)==PortMenuChoice::None);
+    assert(start.label(4)=="FIELD OF VIEW : 60"); // Mouse click wraps at maximum.
+    start.key(SDL_SCANCODE_LEFT);
+    assert(start.label(4)=="FIELD OF VIEW : 120"); // Left wraps at minimum.
+    start.key(SDL_SCANCODE_RIGHT);
+    assert(start.label(4)=="FIELD OF VIEW : 60");
+    choose(start,5); // VIDEO -> Options
+    choose(start,5); // Options -> Graphics
     assert(start.page()==PortMenuPage::Graphics && start.rowCount()==5);
     assert(start.label(0)=="FISHEYE EFFECT : OFF");
     choose(start,0);
@@ -578,7 +611,7 @@ int main(int argc,char** argv)
     UserSettings unsupportedSettings;
     PortMenuState unsupported(true,unsupportedSettings,renderer);
     openVideo(unsupported);
-    assert(unsupported.pointerClick(320.f,269.f)==PortMenuChoice::None);
+    assert(unsupported.pointerClick(320.f,248.f)==PortMenuChoice::None);
     assert(unsupported.label(3)=="VSYNC : OFF" && unsupported.vsyncChangeFailed());
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);
@@ -625,8 +658,8 @@ int main(int argc,char** argv)
     int interval=-99;
     assert(SDL_GetRenderVSync(renderer,&interval));
     assert(sync.label(3)==(interval?"VSYNC : ON":"VSYNC : OFF"));
-    assert(sync.pointerMove(320.f,269.f) && sync.selection()==3);
-    assert(!sync.pointerMove(320.f,292.f)); // Gap before BACK.
+    assert(sync.pointerMove(320.f,248.f) && sync.selection()==3);
+    assert(!sync.pointerMove(320.f,270.f)); // Gap before FOV.
     sync.key(SDL_SCANCODE_RIGHT);
     assert(SDL_GetRenderVSync(renderer,&interval) && interval==1);
     assert(sync.label(3)=="VSYNC : ON" && syncSettings.vsync);
@@ -636,11 +669,11 @@ int main(int argc,char** argv)
     PortMenuState reopened(true,syncSettings,renderer);
     openVideo(reopened);
     assert(reopened.label(3)=="VSYNC : ON");
-    assert(reopened.pointerClick(320.f,269.f)==PortMenuChoice::None);
+    assert(reopened.pointerClick(320.f,248.f)==PortMenuChoice::None);
     assert(SDL_GetRenderVSync(renderer,&interval) && interval==0);
     assert(reopened.label(3)=="VSYNC : OFF");
     assert(reopened.label(2)=="RENDERER : AUTOMATIC" && !syncSettings.vsync);
-    assert(reopened.label(4)=="BACK");
+    assert(reopened.label(5)=="BACK");
     assert(reopened.videoDimensions()==std::make_pair(320,200));
     int width=0, height=0;
     assert(SDL_GetRenderOutputSize(renderer,&width,&height));

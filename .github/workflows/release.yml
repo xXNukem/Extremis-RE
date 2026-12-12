@@ -1,0 +1,100 @@
+name: Extremis RE macOS + Windows release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS release package
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install SDL3
+        run: brew install sdl3
+      - name: Configure GPU-enabled macOS bundle
+        run: >-
+          cmake -S . -B build/package-macos
+          -DCMAKE_BUILD_TYPE=Release
+          -DBUILD_TESTING=ON
+          -DEXTREMIS_MACOS_BUNDLE=ON
+          -DVORTEX_ENABLE_GPU=ON
+          -DCMAKE_PREFIX_PATH="$(brew --prefix sdl3)"
+      - name: Build
+        run: cmake --build build/package-macos --parallel 4
+      - name: Regression tests
+        env:
+          SDL_VIDEODRIVER: dummy
+        run: >-
+          ctest --test-dir build/package-macos
+          -R '^(enhanced_map|port_menu|original_map|original_items_inventory|equipped_weapon_fire|player_input_events|continuation|original_interactions|locker_code_interaction|first_person_renderer)$'
+          --output-on-failure
+      - name: Package macOS app and SDL3
+        run: cpack --config build/package-macos/CPackConfig.cmake -B build/package-macos
+      - name: Verify macOS archive and exclude original game files
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+          archive = Path('build/package-macos/Extremis-RE-macOS.zip')
+          assert archive.is_file() and archive.stat().st_size > 10000, 'Missing macOS package'
+          with ZipFile(archive) as z:
+              names = [name for name in z.namelist() if not name.endswith('/')]
+          assert any(n.endswith('EXTREMIS-RE.app/Contents/MacOS/EXTREMIS-RE') for n in names), 'Missing macOS app executable'
+          assert any(n.endswith('README.txt') for n in names), 'Missing package README'
+          assert any('SDL3' in n for n in names), 'SDL3 was not bundled'
+          assert not any(PurePosixPath(n).name.upper() in ('GAME.LAB', 'EXTREMIS.EXE') or
+                         'DATA' in (part.upper() for part in PurePosixPath(n).parts) for n in names), 'Original DOS assets found'
+          print('macOS archive verified:', archive, 'files:', len(names))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Extremis-RE-macOS
+          path: build/package-macos/Extremis-RE-macOS.zip
+          if-no-files-found: error
+
+  windows:
+    name: Windows x64 release package
+    uses: ./.github/workflows/windows-package.yml
+
+  release:
+    name: Publish both archives
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Extremis-RE-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify source disclosure and both artifacts
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          grep -Fq 'AI has been used to assist with reverse engineering and to optimize the generation of technical documentation.' README.md
+          test -s release-assets/Extremis-RE-macOS.zip
+          test -s release-assets/Extremis-RE-Windows.zip
+          test -s ".github/release-notes/$TAG.md"
+      - name: Create or update public beta release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/Extremis-RE-macOS.zip release-assets/Extremis-RE-Windows.zip --clobber
+            gh release edit "$TAG" --notes-file ".github/release-notes/$TAG.md" --prerelease
+          else
+            gh release create "$TAG" release-assets/Extremis-RE-macOS.zip release-assets/Extremis-RE-Windows.zip \
+              --verify-tag --title "Extremis RE $TAG" \
+              --notes-file ".github/release-notes/$TAG.md" --prerelease
+          fi
