@@ -60,7 +60,7 @@ The project has now entered its **public testing phase**. Community feedback wil
 
 Future development will also explore **gameplay improvements**, including more advanced enemy AI and many other potential enhancements. These features are not yet defined or scheduled and will be planned separately from beta bug fixes.
 
-### New in v0.2.0-beta.4
+### New in v0.2.0-beta.5
 
 - **Adjustable field of view (60°–120°):** configurable from the video menu, with 70° as the original reference, including ultrawide and CPU/GPU support.
 - **Optional multiple weapon slots:** six selectable weapons with independent ammunition and DOS continuation-code loadout compatibility.
@@ -82,7 +82,7 @@ Enhanced gore is disabled by default to preserve the original experience. Both r
 
 Metal has been validated natively on macOS. Native Direct3D 12 testing identified storage buffer and window presentation incompatibilities addressed in beta.2 and beta.3.
 
-The current public release is [v0.2.0-beta.4](https://github.com/xXNukem/Extremis-RE/releases/tag/v0.2.0-beta.4). Extended gameplay and cross-platform validation remain ongoing.
+The current public release is [v0.2.0-beta.5](https://github.com/xXNukem/Extremis-RE/releases/tag/v0.2.0-beta.5). Extended gameplay and cross-platform validation remain ongoing.
 
 ### Feature status
 
@@ -234,4 +234,4 @@ The source-code license is in [LICENSE](LICENSE); attribution information is in 
 
 Bug reports and corrections to the technical documentation are welcome. Please do not upload copyrighted original game assets to issues or pull requests.
 
-The default build uses Vortex revision `da31a9459618b1aa13149102e6edba7ba417cd04` from the `external/Vortex-Engine` submodule.
+The default build uses Vortex revision `da6111eff23d25dbdcee99cff19a3596b2c25988` from the `external/Vortex-Engine` submodule.
