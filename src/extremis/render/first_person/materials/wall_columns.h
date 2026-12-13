@@ -1,12 +1,18 @@
 #pragma once
 
-#include <cstdint>
-#include <vector>
 #include "extremis/render/first_person/materials/wall_material.h"
 #include "extremis/resources/texture_bank.h"
-#include "vortex/render/first_person/walls/wall_catalog.h"
+
+#include <vortex/core/graphics/color.h>
+#include <vortex/render/first_person/walls/wall_catalog.h>
+
+#include <cstdint>
+#include <vector>
 
 namespace extremis::render_detail {
+
+inline constexpr auto ceilingColor = vortex::packOpaqueRgb(20, 23, 32);
+inline constexpr auto floorColor = vortex::packOpaqueRgb(45, 39, 34);
 
 wall_textures::Rgb wallBaseColor(std::uint16_t type);
 void fillBackground(std::vector<std::uint32_t>& pixels, int width, int height);

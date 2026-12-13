@@ -1,7 +1,8 @@
-#include <cstdint>
-#include <filesystem>
 #include "extremis/render/first_person/materials/plane_appearance.h"
 
+#include <cstdint>
+#include <exception>
+#include <filesystem>
 #include <iostream>
 
 void PlaneAppearance::load(const std::filesystem::path& dataDirectory, std::uint16_t dalleBank,

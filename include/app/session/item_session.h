@@ -23,7 +23,7 @@ public:
         unsigned zone;
         game_lab::PlayerStart arrival;
         // Absent for Debug/restart; captured only after route permission succeeds.
-        std::optional<ElevatorTravel> elevator;
+        std::optional<ElevatorTravel> elevator{};
     };
     std::optional<Travel> takeTravel();
     bool takeBombPlacement();
@@ -82,12 +82,16 @@ private:
     void finishPhase(SurvivalSession& player, GameAudio& audio, DoorControl* security);
     void usePendingCard(SurvivalSession& player, GameAudio& audio, DoorControl* security);
     vortex::input::ModalKeyboard keysDown_{true,vortex::input::ModalKeyboard::Focus::external};
-    void open(std::size_t index, SurvivalSession& player, bool ignoreLockerCodes);
+    void discardRequests();
+    void open(std::size_t index, SurvivalSession& player, GameAudio& audio, DoorControl* security,
+              bool ignoreLockerCodes);
     void showContents(const SurvivalSession& player);
     void navigate(Action action);
-    void confirm(SurvivalSession& player, GameAudio& audio, DoorControl* security);
-    void confirmCode(SurvivalSession& player);
-    void confirmCard(SurvivalSession& player, GameAudio& audio, DoorControl* security);
+    void confirm(SurvivalSession& player, GameAudio& audio);
+    void confirmCode();
+    void confirmCard(SurvivalSession& player, GameAudio& audio);
+    void confirmElevator(GameAudio& audio);
+    void confirmContents(SurvivalSession& player, GameAudio& audio);
     void showCode();
     void refreshInventory(const SurvivalSession& player);
     void confirmInventory(SurvivalSession& player);

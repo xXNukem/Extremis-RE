@@ -4,6 +4,7 @@
 #include <vortex/gpu/scene_renderer.h>
 #include <SDL3/SDL.h>
 #include <cstdint>
+#include <vector>
 #include <filesystem>
 #include <exception>
 #include <cstdio>
@@ -118,7 +119,9 @@ int main(int argc, char** argv) {
         SDL_Quit();
         return 77;
     }
-    SDL_GPUTransferBufferCreateInfo info{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,64*4};
+    SDL_GPUTransferBufferCreateInfo info{};
+    info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+    info.size = 64 * 4;
     auto* transfer = SDL_CreateGPUTransferBuffer(device,&info);
     bool ok = false;
     try {

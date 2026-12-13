@@ -1,15 +1,15 @@
+#include "extremis/world/door.h"
+
+#include "extremis/resources/sector_coordinates.h"
+
 #include <vortex/world/navigation.h>
 #include <vortex/core/geometry/segment.h>
 #include <vortex/core/geometry/opening_geometry.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <vector>
-#include "extremis/world/door.h"
-#include "extremis/resources/sector_coordinates.h"
-
-#include <algorithm>
-#include <cmath>
 
 namespace doors {
 void dos::updateTable(std::vector<std::uint16_t>& states, std::uint16_t counter)
@@ -41,14 +41,16 @@ std::vector<Candidate> candidates(const game_lab::Level& level)
     for (std::size_t i = 0; i < level.sectors.size(); ++i) {
         const auto& sector = level.sectors[i];
         for (const auto& wall : sector.walls) {
-            if ((wall.type & 0xf000) != 0x1000 ||
-                wall.extra >= level.connectionStates.size()) continue;
+            if (!game_lab::isConnectionWall(wall.type) || wall.extra >= level.connectionStates.size()) continue;
             const auto state = level.connectionStates[wall.extra];
             // Only the two closed words observed in level 1 are supported.
-            if (state != 0 && state != 0x0400) continue;
-            const auto a = game_lab::worldVertex(sector, wall.vertexA), b = game_lab::worldVertex(sector, wall.vertexB);
-            if (!same(a, b)) result.push_back({i, wall.extra, {a, b,
-                static_cast<std::uint16_t>(wall.type & 0xff)}});
+            if (state != 0 && state != dos::locked) continue;
+            const auto points = game_lab::wallEndpoints(sector, wall);
+            if (!points) continue;
+            const auto& [a, b] = *points;
+            if (same(a, b)) continue;
+            const auto material = static_cast<std::uint16_t>(wall.type & 0xff);
+            result.push_back({i, wall.extra, {a, b, material}});
         }
     }
     return result;
@@ -71,7 +73,7 @@ std::vector<bool> connectedSectors(const game_lab::Level& level, std::size_t sta
 {
     return vortex::navigation::reachable(level.sectors.size(),start,[&](std::size_t node,auto visit) {
         const auto& sector=level.sectors[node];
-        for (std::size_t i=0;i<sector.neighbors.size() && i<sector.walls.size();++i)
+        for (std::size_t i = 0; i < sector.neighborWallCount(); ++i)
             if (connectionEnabled(level,sector.walls[i].extra)) visit(sector.neighbors[i]);
     });
 }
@@ -79,7 +81,7 @@ std::vector<bool> connectedSectors(const game_lab::Level& level, std::size_t sta
 std::optional<Face> visibleFace(const game_lab::Level& level, const Door& door, const Face& closedFace)
 {
     const auto span=vortex::OpeningStateView{dos::phases,level.connectionStates}(door);
-    if (!span) return {};
+    if (span == 0) return {};
     const auto line=vortex::retractedSegment({closedFace.a,closedFace.b},span);
     return Face{line.a,line.b,closedFace.material,span};
 }

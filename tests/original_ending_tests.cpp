@@ -1,25 +1,39 @@
+#include "test_check.h"
+#include "extremis/cinematics/original_ending.h"
+#include "app/session/victory_session.h"
+#include "extremis/resources/audio_data.h"
+
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
 #include <vector>
-#include "extremis/cinematics/original_ending.h"
-#include "app/session/victory_session.h"
-#include "extremis/resources/audio_data.h"
+
 #ifdef EXTREMIS_ENDING_PREVIEW
 #include "extremis/cinematics/original_ending_player.h"
+#include "test_sdl.h"
 #include <SDL3/SDL.h>
+#include <vortex/platform/sdl_presentation.h>
 #endif
 #include <algorithm>
+#include <exception>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
 
-using namespace original_ending;
 namespace {
-void check(bool ok,const char* text) { if(!ok) throw std::runtime_error(text); }
+using original_ending::EntryImage;
+using original_ending::Phase;
+using original_ending::Presentation;
+using original_ending::Resources;
+using original_ending::Scene;
+using original_ending::Sound;
+using original_ending::loadResources;
+using original_ending::soundFile;
+using extremis_test::check;
 Resources fixture() {
     Resources r;const unsigned counts[]{16,1,12,1,52,12};
     for(unsigned i=0;i<6;++i) {
@@ -45,22 +59,24 @@ void firstWait(Presentation& p) {
     for(unsigned i=0;i<26;++i) p.step(0,true);
     check(p.phase()==Phase::Wait && p.frame()==0,"First reveal length");
 }
-void fullSequence(Resources r) {
-    VictorySession victory; unsigned plays=0, menuEntries=0;
-    const auto play=[&]() {
-    ++plays;
-    Presentation p(std::move(r));
+void checkSequence(Resources resources)
+{
+    Presentation p(std::move(resources));
     std::vector<Scene> scenes{p.scene()};
-    std::array<std::vector<std::pair<unsigned,unsigned>>,4> movies;
+    constexpr std::array movieScenes{Scene::Fseq1, Scene::Fseq3, Scene::Fseq5, Scene::Fseq6};
+    std::array<std::vector<std::pair<unsigned, unsigned>>, movieScenes.size()> movies;
     std::vector<unsigned> descent,poses;
     std::vector<std::tuple<unsigned,Sound,unsigned>> cues;
     unsigned holds=0,fades=0;
     for(unsigned i=0;i<30000 && p.scene()!=Scene::Done;++i) {
         const auto s=p.scene();
-        int movie=s==Scene::Fseq1?0:s==Scene::Fseq3?1:s==Scene::Fseq5?2:s==Scene::Fseq6?3:-1;
-        if(movie>=0 && (p.phase()==Phase::Wait || p.phase()==Phase::Reveal)) {
-            const auto f=std::make_pair(p.pass(),p.frame());auto& list=movies[movie];
-            if(list.empty() || list.back()!=f) list.push_back(f);
+        if (p.phase() == Phase::Wait || p.phase() == Phase::Reveal) {
+            const auto movie = std::find(movieScenes.begin(), movieScenes.end(), s);
+            if (movie != movieScenes.end()) {
+                auto& frames = movies[std::size_t(movie - movieScenes.begin())];
+                const auto frame = std::make_pair(p.pass(), p.frame());
+                if (frames.empty() || frames.back() != frame) frames.push_back(frame);
+            }
         }
         if((s==Scene::Fseq2 || s==Scene::Fseq4Poses) && p.phase()==Phase::Wait) {
             auto& list=s==Scene::Fseq2?descent:poses;
@@ -89,8 +105,17 @@ void fullSequence(Resources r) {
     check(std::all_of(p.pixels().begin(),p.pixels().end(),[](auto c){return c==255;}),"Ending must finish black");
     check(std::all_of(p.indices().begin(),p.indices().end(),[](auto c){return c==0;}),"Ending must clear canvas");
     p.advance(100,true);check(p.takeCues().empty() && p.scene()==Scene::Done,"Completion must be idempotent");
-    check(menuEntries==0,"Menu appeared before FSEQ completed");
-    return StartupCreditsResult::Continue;
+}
+
+void fullSequence(Resources resources)
+{
+    VictorySession victory;
+    unsigned plays = 0, menuEntries = 0;
+    const auto play = [&] {
+        ++plays;
+        checkSequence(std::move(resources));
+        check(menuEntries == 0, "Menu appeared before FSEQ completed");
+        return StartupCreditsResult::Continue;
     };
     const auto enter=[&]() { ++menuEntries; };
     victory.update(false,play,enter);check(plays==0,"Premature FSEQ");
@@ -180,35 +205,45 @@ void escapeAndClock() {
     check(p.scene()==Scene::Gold && p.amount()==0,"Invalid clock advanced presentation");
 }
 void malformed() {
-    auto reject=[](Resources r) {try {Presentation p(std::move(r));} catch(const std::runtime_error&) {return;}throw std::runtime_error("Malformed resource accepted");};
+    const auto reject = [](Resources resources) {
+        extremis_test::expectRejection([&] { Presentation invalid(std::move(resources)); },
+                                       "Malformed resource accepted");
+    };
     auto r=fixture();r.visuals[0].frames.pop_back();reject(std::move(r));
     r=fixture();r.visuals[5].frames[2].resize(1);reject(std::move(r));
     r=fixture();r.sprites[0].pop_back();reject(std::move(r));
     r=fixture();r.sprites[1][12].indices.clear();reject(std::move(r));
     r=fixture();r.sprites[1][0].anchorX=1;reject(std::move(r));
-    try {EntryImage e;e.indices.clear();Presentation p(fixture(),e);} catch(const std::runtime_error&) {return;}
-    throw std::runtime_error("Invalid entry image accepted");
+    extremis_test::expectRejection([] {
+        EntryImage entry;
+        entry.indices.clear();
+        Presentation invalid(fixture(), entry);
+    }, "Invalid entry image accepted");
 }
 #ifdef EXTREMIS_ENDING_PREVIEW
 int play(const char* directory) {
-    if(!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
-    SDL_Window* window=nullptr;SDL_Renderer* renderer=nullptr;
-    if(!SDL_CreateWindowAndRenderer("Extremis RE — FSEQ Debug",960,600,SDL_WINDOW_RESIZABLE,&window,&renderer)) {
-        const std::string error=SDL_GetError();SDL_Quit();throw std::runtime_error(error);
-    }
-    const auto result=showOriginalEnding(window,renderer,directory);
-    SDL_DestroyRenderer(renderer);SDL_DestroyWindow(window);SDL_Quit();
+    const extremis_test::SdlSession video(SDL_INIT_VIDEO);
+    vortex::presentation::Display display;
+    extremis_test::checkSdl(display.open({"Extremis RE — FSEQ Debug", 960, 600, SDL_WINDOW_RESIZABLE}));
+    const auto result = showOriginalEnding(display.window(), display.renderer(), directory);
     return result==StartupCreditsResult::Error?1:0;
 }
 #endif
 }
 int main(int argc,char** argv) {
     try {
+        check(std::string(soundFile(Sound::None)).empty(), "Stop cue must have no file");
+        extremis_test::expectRejection<std::out_of_range>([&] { soundFile(Sound::Count); },
+                                       "Sound count is not a file index");
 #ifdef EXTREMIS_ENDING_PREVIEW
         if(argc==3 && std::string(argv[1])=="--play") return play(argv[2]);
 #endif
         if(argc>2 || (argc==2 && std::string(argv[1]).rfind("--",0)==0)) throw std::runtime_error("Expected optional original DATA directory");
-        fullSequence(fixture());timing();graphics();escapeAndClock();malformed();
+        fullSequence(fixture());
+        timing();
+        graphics();
+        escapeAndClock();
+        malformed();
         if(argc==2) {
             fullSequence(loadResources(argv[1]));
             for(unsigned i=1;i<unsigned(Sound::Count);++i) {

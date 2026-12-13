@@ -1,8 +1,12 @@
 #pragma once
-#include "extremis/render/first_person/sprites/sprite_scene.h"
-#include "extremis/world/player_collision.h"
+
 #include "extremis/gameplay/player/camera.h"
+#include "extremis/resources/sprite_bank.h"
+#include "extremis/world/player_collision.h"
+
 #include <vortex/effects/sprite_burst.h>
+
+#include <optional>
 
 namespace enemies {
 // One original world-death slot and an independent global GOUTTE timer.

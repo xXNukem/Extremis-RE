@@ -1,10 +1,8 @@
-#include <cstddef>
-#include <array>
-#include <cstdint>
 #include "extremis/render/first_person/materials/wall_animation.h"
 
-#include <algorithm>
-#include <cmath>
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 
 namespace wall_animation {

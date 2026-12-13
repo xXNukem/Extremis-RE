@@ -1,16 +1,17 @@
-#include <string_view>
-#include <cstddef>
+#include "test_check.h"
 #include "app/startup/port_menu_state.h"
 #include "extremis/gameplay/player/continuation.h"
 
 #include <array>
 #include <bitset>
+#include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <fstream>
 #include <iostream>
 #include <iterator>
-#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -20,14 +21,13 @@ constexpr std::array<std::string_view,16> passwords{{
 }};
 constexpr std::array<unsigned,16> levels{{3,5,6,8,10,11,12,15,18,21,22,23,26,27,29,30}};
 
-void check(bool condition, const char* message)
-{
-    if (!condition) throw std::runtime_error(message);
-}
+using extremis_test::check;
 
 void openLoadGame(PortMenuState& menu)
 {
-    while (menu.selection() != 1) menu.key(SDL_SCANCODE_DOWN);
+    for (unsigned step = 0; step < menu.rowCount() && menu.selection() != 1; ++step)
+        menu.key(SDL_SCANCODE_DOWN);
+    check(menu.selection() == 1, "Cannot reach Load Game");
     menu.key(SDL_SCANCODE_RETURN);
     check(menu.page()==PortMenuPage::Password && menu.label(0)=="........","Load Game did not open an empty editor");
 }
@@ -135,7 +135,7 @@ void verifyOriginal(const char* executable, const char* lab)
         const auto& s=cp->start;
         const auto& l=cp->inventory;
         check(word(p)==s.x && word(p+2)==s.y && word(p+4)==s.angle &&
-              word(p+6)==s.sector && word(p+8)==int(cp->zone) && word(p+10)==int(cp->floor) &&
+              static_cast<unsigned>(word(p + 6)) == s.sector && word(p+8)==int(cp->zone) && word(p+10)==int(cp->floor) &&
               word(0x1d55e + 2*i)==int(cp->zone),"Original start or disclosure zone differs");
         for (unsigned j=0;j<l.cards.size();++j)
             check(slot(word(p+12+2*j))==l.cards[j],"Original card differs");

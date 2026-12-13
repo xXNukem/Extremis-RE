@@ -1,10 +1,11 @@
-#include <cstdint>
-#include <string>
 #include "extremis/gameplay/player/survival_session.h"
 #include "extremis/audio/game_audio.h"
 
 #include <SDL3/SDL_log.h>
+
 #include <algorithm>
+#include <cstdint>
+#include <string>
 
 SurvivalSession::SurvivalSession(bool diagnostics) : diagnostics_(diagnostics)
 {
@@ -47,20 +48,26 @@ void SurvivalSession::handleInput(SurvivalInput input)
 #endif
 }
 
-bool SurvivalSession::update(double seconds, bool simulationActive, GameAudio& audio, bool running, bool deferDeathSound,
-                             std::uint16_t gameplayTicks)
+void SurvivalSession::updateBattery(std::uint16_t gameplayTicks)
 {
-    const bool continuous=intervals_.beginFrame(simulationActive);
-    messages_.update(seconds,continuous && alive());
-    if (simulationActive && alive() && gameplayTicks && inventory_.batteryMode()!=player::BatteryMode::Off) {
-        const auto previousMode=inventory_.batteryMode();
-        inventory_.updateBattery(gameplayTicks);
-        if (inventory_.batteryMode()==player::BatteryMode::Off)
-            messages_.post(previousMode==player::BatteryMode::Radar ?
-                           messages::Id::RadarExpired : messages::Id::OpticsExpired);
-        if (inventory_.batteryCharge()<4800) messages_.post(messages::Id::BatteryLow);
+    using player::BatteryMode;
+    const auto previous = inventory_.batteryMode();
+    if (!gameplayTicks || previous == BatteryMode::Off) return;
+    inventory_.updateBattery(gameplayTicks);
+    if (inventory_.batteryMode() == BatteryMode::Off) {
+        messages_.post(previous == BatteryMode::Radar ? messages::Id::RadarExpired : messages::Id::OpticsExpired);
     }
-    // The vitals keep their existing elapsed-time path.
+    constexpr int lowBatteryTicks = 4800;
+    if (inventory_.batteryCharge() < lowBatteryTicks) messages_.post(messages::Id::BatteryLow);
+}
+
+bool SurvivalSession::update(double seconds, bool simulationActive, GameAudio& audio, bool running,
+                             bool deferDeathSound, std::uint16_t gameplayTicks)
+{
+    const bool continuous = intervals_.beginFrame(simulationActive);
+    messages_.update(seconds, continuous && alive());
+    // The battery receives gameplay ticks on resume. The elapsed-time clocks skip that interval.
+    if (simulationActive && alive()) updateBattery(gameplayTicks);
     vitals_.update(seconds,continuous,running);
     if (!alive()) intervals_.suspend();
     const auto death = vitals_.deathCause();
@@ -88,10 +95,11 @@ hud::State SurvivalSession::hudState() const
     result.weapon = inventory_.weapon();
     result.ammunition = inventory_.ammunition();
     result.oxygenBottle = inventory_.oxygenReserve() >= 0;
-    result.cards = unsigned(std::count_if(inventory_.cards().begin(),inventory_.cards().end(),
-                                         [](int slot){ return slot >= 0; }));
-    result.injectors = unsigned(std::count_if(inventory_.injectors().begin(),inventory_.injectors().end(),
-                                             [](int slot){ return slot >= 0; }));
+    const auto occupied = [](const auto& slots) {
+        return unsigned(std::count_if(slots.begin(), slots.end(), [](int slot) { return slot >= 0; }));
+    };
+    result.cards = occupied(inventory_.cards());
+    result.injectors = occupied(inventory_.injectors());
     return result;
 }
 

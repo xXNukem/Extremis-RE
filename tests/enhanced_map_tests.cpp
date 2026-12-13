@@ -1,3 +1,4 @@
+#include "test_check.h"
 #include "extremis/ui/enhanced_map.h"
 #include "extremis/ui/original_map.h"
 #include "extremis/resources/game_lab.h"
@@ -7,14 +8,16 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <iostream>
 #include <limits>
-#include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
-void check(bool good,const char* message) { if(!good) throw std::runtime_error(message); }
+using extremis_test::check;
 std::vector<std::uint8_t> fontFixture() {
     std::vector<std::uint8_t> font(634);
     font[0]=3;font[1]=8;
@@ -43,9 +46,11 @@ void markerFamilies() {
     level.sectors[0].walls={{0,1,0x3001,0},{2,3,0x3100,0xffff},{4,5,0x3200,0xffff},
                             {6,7,0x3300,0},{8,9,0x3400,0},{10,11,0x3600,0}};
     level.sectors[1].walls.push_back({0,1,0x3500,0});
-    // Non-panel wall and invalid original vertex must not become interactives.
+    // Keep only panels with two valid endpoints and a facing direction.
     level.sectors[1].walls.push_back({0,1,0x1000,0});
     level.sectors[1].walls.push_back({125,0,0x3100,0});
+    level.sectors[1].walls.push_back({0,4,0x3000,0});
+    level.sectors[1].walls.push_back({1,1,0x3000,0});
     const auto markers=enhanced_map::landmarks(level);
     using Kind=enhanced_map::LandmarkKind;
     check(markers.size()==7,"Not all original interactive families were identified");
@@ -129,7 +134,7 @@ void localizedAndSeparatedMarkers() {
     const auto font=fontFixture();
     for(auto language:{localization::Language::English,localization::Language::Spanish,
                        localization::Language::French}) {
-        auto current=language;localization::bind(&current);
+        const localization::ScopedLanguage languageScope(language);
         std::vector<std::uint32_t> pixels(64000);
         check(enhanced_map::Renderer{}.draw(pixels,level,{0,camera,false},font),
               "Translated clustered map failed to render");
@@ -140,7 +145,6 @@ void localizedAndSeparatedMarkers() {
                   pixels[std::size_t(y)*320+210]!=0x07130bff,
                   "A complete legend row or third column was omitted");
         }
-        localization::bind(nullptr);
     }
 }
 void mapRendering() {

@@ -1,23 +1,21 @@
-#include <chrono>
-#include <cstdint>
-#include <vector>
+#include "test_check.h"
 #include "extremis/world/door.h"
 #include "extremis/world/door_clock.h"
 #include "extremis/world/pit_clock.h"
 
+#include <chrono>
+#include <cstdint>
+#include <exception>
 #include <iostream>
-#include <stdexcept>
 #include <thread>
+#include <vector>
 
 namespace {
 using doors::dos::Counter;
 using namespace std::chrono_literals;
 const Counter::Time origin{};
 
-void check(bool value, const char* message)
-{
-    if (!value) throw std::runtime_error(message);
-}
+using extremis_test::check;
 
 // First representable nanosecond at/after interrupt n, from the nominal PIT ratio.
 Counter::Time interruptAt(std::uint64_t n)

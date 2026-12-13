@@ -1,6 +1,8 @@
 #include "extremis/render/first_person/sprites/decorative_animation.h"
 #include "original_sprite_data.h"
 
+#include <cstdint>
+
 namespace sprites {
 void DecorativeAnimation::step(Scene& scene)
 {

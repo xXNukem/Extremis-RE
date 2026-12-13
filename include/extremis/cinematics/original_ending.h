@@ -25,6 +25,7 @@ struct EntryImage {
     std::vector<std::uint8_t> indices=std::vector<std::uint8_t>(64000);
 };
 Resources loadResources(const std::filesystem::path& directory);
+// None returns an empty name. Values outside the sound table throw std::out_of_range.
 const char* soundFile(Sound sound);
 class Presentation {
 public:

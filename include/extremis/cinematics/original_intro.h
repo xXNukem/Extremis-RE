@@ -23,6 +23,7 @@ struct Resources {
     std::array<std::string,2> text;
 };
 Resources loadResources(const std::filesystem::path& directory);
+// None returns an empty name. Values outside the sound table throw std::out_of_range.
 const char* soundFile(Sound sound);
 struct Cue { unsigned voice; Sound sound; unsigned volume; }; // None stops that voice.
 

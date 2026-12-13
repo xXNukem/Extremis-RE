@@ -1,9 +1,10 @@
 #pragma once
 
-#include "vortex/effects/particle_visuals.h"
-#include "vortex/render/first_person/decals/decal_material.h"
+#include <vortex/effects/particle_visuals.h>
+#include <vortex/render/first_person/decals/decal_material.h>
 
 #include <array>
+#include <cstdint>
 #include <vector>
 
 namespace enemies::gore {
@@ -28,7 +29,7 @@ inline std::vector<vortex::effects::ParticleVisualMaterial> particleMaterials()
         // of using its brighter primary color as the flying particle color.
         // Identical shade range as accumulated decals; choose one stable
         // mid-tone for each material. The engine varies material per particle.
-        const auto mix=[&](unsigned a,unsigned b) { return std::uint8_t((a*140+b*115+127)/255); };
+        const auto mix=[](unsigned a,unsigned b) { return std::uint8_t((a*140+b*115+127)/255); };
         const vortex::Rgb shade{mix(m.primary.r,m.secondary.r),
             mix(m.primary.g,m.secondary.g),mix(m.primary.b,m.secondary.b)};
         result.push_back({shade,shade,12.0,0,.03,4});

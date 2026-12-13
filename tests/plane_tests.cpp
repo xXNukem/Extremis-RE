@@ -1,35 +1,30 @@
-#include <cstddef>
-#include <cstdint>
-#include <filesystem>
-#include <utility>
-#include <vector>
+#include "resource_fixture.h"
+#include "test_check.h"
 #include "extremis/render/first_person/materials/plane_appearance.h"
-#include "vortex/render/first_person/planes/plane_material.h"
-#include "vortex/render/first_person/planes/plane_renderer.h"
 #include "extremis/render/first_person/presentation/first_person_view.h"
 
-#include <array>
-#include <algorithm>
+#include "vortex/render/first_person/planes/plane_material.h"
+#include "vortex/render/first_person/planes/plane_renderer.h"
 #include <SDL3/SDL.h>
+#include <vortex/platform/sdl_presentation.h>
+
+#include <algorithm>
+#include <array>
 #include <cmath>
-#include <fstream>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
 #include <iostream>
-#include <memory>
-#include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace {
-void check(bool value, const char* message)
-{
-    if (!value) throw std::runtime_error(message);
-}
+using extremis_test::check;
 bool near(double a, double b) { return std::abs(a - b) < 1e-8; }
 
-void write(const std::filesystem::path& path, const std::vector<std::uint8_t>& bytes)
-{
-    std::ofstream stream(path, std::ios::binary);
-    stream.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-    check(bool(stream), "Cannot write plane test fixture");
-}
+using extremis_test::writeFixture;
+constexpr auto writeFailure = "Cannot write plane test fixture";
 
 void fixtures(const std::filesystem::path& root)
 {
@@ -46,9 +41,9 @@ void fixtures(const std::filesystem::path& root)
         palette[i * 3 + 1] = 63 - i % 64;
         palette[i * 3 + 2] = i % 64 / 2;
     }
-    write(root / "DATA/SOL1.DAS", pixels);
-    write(root / "DATA/PAL1.PAL", palette);
-    write(root / "EXTREMIS.CFG", std::vector<std::uint8_t>(13));
+    writeFixture(root / "DATA/SOL1.DAS", pixels, writeFailure);
+    writeFixture(root / "DATA/PAL1.PAL", palette, writeFailure);
+    writeFixture(root / "EXTREMIS.CFG", std::vector<std::uint8_t>(13), writeFailure);
 }
 
 void testProjection()
@@ -82,9 +77,9 @@ void testCoordinates()
     check(negative.x == 127 && negative.y == 127, "Negative world wrapping failed");
 }
 
-void testDecodeAndSwitch(const std::filesystem::path& root)
+wall_textures::PlaneBank testDecodeAndSwitch(const std::filesystem::path& root)
 {
-    const auto bank = wall_textures::loadPlanes(root / "DATA", 1, 1);
+    auto bank = wall_textures::loadPlanes(root / "DATA", 1, 1);
     check(bank.floor.width == 128 && bank.ceiling.height == 128, "Incorrect SOL dimensions");
     for (int y = 0; y < 128; ++y) {
         for (int x = 0; x < 128; ++x) {
@@ -99,46 +94,42 @@ void testDecodeAndSwitch(const std::filesystem::path& root)
     appearance.load(root / "DATA", 1, 1);
     check(appearance.materials() && appearance.materials()->floor.pixels.size() == bank.floor.pixels.size(),
           "Level did not retain the decoded SOL materials");
+    return bank;
 }
 
 void testRender(const wall_textures::PlaneBank& bank)
 {
     for (const auto size : {SDL_Point{101, 81}, SDL_Point{160, 100}, SDL_Point{81, 161}}) {
-        std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface(
-            SDL_CreateSurface(size.x, size.y, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
-        check(bool(surface), "Cannot create plane test surface");
-        std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer(
-            SDL_CreateSoftwareRenderer(surface.get()), SDL_DestroyRenderer);
-        check(bool(renderer), "Cannot create plane test renderer");
+        vortex::presentation::Display display;
+        check(display.openSurface(size.x, size.y, SDL_PIXELFORMAT_RGBA32), "Cannot create plane test target");
         VideoRenderSettings video;
-        FirstPersonRenderer view(renderer.get(),&video);
-        game_lab::Level empty{};
+        FirstPersonRenderer view(display.renderer(),&video);
+        game_lab::Level level{};
         const auto pixel = [&](int y) {
             Uint8 r, g, b, a;
-            check(SDL_ReadSurfacePixel(surface.get(), size.x / 2, y, &r, &g, &b, &a), "Pixel read failed");
+            check(SDL_ReadSurfacePixel(display.surface(), size.x / 2, y, &r, &g, &b, &a), "Pixel read failed");
             return std::uint32_t(r) << 24 | std::uint32_t(g) << 16 | std::uint32_t(b) << 8 | a;
         };
-        check(view.draw(empty, {}, nullptr, nullptr, nullptr, &bank) && SDL_RenderPresent(renderer.get()),
+        check(view.draw(level, {}, nullptr, nullptr, nullptr, &bank) && SDL_RenderPresent(display.renderer()),
               "Planes without wall textures failed");
         const auto textured = pixel(size.y - 1);
         video.preferences.floorAndCeiling = false;
-        check(view.draw(empty, {}, nullptr, nullptr, nullptr, &bank) && SDL_RenderPresent(renderer.get()),
+        check(view.draw(level, {}, nullptr, nullptr, nullptr, &bank) && SDL_RenderPresent(display.renderer()),
               "Disabling floor and ceiling did not reach the renderer");
         check(pixel(size.y - 1) == 0x2d2722ff && pixel(0) == 0x141720ff,
               "Disabled planes changed original flat colors");
         video.preferences.floorAndCeiling = true;
-        check(view.draw(empty, {}, nullptr, nullptr, nullptr, &bank) && SDL_RenderPresent(renderer.get()) &&
+        check(view.draw(level, {}, nullptr, nullptr, nullptr, &bank) && SDL_RenderPresent(display.renderer()) &&
               pixel(size.y - 1) == textured, "Texture restoration or resize failed");
         game_lab::Sector sector{};
         sector.vertices = {{500, 0}, {500, 200}};
         sector.walls = {{0, 1, 0x0001, 0}};
-        empty.sectors.push_back(sector);
+        level.sectors.push_back(sector);
         const Camera camera{0, 100, 0};
-        view.draw(empty, camera);
-        SDL_RenderPresent(renderer.get());
+        check(view.draw(level, camera) && SDL_RenderPresent(display.renderer()), "Cannot draw reference wall");
         const auto wall = pixel(size.y / 2);
-        check(view.draw(empty, camera, nullptr, nullptr, nullptr, &bank) &&
-              SDL_RenderPresent(renderer.get()) && pixel(size.y / 2) == wall,
+        check(view.draw(level, camera, nullptr, nullptr, nullptr, &bank) &&
+              SDL_RenderPresent(display.renderer()) && pixel(size.y / 2) == wall,
               "Planes overwrote foreground wall surface");
     }
 }
@@ -158,31 +149,35 @@ void testRasterOrientation(const wall_textures::PlaneBank& bank)
     check(pixels[40 * 101 + 50] == 0x141720ff, "Exact horizon overwrote flat fallback");
 }
 
+constexpr int planeSide = 128;
+
 // Give every texel a distinct color so an off-by-one UV cannot match by chance.
 void testSampledRows()
 {
     wall_textures::PlaneBank bank;
     for (auto* texture : {&bank.floor, &bank.ceiling}) {
-        texture->width = texture->height = 128;
-        for (int i = 0; i < 16384; ++i)
+        texture->width = texture->height = planeSide;
+        texture->pixels.reserve(planeSide * planeSide);
+        for (int i = 0; i < planeSide * planeSide; ++i)
             texture->pixels.push_back({std::uint8_t(i), std::uint8_t(i >> 8),
                                        std::uint8_t(texture == &bank.floor)});
     }
-    for (const Camera camera : {Camera{-400, 400, 0}, Camera{3.125, -3.125, 1.5707963267948966},
+    const vortex::planes::Projection p{841, 361, 400, 165, 256};
+    std::vector<std::pair<int,int>> mask(p.width);
+    for (int x = 0; x < p.width; ++x) mask[x] = {80 + x % 19, 270 - x % 23};
+    for (const Camera& camera : {Camera{-400, 400, 0}, Camera{3.125, -3.125, 1.5707963267948966},
                                 Camera{-400.0000000001, -27, -0.37}, Camera{1000100, 17, 0.64}}) {
-        const vortex::planes::Projection p{841, 361, 400, 165, 256};
-        std::vector<std::pair<int,int>> mask(p.width);
-        for (int x = 0; x < p.width; ++x) mask[x] = {80 + x % 19, 270 - x % 23};
+        const auto pose = camera.renderPose();
         std::vector<std::uint32_t> pixels(p.width * p.height, 0);
-        vortex::planes::render(pixels, camera.renderPose(), p, bank, wall_textures::solRepeatPeriod, &mask);
+        vortex::planes::render(pixels, pose, p, bank, wall_textures::solRepeatPeriod, &mask);
         for (int y = 0; y < p.height; ++y) {
-            const auto row = vortex::planes::projectRow(camera.renderPose(), p, y);
+            const auto row = vortex::planes::projectRow(pose, p, y);
             for (int x = 0; x < p.width; ++x) {
                 std::uint32_t expected = 0;
                 if (row && (y < mask[x].first || y >= mask[x].second)) {
                     const auto uv = vortex::plane_material::coordinates(row->x + x * row->stepX,
-                        row->y + x * row->stepY, 128, 128, wall_textures::solRepeatPeriod);
-                    const unsigned index = unsigned(uv.y * 128 + uv.x);
+                        row->y + x * row->stepY, planeSide, planeSide, wall_textures::solRepeatPeriod);
+                    const unsigned index = unsigned(uv.y * planeSide + uv.x);
                     expected = (index << 24) | ((index >> 8) << 16) |
                                (unsigned(!row->ceiling) << 8) | 255;
                 }
@@ -196,9 +191,10 @@ void testConfiguredPeriod()
 {
     wall_textures::PlaneBank bank;
     for (auto* texture : {&bank.floor, &bank.ceiling}) {
-        texture->width = texture->height = 128;
-        for (int y = 0; y < 128; ++y)
-            for (int x = 0; x < 128; ++x)
+        texture->width = texture->height = planeSide;
+        texture->pixels.reserve(planeSide * planeSide);
+        for (int y = 0; y < planeSide; ++y)
+            for (int x = 0; x < planeSide; ++x)
                 texture->pixels.push_back({std::uint8_t(x), std::uint8_t(y), 0});
     }
     // Both rows sample world X=16 and world Y=9,5,1,-3,-7. Assert independent
@@ -206,19 +202,15 @@ void testConfiguredPeriod()
     const vortex::planes::Projection projection{5, 2, 8, 2, 4};
     const vortex::CameraPose camera{-16, 1, 0};
     std::vector<std::uint32_t> pixels(10);
-    vortex::planes::render(pixels, camera, projection, bank, 512);
-    const std::array<std::uint32_t, 5> period512{{
-        0x040200ff, 0x040100ff, 0x040000ff, 0x047f00ff, 0x047e00ff}};
-    check(std::equal(pixels.begin(), pixels.begin() + 5, period512.begin()) &&
-          std::equal(pixels.begin() + 5, pixels.end(), period512.begin()),
-          "Configured 512-unit tile sampled incorrect texels");
-
-    vortex::planes::render(pixels, camera, projection, bank, 64);
-    const std::array<std::uint32_t, 5> period64{{
-        0x201200ff, 0x200a00ff, 0x200200ff, 0x207a00ff, 0x207200ff}};
-    check(std::equal(pixels.begin(), pixels.begin() + 5, period64.begin()) &&
-          std::equal(pixels.begin() + 5, pixels.end(), period64.begin()),
-          "Configured 64-unit tile sampled incorrect texels");
+    const auto checkRows = [&](double period, const std::array<std::uint32_t, 5>& expected, const char* message) {
+        vortex::planes::render(pixels, camera, projection, bank, period);
+        check(std::equal(pixels.begin(), pixels.begin() + 5, expected.begin()) &&
+              std::equal(pixels.begin() + 5, pixels.end(), expected.begin()), message);
+    };
+    checkRows(512, {0x040200ff, 0x040100ff, 0x040000ff, 0x047f00ff, 0x047e00ff},
+              "Configured 512-unit tile sampled incorrect texels");
+    checkRows(64, {0x201200ff, 0x200a00ff, 0x200200ff, 0x207a00ff, 0x207200ff},
+              "Configured 64-unit tile sampled incorrect texels");
 
     const auto seam = vortex::plane_material::coordinates(-1e-10, -1e-6, 128, 128, 64);
     check(seam.x == 0 && seam.y == 127, "Small-period seam guard is incorrect");
@@ -230,11 +222,9 @@ void testConfiguredPeriod()
 void testInvalidResources(const std::filesystem::path& root)
 {
     for (const std::size_t size : {0u, 32767u, 32769u}) {
-        write(root / "DATA/SOL1.DAS", std::vector<std::uint8_t>(size));
-        bool rejected = false;
-        try { wall_textures::loadPlanes(root / "DATA", 1, 1); }
-        catch (const std::runtime_error&) { rejected = true; }
-        check(rejected, "Invalid SOL size accepted");
+        writeFixture(root / "DATA/SOL1.DAS", std::vector<std::uint8_t>(size), writeFailure);
+        extremis_test::expectRejection([&] { wall_textures::loadPlanes(root / "DATA", 1, 1); },
+                                       "Invalid SOL size accepted");
     }
     PlaneAppearance appearance;
     appearance.load(root / "DATA", 1, 1);
@@ -252,8 +242,7 @@ int main(int argc, char* argv[])
         testSampledRows();
         testConfiguredPeriod();
         testCoordinates();
-        testDecodeAndSwitch(root);
-        const auto bank = wall_textures::loadPlanes(root / "DATA", 1, 1);
+        const auto bank = testDecodeAndSwitch(root);
         testRasterOrientation(bank);
         testRender(bank);
         testInvalidResources(root);

@@ -1,15 +1,16 @@
 #pragma once
-#include <cstddef>
-#include <filesystem>
 #include "extremis/gameplay/player/player_inventory.h"
-#include "extremis/gameplay/player/weapon_definitions.h"
 #include "extremis/gameplay/player/camera.h"
 #include "extremis/world/player_collision.h"
 #include "extremis/render/first_person/sprites/sprite_scene.h"
+
 #include <vortex/core/frame_metrics.h>
 #include <vortex/core/rational_time.h>
 #include <vortex/effects/ray_projectiles.h>
 #include <vortex/input/pointer.h>
+
+#include <cstddef>
+#include <filesystem>
 
 namespace enemies { class System; }
 

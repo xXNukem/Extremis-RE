@@ -14,7 +14,11 @@
 
 namespace interaction {
 enum class Screen { Code, Supply, Weapon, Cards, Reader, Plan, Codes, Inventory, Elevator };
-inline constexpr unsigned keypadExit = 14;
+// The two rows end in erase and enter. Exit is drawn below the keys.
+inline constexpr unsigned keypadColumns = 7;
+inline constexpr unsigned keypadErase = keypadColumns - 1;
+inline constexpr unsigned keypadEnter = 2 * keypadColumns - 1;
+inline constexpr unsigned keypadExit = keypadEnter + 1;
 inline constexpr vortex::TimedFrames pickupClip{5,33,160};
 
 enum class Phase { Ready, Opening, HandIn, CodeResult, HandOut, PanelSlide, PanelZoom,
@@ -73,6 +77,18 @@ private:
                int clipLeft = 0, int clipRight = 320) const;
     void smallText(std::vector<std::uint32_t>& pixels, std::string_view text, int x, int y, bool tiny = false) const;
     void menuText(std::vector<std::uint32_t>& pixels, std::string_view text, int y, bool selected) const;
+    struct ContentPosition {
+        int startX, startY, moveX, moveY;
+        int displayX, displayY, revealX, revealY;
+    };
+    static const ContentPosition* contentPosition(bool weapon, unsigned kind);
+    // At two or more pixels per frame these sprites are fully outside the
+    // 200-row canvas by frame 200, even with the largest validated anchor.
+    // Cap extrapolated motion before converting to signed pixel coordinates.
+    static constexpr int travelFrame(unsigned frame) { return frame < 200 ? int(frame) : 200; }
+    void panelTransition(std::vector<std::uint32_t>& pixels, const State& state) const;
+    void panelDoor(std::vector<std::uint32_t>& pixels, const State& state) const;
+    bool animateContent(std::vector<std::uint32_t>& pixels, const State& state) const;
     void movie(std::vector<std::uint32_t>& pixels, const State& state) const;
     bool sequence(std::vector<std::uint32_t>& pixels, const State& state) const;
     void shutters(std::vector<std::uint32_t>& pixels, const State& state) const;
@@ -80,7 +96,14 @@ private:
                 int x, int y, int width, int height) const;
     void reader(std::vector<std::uint32_t>& pixels, const State& state) const;
     void code(std::vector<std::uint32_t>& pixels, const State& state, bool interactive = true) const;
+    void batteryChoices(std::vector<std::uint32_t>& pixels, const State& state, unsigned percent) const;
+    void takeQuestion(std::vector<std::uint32_t>& pixels, const State& state,
+                      const std::vector<spr_format::Image>& bank) const;
     void supply(std::vector<std::uint32_t>& pixels, const State& state, bool weapon) const;
+    const std::vector<spr_format::Image>& inventoryBackdrop(std::vector<std::uint32_t>& pixels) const;
+    void cardIcon(std::vector<std::uint32_t>& pixels, const std::vector<spr_format::Image>& bank,
+                  int card, unsigned row) const;
+    void inventoryActions(std::vector<std::uint32_t>& pixels, const State& state, unsigned section) const;
     void inventory(std::vector<std::uint32_t>& pixels, const State& state) const;
     void cards(std::vector<std::uint32_t>& pixels, const State& state) const;
     Resources resources_;

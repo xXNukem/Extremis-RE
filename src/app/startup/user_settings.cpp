@@ -1,15 +1,15 @@
-#include <vortex/platform/sdl_presentation.h>
-#include <system_error>
-#include <filesystem>
 #include "app/startup/user_settings.h"
 
+#include <vortex/platform/sdl_presentation.h>
 #include <SDL3/SDL.h>
 
 #include <charconv>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 #ifdef _WIN32
 #include <process.h>
@@ -28,19 +28,52 @@ std::filesystem::path userSettingsPath()
     return std::filesystem::u8path(directory.get()) / "settings.ini";
 }
 
+namespace {
+void applySetting(UserSettings& settings, std::string_view key, unsigned value)
+{
+    auto& video = settings.render.preferences;
+    if (key == "aspect" && value <= 3) {
+        video.aspectChoice = value;
+    } else if (key == "fov") {
+        if (value >= VideoPreferences::minFov && value <= VideoPreferences::maxFov &&
+            value % VideoPreferences::fovStep == 0)
+            video.fovDegrees = value;
+    } else if (key == "render_backend" && value <= unsigned(platform::sdl::RenderBackend::GPU)) {
+        settings.backend = static_cast<platform::sdl::RenderBackend>(value);
+    } else if (key == "resolution" && value <= maxDosResolutionScale) {
+        auto& mode = settings.render.mode;
+        mode.nativeMax = value == 0;
+        mode.renderScale = mode.nativeMax ? 1 : static_cast<int>(value);
+    } else if (key == "master_volume" && value <= 100) {
+        settings.masterVolume = value;
+    } else if (key == "language" && value <= unsigned(UserLanguage::Spanish)) {
+        settings.language = static_cast<UserLanguage>(value);
+    } else if (value <= 1) {
+        const bool enabled = value != 0;
+        if (key == "fisheye") video.fisheyeEnabled = enabled;
+        else if (key == "floor_and_ceiling") video.floorAndCeiling = enabled;
+        else if (key == "colored_lights") video.coloredLights = enabled;
+        else if (key == "enhanced_gore") video.enhancedGore = enabled;
+        else if (key == "vsync") settings.vsync = enabled;
+        else if (key == "classic_controls") settings.classicControls = enabled;
+        else if (key == "ignore_locker_codes") settings.ignoreLockerCodes = enabled;
+        else if (key == "enable_multiple_weapon_slots") settings.enableMultipleWeaponSlots = enabled;
+        else if (key == "enhanced_map") settings.enhancedMap = enabled;
+    }
+}
+} // namespace
+
 UserSettings loadUserSettings(const std::filesystem::path& path,
                               const std::filesystem::path& originalConfig)
 {
     UserSettings settings;
-    auto& video = settings.render.preferences;
-    auto& mode = settings.render.mode;
     // Preserve the port's first-run floor/ceiling default from the DOS resources.
     if (!originalConfig.empty()) {
         std::ifstream original(originalConfig, std::ios::binary | std::ios::ate);
         if (original && original.tellg() == 13) {
             char value = 0;
             original.seekg(12);
-            if (original.get(value)) video.floorAndCeiling = value != 0;
+            if (original.get(value)) settings.render.preferences.floorAndCeiling = value != 0;
         }
     }
     if (path.empty()) return settings;
@@ -57,27 +90,7 @@ UserSettings loadUserSettings(const std::filesystem::path& path,
         const auto parsed = std::from_chars(begin, end, value);
         if (parsed.ec != std::errc{} || parsed.ptr != end) continue;
 
-        if (key == "aspect" && value <= 3) video.aspectChoice = value;
-        else if (key == "fov" && value >= VideoPreferences::minFov &&
-                 value <= VideoPreferences::maxFov && value % VideoPreferences::fovStep == 0) video.fovDegrees = value;
-        else if (key=="render_backend" && value<=unsigned(platform::sdl::RenderBackend::GPU))
-            settings.backend=static_cast<platform::sdl::RenderBackend>(value);
-        else if (key == "resolution" && value <= maxDosResolutionScale) {
-            mode.nativeMax = value == 0;
-            mode.renderScale = mode.nativeMax ? 1 : static_cast<int>(value);
-        }
-        else if (key == "fisheye" && value <= 1) video.fisheyeEnabled = value != 0;
-        else if (key == "floor_and_ceiling" && value <= 1) video.floorAndCeiling = value != 0;
-        else if (key == "colored_lights" && value <= 1) video.coloredLights = value != 0;
-        else if (key == "enhanced_gore" && value <= 1) video.enhancedGore = value != 0;
-        else if (key == "vsync" && value <= 1) settings.vsync = value != 0;
-        else if (key == "master_volume" && value <= 100) settings.masterVolume = value;
-        else if (key == "classic_controls" && value <= 1) settings.classicControls = value != 0;
-        else if (key == "ignore_locker_codes" && value <= 1) settings.ignoreLockerCodes = value != 0;
-        else if (key == "enable_multiple_weapon_slots" && value <= 1) settings.enableMultipleWeaponSlots = value != 0;
-        else if (key == "enhanced_map" && value <= 1) settings.enhancedMap = value != 0;
-        else if (key == "language" && value <= unsigned(UserLanguage::Spanish))
-            settings.language = static_cast<UserLanguage>(value);
+        applySetting(settings, key, value);
     }
     return settings;
 }

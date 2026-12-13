@@ -1,17 +1,20 @@
-#include <cstddef>
-#include <array>
-#include <filesystem>
-#include <optional>
-#include <utility>
+#include "extremis/gameplay/player/weapon_fire.h"
+
 #include "extremis/world/pit_clock.h"
 #include "extremis/diagnostics/shot_trace.h"
-#include "extremis/gameplay/player/weapon_fire.h"
+#include "extremis/gameplay/player/weapon_definitions.h"
 #include "extremis/resources/spr_format.h"
 #include "extremis/gameplay/enemies/enemy_system.h"
+
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
+#include <filesystem>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace player {
 namespace trace = extremis::shot_trace;
@@ -167,9 +170,6 @@ FireResult WeaponFire::update(const Camera& camera, const collision::World& wall
     });
     return result;
 }
-}
-
-namespace player {
 bool WeaponFire::firing() const
 {
     return flashTime_>timeEpsilon;

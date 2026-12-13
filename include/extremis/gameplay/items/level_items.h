@@ -19,6 +19,9 @@ struct Panel {
     bool codeReader = false;
     bool elevator = false;
     bool securityPanel = false; // Logical type 4: N-card security, not a door.
+
+    bool usesCard() const { return elevator || cardReader || codeReader || securityPanel; }
+    bool storesItems() const { return !codePanel && !usesCard(); }
 };
 
 struct Collection {

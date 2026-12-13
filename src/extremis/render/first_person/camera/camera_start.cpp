@@ -1,23 +1,21 @@
-#include <vortex/core/geometry/polygon.h>
-#include <vortex/core/geometry/segment.h>
-#include <cstddef>
 #include "extremis/render/first_person/camera/camera_start.h"
-#include "extremis/resources/sector_coordinates.h"
-#include "vortex/core/math/constants.h"
-#include "extremis/render/first_person/scene/ray_queries.h"
 
+#include "extremis/resources/sector_coordinates.h"
 #include "../scene/ray_scene.h"
 #include "extremis/world/player_collision.h"
 
+#include <vortex/core/geometry/polygon.h>
+#include <vortex/core/geometry/segment.h>
+#include "vortex/core/math/constants.h"
+
 #include <algorithm>
 #include <cmath>
-#include <limits>
+#include <cstddef>
 #include <stdexcept>
 
 namespace {
-using extremis::render_detail::pi;
+using vortex::math::pi;
 using vortex::Point;
-using vortex::cross;
 
 using vortex::PolygonBounds;
 PolygonBounds polygonBounds(const game_lab::Sector& sector,const game_lab::Polygon& polygon) {
@@ -48,11 +46,12 @@ void sampleCameraPositions(const game_lab::Level& level, const game_lab::Sector&
 {
     // Preserve sample order and strict comparison so ties select the same position.
     // A concave polygon's centroid is not necessarily inside it.
-    for (int y = 1; y < 20; ++y) {
-        for (int x = 1; x < 20; ++x) {
-            const Point point{bounds.low.x + (bounds.high.x - bounds.low.x) * x / 20.0,
-                              bounds.low.y + (bounds.high.y - bounds.low.y) * y / 20.0};
-            if (!collision::insidePolygon({point.x,point.y}, sector, polygon)) {
+    constexpr int divisions = 20;
+    for (int y = 1; y < divisions; ++y) {
+        for (int x = 1; x < divisions; ++x) {
+            const Point point{bounds.low.x + (bounds.high.x - bounds.low.x) * x / divisions,
+                              bounds.low.y + (bounds.high.y - bounds.low.y) * y / divisions};
+            if (!collision::insidePolygon(point, sector, polygon)) {
                 continue;
             }
             const double clearance = cameraClearance(point, level, sector, polygon);
@@ -68,8 +67,9 @@ void faceLongestSightline(const game_lab::Level& level, Camera& camera)
 {
     const auto scene=extremis::render_detail::prepareRayScene(level,camera,nullptr);
     double longest = 0;
-    for (int i = 0; i < 36; ++i) {
-        const double angle = i * 2 * pi / 36;
+    constexpr int directions = 36;
+    for (int i = 0; i < directions; ++i) {
+        const double angle = i * 2 * pi / directions;
         const auto hit = vortex::castPreparedSceneRay(scene,{std::cos(angle),std::sin(angle)});
         if (std::isfinite(hit.distance) && hit.distance > longest) {
             longest = hit.distance;
@@ -80,19 +80,23 @@ void faceLongestSightline(const game_lab::Level& level, Camera& camera)
 
 } // namespace
 
+Camera cameraAtStart(const game_lab::Level& level, const game_lab::PlayerStart& start)
+{
+    if (start.sector >= level.sectors.size())
+        throw std::runtime_error("Invalid original player start sector");
+    const auto& sector = level.sectors[start.sector];
+    Camera camera{double(sector.gx) + start.x, double(sector.gy) + start.y,
+                  start.angle * (2 * vortex::math::pi / 720)};
+    camera.sector = start.sector;
+    return camera;
+}
+
 Camera initialCamera(const game_lab::Level& level)
 {
-    if (level.playerStart) {
-        const auto& start=*level.playerStart;
-        if (start.sector>=level.sectors.size())
-            throw std::runtime_error("Invalid original player start sector");
-        const auto& sector=level.sectors[start.sector];
-        Camera camera{double(sector.gx)+start.x,double(sector.gy)+start.y,
-                start.angle*(2*vortex::math::pi/720)};
-        camera.sector=start.sector;
-        return camera;
-    }
-    double bestClearance = 1.0;
+    if (level.playerStart) return cameraAtStart(level, *level.playerStart);
+
+    constexpr double minimumClearance = 1.0;
+    double bestClearance = minimumClearance;
     Camera best;
     for (const auto& sector : level.sectors) {
         for (const auto& polygon : sector.polygons) {
@@ -106,7 +110,7 @@ Camera initialCamera(const game_lab::Level& level)
             sampleCameraPositions(level, sector, polygon, bounds, bestClearance, best);
         }
     }
-    if (bestClearance > 1.0) {
+    if (bestClearance > minimumClearance) {
         faceLongestSightline(level, best);
         return best;
     }

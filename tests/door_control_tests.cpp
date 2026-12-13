@@ -1,19 +1,21 @@
-#include <chrono>
-#include <cstdint>
-#include <filesystem>
-#include <vector>
+#include "test_check.h"
 #include "extremis/world/door_control.h"
 #include "extremis/gameplay/player/player_control.h"
 #include "extremis/gameplay/player/weapon_fire.h"
+
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
 #include <iostream>
-#include <stdexcept>
+#include <vector>
 
 namespace {
 using namespace std::chrono_literals;
 constexpr double pi=3.14159265358979323846;
-void check(bool value,const char* message) { if (!value) throw std::runtime_error(message); }
+using extremis_test::check;
 game_lab::Level fixture()
 {
     game_lab::Level level;
@@ -83,13 +85,25 @@ void requests()
     check(w.level.connectionStates[0]==0,"Special wall accepted ordinary request");
     check(next.x==318,"Closed connection clearance correction");
 }
+
+game_lab::EnemyRecord approachingEnemy(bool reverse, std::uint16_t distance)
+{
+    game_lab::EnemyRecord enemy{};
+    enemy.health = 20;
+    enemy.behavior = 3;
+    enemy.sector = reverse ? 1 : 0;
+    // The door at world x=500 lies at local x=0 on the far side.
+    enemy.x = reverse ? distance : 500 - distance;
+    enemy.y = 200;
+    enemy.angle = reverse ? 360 : 0;
+    return enemy;
+}
+
 void enemyDoorRequests()
 {
     for (bool reverse:{false,true}) {
         World w;
-        game_lab::EnemyRecord enemy{};
-        enemy.health=20; enemy.behavior=3; enemy.sector=reverse?1:0;
-        enemy.x=reverse?180:320; enemy.y=200; enemy.angle=reverse?360:0;
+        auto enemy = approachingEnemy(reverse, 180);
         const auto player=camera(reverse?300:700,200,0,reverse?0:1);
         w.control.requestEnemyDoors({{enemy,30.}},player);
         check(w.level.connectionStates[0]==0x100,"Pursuing enemy failed to request a door from its side");
@@ -125,9 +139,7 @@ void enemyDoorActualDistance()
     // step from the same location DOES. Both must preserve the same door.
     for (bool reverse:{false,true}) {
         World w;
-        game_lab::EnemyRecord enemy{};
-        enemy.health=20; enemy.behavior=3; enemy.sector=reverse?1:0;
-        enemy.x=reverse?205:295; enemy.y=200; enemy.angle=reverse?360:0;
+        auto enemy = approachingEnemy(reverse, 205);
         const auto player=camera(reverse?300:700,200,0,reverse?0:1);
         w.control.requestEnemyDoors({{enemy,10.}},player);
         check(w.level.connectionStates[0]==0,
@@ -144,9 +156,7 @@ void enemyDoorCrossing()
     for (bool reverse:{false,true}) {
         World w;
         auto player=camera(reverse?300:700,200,0,reverse?0:1);
-        game_lab::EnemyRecord enemy{};
-        enemy.health=20; enemy.behavior=3; enemy.sector=reverse?1:0;
-        enemy.x=reverse?180:320; enemy.y=200; enemy.angle=reverse?360:0;
+        auto enemy = approachingEnemy(reverse, 180);
         w.level.connectionStates[0]=0x005a;
         w.control.requestEnemyDoors({{enemy,30.}},player);
         check(w.level.connectionStates[0]==0x005a,"Phase-90 enemy request froze the door at its peak");
@@ -569,9 +579,22 @@ void originalSecurity(const std::filesystem::path& path)
 int main(int argc,char** argv)
 {
     try {
-        projectileDoors(); projectileUpdates(); requests(); enemyDoorRequests(); enemyDoorActualDistance(); enemyDoorCrossing(); diagonal(); blockedCrossing();
-        chainedCrossing(); enemyClosingAgainstStaticWall(); movementApproach(); movementDirections();
-        fractionalPassage(); crossing(); access(); timing();
+        projectileDoors();
+        projectileUpdates();
+        requests();
+        enemyDoorRequests();
+        enemyDoorActualDistance();
+        enemyDoorCrossing();
+        diagonal();
+        blockedCrossing();
+        chainedCrossing();
+        enemyClosingAgainstStaticWall();
+        movementApproach();
+        movementDirections();
+        fractionalPassage();
+        crossing();
+        access();
+        timing();
         if (argc==2) { originalSecurity(argv[1]); originalDoorCampaign(argv[1]); }
         std::cout<<"DOS connection movement, sectors, access and timing passed.\n";
     } catch(const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }

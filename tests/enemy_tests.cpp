@@ -1,53 +1,51 @@
-#include <cstddef>
-#include <cstdint>
-#include <filesystem>
-#include <optional>
-#include <string>
-#include <vector>
+#include "resource_fixture.h"
+#include "test_check.h"
 #include "extremis/gameplay/enemies/enemy_system.h"
 #include "extremis/gameplay/enemies/enemy_profiles.h"
-#include "vortex/render/first_person/sprites/sprite_renderer.h"
-#include "vortex/render/first_person/render_workers.h"
 #include "extremis/gameplay/player/weapon_fire.h"
 #include "extremis/gameplay/enemies/enemy_navigation.h"
 #include "extremis/world/objet_collision.h"
+
+#include "vortex/render/first_person/sprites/sprite_renderer.h"
+#include "vortex/render/first_person/render_workers.h"
+
 #include <algorithm>
 #include <array>
-#include <fstream>
-#include <iostream>
 #include <cmath>
-#include <limits>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
+#include <iostream>
+#include <optional>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace {
-void check(bool value, const char* message) { if (!value) throw std::runtime_error(message); }
-void write(const std::filesystem::path& path, const std::vector<unsigned char>& bytes)
-{
-    std::ofstream file(path,std::ios::binary);
-    file.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
-    check(bool(file),"Cannot write fixture");
-}
+using extremis_test::check;
+using extremis_test::writeFixture;
 void fixture(const std::filesystem::path& directory, unsigned bank=1)
 {
-    std::filesystem::create_directories(directory);
-    const unsigned count=enemies::original::profiles.at(bank-1).frames;
-    const auto name="MONS"+std::to_string(bank);
-    std::vector<unsigned char> bytes(4+count*4,0); bytes[2]=count;
-    for (unsigned i=0;i<count;++i) {
-        unsigned offset=bytes.size()-4;
-        for (unsigned j=0;j<4;++j) bytes[4+i*4+j]=(offset>>(8*j))&255;
-        bytes.insert(bytes.end(),{2,0,2,0,1,0,2,0,0,1,1,1});
-    }
-    write(directory/(name+".SPR"),bytes);
-    write(directory/"PAL1.PAL",std::vector<unsigned char>(768,63));
-    write(directory/(name+".SPT"),std::vector<unsigned char>(count*8,0));
+    const auto frames = enemies::original::profiles.at(bank - 1).frames;
+    extremis_test::writeMonsterBank(directory, bank, frames);
 }
-void placement(const std::filesystem::path& directory)
+
+game_lab::Level projectionLevel(const std::filesystem::path& directory)
 {
     fixture(directory);
-    game_lab::Level level{}; level.monsBank=level.palBank=1;
-    level.sectors.resize(1); level.sectors[0].gx=1000; level.sectors[0].gy=2000;
-    level.enemies={{4,2,6,0,0,300,100,0xffff,0,0,0x8000,0,300,100}};
+    game_lab::Level level{};
+    level.monsBank = level.palBank = 1;
+    level.sectors.resize(1);
+    level.sectors[0].gx = 1000;
+    level.sectors[0].gy = 2000;
+    level.enemies = {{4, 2, 6, 0, 0, 300, 100, 0xffff, 0, 0, 0x8000, 0, 300, 100}};
+    return level;
+}
+
+void placement(const std::filesystem::path& directory)
+{
+    auto level = projectionLevel(directory);
     enemies::System system; system.load(level,directory);
     check(system.records().size()==1,"Missing enemy");
     const auto& object=system.scene().objects.at(0);
@@ -74,10 +72,7 @@ void placement(const std::filesystem::path& directory)
 }
 void rendererMatrix(const std::filesystem::path& directory)
 {
-    fixture(directory);
-    game_lab::Level level{}; level.monsBank=level.palBank=1;
-    level.sectors.resize(1); level.sectors[0].gx=1000; level.sectors[0].gy=2000;
-    level.enemies={{4,2,6,0,0,300,100,0xffff,0,0,0x8000,0,300,100}};
+    auto level = projectionLevel(directory);
     enemies::System enemies; enemies.load(level,directory);
     check(enemies.scene().objects.size()==1,"Enemy did not reach render scene");
     const Camera camera{1000,2100,0};
@@ -334,22 +329,21 @@ void sectorVisibility(const std::filesystem::path& directory)
 void otherBanks(const std::filesystem::path& directory)
 {
     fixture(directory);
-    // One image proves unknown banks never index MONS1's action sequences.
+    // MONS4 requires all frames from its own action sequences.
     std::vector<unsigned char> bytes{0,0,1,0,4,0,0,0,2,0,2,0,1,0,2,0,0,1,1,1};
-    write(directory/"MONS4.SPR", bytes);
-    write(directory/"MONS4.SPT", std::vector<unsigned char>(8,0));
+    writeFixture(directory/"MONS4.SPR", bytes);
+    writeFixture(directory/"MONS4.SPT", std::vector<unsigned char>(8,0));
     auto level=arena(); level.monsBank=4;
     enemies::System system;
     const auto rejects=[&] {
-        try { system.load(level,directory); } catch (const std::runtime_error&) { return; }
-        throw std::runtime_error("Invalid MONS accepted");
+        extremis_test::expectRejection([&] { system.load(level, directory); }, "Invalid MONS accepted");
     };
     rejects(); // A known bank cannot supply fewer frames than its native sequences.
     fixture(directory,4);
     level.enemies[0].sprite=0x8010; rejects();
     level.enemies[0].sprite=0x8000;
-    write(directory/"MONS4.SPT", std::vector<unsigned char>(16,0)); rejects();
-    write(directory/"MONS4.SPT", std::vector<unsigned char>(7,0)); rejects();
+    writeFixture(directory/"MONS4.SPT", std::vector<unsigned char>(16,0)); rejects();
+    writeFixture(directory/"MONS4.SPT", std::vector<unsigned char>(7,0)); rejects();
 }
 void resourceFailures(const std::filesystem::path& directory)
 {
@@ -369,14 +363,14 @@ void resourceFailures(const std::filesystem::path& directory)
     std::filesystem::rename(mask,hidden);
     expectError("Cannot read monster resource");
     std::filesystem::rename(hidden,mask);
-    write(name,{}); expectError("Truncated SPR integer");
+    writeFixture(name,{}); expectError("Truncated SPR integer");
     fixture(directory,4);
-    write(name,{0,0,1,0,0,0,0,0}); expectError("Invalid first SPR offset");
+    writeFixture(name,{0,0,1,0,0,0,0,0}); expectError("Invalid first SPR offset");
     fixture(directory,4);
-    write(directory/"PAL1.PAL",std::vector<unsigned char>(767,63));
+    writeFixture(directory/"PAL1.PAL",std::vector<unsigned char>(767,63));
     expectError("Unsupported size");
     fixture(directory,4);
-    write(directory/"MONS4.SPT",std::vector<unsigned char>(7,0));
+    writeFixture(directory/"MONS4.SPT",std::vector<unsigned char>(7,0));
     expectError("Invalid monster bank");
     fixture(directory,4);
     enemies::System system; system.load(level,directory);
@@ -473,6 +467,51 @@ void skippedRecordMapping(const std::filesystem::path& directory)
     system.constrainPlayer(level, camera, attempted, collision::staticWorld(level));
     check(attempted.x < 400 && attempted.x > 399.99,
           "Constrain player used the skipped enemy's sector");
+}
+
+struct FrameRatePair {
+    enemies::System slow, fast;
+    player::Vitals slowVitals, fastVitals;
+
+    void loadActors(const game_lab::Level& level, const std::filesystem::path& directory)
+    {
+        slow.load(level, directory);
+        fast.load(level, directory);
+    }
+
+    void runTwoSeconds(const game_lab::Level& level, const Camera& camera, const collision::World& walls)
+    {
+        // Prime both clocks before advancing either simulation.
+        slow.update(level, camera, walls, slowVitals, 0, true);
+        fast.update(level, camera, walls, fastVitals, 0, true);
+        const auto run = [&](enemies::System& system, player::Vitals& vitals, unsigned fps) {
+            for (unsigned frame = 0; frame < 2 * fps; ++frame)
+                system.update(level, camera, walls, vitals, 1. / fps, true);
+        };
+        run(slow, slowVitals, 30);
+        run(fast, fastVitals, 120);
+    }
+};
+
+void checkFrameRates(const game_lab::Level& level, const std::filesystem::path& directory,
+                     const collision::World& walls)
+{
+    const Camera camera{100, 100, 0};
+    FrameRatePair runs;
+    runs.loadActors(level, directory);
+    runs.runTwoSeconds(level, camera, walls);
+    const auto slow = runs.slow.records()[0];
+    const auto fast = runs.fast.records()[0];
+    check(slow.x == fast.x && slow.y == fast.y && slow.phase == fast.phase &&
+          runs.slowVitals.health() == runs.fastVitals.health(), "Enemy simulation depends on render FPS");
+
+    runs.loadActors(level, directory);
+    runs.slow.hit(0, 4, 0);
+    runs.fast.hit(0, 4, 0);
+    runs.runTwoSeconds(level, camera, walls);
+    check(runs.slow.effects().active() == runs.fast.effects().active() &&
+          runs.slow.effects().slimePhase() == runs.fast.effects().slimePhase(),
+          "Death effects depend on render FPS");
 }
 
 void combat(const std::filesystem::path& directory, unsigned bank=1)
@@ -587,25 +626,11 @@ void combat(const std::filesystem::path& directory, unsigned bank=1)
     culled.update({300,500,1.0471975511965976},walls,culledAmmo,{},true,1./60,&system);
     check(system.records()[0].health==4,"An out-of-view projectile applied damage after native culling");
     // Bits set in SPT explicitly reject impact.
-    write(directory/("MONS"+std::to_string(bank)+".SPT"),std::vector<unsigned char>((bank==3?16:20)*8,255));
+    writeFixture(directory/("MONS"+std::to_string(bank)+".SPT"),std::vector<unsigned char>((bank==3?16:20)*8,255));
     system.load(level,directory);
     check(!system.trace(camera,{300,500},{1,0},1000),"SPT rejected region was treated as solid");
     fixture(directory,bank);
-    enemies::System slow,fast; slow.load(level,directory); fast.load(level,directory);
-    player::Vitals slowVitals,fastVitals; camera={100,100,0};
-    slow.update(level,camera,walls,slowVitals,0,true); fast.update(level,camera,walls,fastVitals,0,true);
-    for(unsigned i=0;i<60;++i) slow.update(level,camera,walls,slowVitals,1./30,true);
-    for(unsigned i=0;i<240;++i) fast.update(level,camera,walls,fastVitals,1./120,true);
-    check(slow.records()[0].x==fast.records()[0].x && slow.records()[0].y==fast.records()[0].y &&
-          slow.records()[0].phase==fast.records()[0].phase && slowVitals.health()==fastVitals.health(),
-          "Enemy simulation depends on render FPS");
-    slow.load(level,directory); fast.load(level,directory);
-    slow.hit(0,4,0);fast.hit(0,4,0);
-    slow.update(level,camera,walls,slowVitals,0,true);fast.update(level,camera,walls,fastVitals,0,true);
-    for(unsigned i=0;i<60;++i) slow.update(level,camera,walls,slowVitals,1./30,true);
-    for(unsigned i=0;i<240;++i) fast.update(level,camera,walls,fastVitals,1./120,true);
-    check(slow.effects().active()==fast.effects().active() && slow.effects().slimePhase()==fast.effects().slimePhase(),
-          "Death effects depend on render FPS");
+    checkFrameRates(level, directory, walls);
     level.enemies.push_back(level.enemies[0]); level.enemies[1].x=700;
     system.load(level,directory);
     hit=system.trace({300,500,0},{300,500},{1,0},1000);
@@ -756,18 +781,29 @@ void navigation()
     check(point && point->x==1500,"Sector boundary caused a permanent waypoint stop");
 
 }
+game_lab::Level connectedArena(unsigned bank)
+{
+    auto level = arena();
+    level.monsBank = bank;
+    level.enemies[0].angle = 0;
+    level.sectors.push_back(level.sectors[0]);
+    level.sectors[1].gx = 1000;
+    auto& left = level.sectors[0];
+    auto& right = level.sectors[1];
+    left.walls.erase(left.walls.begin() + 1);
+    right.walls.pop_back();
+    left.routes = {{1, 1000, 500}};
+    right.routes = {{0, 1000, 500}};
+    return level;
+}
+
 void sharedMovement(const std::filesystem::path& directory)
 {
     for (unsigned bank : {1u,2u,3u,4u,7u,8u,9u}) {
         fixture(directory,bank);
-        auto level=arena(); level.monsBank=bank;
-        level.sectors.push_back(level.sectors[0]); level.sectors[1].gx=1000;
-        level.sectors[0].walls.erase(level.sectors[0].walls.begin()+1);
-        level.sectors[1].walls.pop_back();
-        level.sectors[0].routes={{1,1000,500}};
-        level.sectors[1].routes={{0,1000,500}};
-        level.enemies[0].x=200; level.enemies[0].homeX=100;
-        level.enemies[0].angle=0;
+        auto level = connectedArena(bank);
+        level.enemies[0].x = 200;
+        level.enemies[0].homeX = 100;
         const auto walls=collision::staticWorld(level);
         enemies::System system; player::Vitals vitals;
         auto run=[&](Camera camera,unsigned ticks) {
@@ -931,17 +967,16 @@ void mons5(const std::filesystem::path& directory)
     }
     check(lifted && system.records()[0].x==670,"MONS5 collision probe never reached wall");
     walls=collision::staticWorld(level);
-    enemies::System slow,fast; player::Vitals sv,fv;
-    slow.load(level,directory); fast.load(level,directory);
-    slow.update(level,far,walls,sv,0,true); fast.update(level,far,walls,fv,0,true);
-    for(unsigned n=0;n<60;++n) slow.update(level,far,walls,sv,1./30,true);
-    for(unsigned n=0;n<240;++n) fast.update(level,far,walls,fv,1./120,true);
-    check(slow.records()[0].x==fast.records()[0].x && slow.records()[0].phase==fast.records()[0].phase &&
-          slow.records()[0].elevation==fast.records()[0].elevation && sv.health()==fv.health(),
-          "MONS5 movement depends on rendering FPS");
-    const auto paused=slow.records()[0]; slow.update(level,far,walls,sv,1,false);
-    slow.update(level,far,walls,sv,1,true);
-    check(slow.records()[0].x==paused.x && slow.records()[0].phase==paused.phase,
+    FrameRatePair runs;
+    runs.loadActors(level, directory);
+    runs.runTwoSeconds(level, far, walls);
+    const auto paused = runs.slow.records()[0];
+    const auto fast = runs.fast.records()[0];
+    check(paused.x == fast.x && paused.phase == fast.phase && paused.elevation == fast.elevation &&
+          runs.slowVitals.health() == runs.fastVitals.health(), "MONS5 movement depends on rendering FPS");
+    runs.slow.update(level, far, walls, runs.slowVitals, 1, false);
+    runs.slow.update(level, far, walls, runs.slowVitals, 1, true);
+    check(runs.slow.records()[0].x == paused.x && runs.slow.records()[0].phase == paused.phase,
           "MONS5 advanced during pause/resume");
     // Level 27 record 8 has both its position and home outside the navigation polygons.
     level.enemies[0].x=level.enemies[0].homeX=4200;
@@ -955,10 +990,7 @@ void mons5(const std::filesystem::path& directory)
     check(system.records()[0].health==0xffff && system.sceneRecordIds().empty() &&
           system.scene().objects.empty(),"MONS5 invalid-polygon timeout did not remove the instance");
     // Real cross-sector movement, including a grounded half-speed phase near the portal.
-    level=arena(); level.monsBank=5; level.enemies[0].angle=0;
-    level.sectors.push_back(level.sectors[0]); level.sectors[1].gx=1000;
-    level.sectors[0].walls.erase(level.sectors[0].walls.begin()+1); level.sectors[1].walls.pop_back();
-    level.sectors[0].routes={{1,1000,500}}; level.sectors[1].routes={{0,1000,500}};
+    level = connectedArena(5);
     walls=collision::staticWorld(level);
     for(unsigned behavior : {1u,2u,3u,4u}) {
         level.enemies[0].behavior=behavior; reset();
@@ -1058,6 +1090,7 @@ void original(const std::filesystem::path& lab)
         enemies::System walker; walker.load(single,lab.parent_path()/"DATA");
         const auto start=walker.scene().objects[0];
         const auto from=collision::locate(single,{start.x,start.y},single.enemies[0].sector);
+        check(from.has_value(), "Native MONS3 approach starts outside polygons");
         const auto walls=collision::staticWorld(single);
         bool tested=false;
         std::vector<collision::Point> candidates;
@@ -1130,8 +1163,28 @@ int main(int argc,char** argv)
             std::cout << "Enemy OBJET collision tests passed\n";
             return 0;
         }
-        sectorVisibility(argv[1]); placement(argv[1]); rendererMatrix(argv[1]); skippedRecordMapping(argv[1]); otherBanks(argv[1]); resourceFailures(argv[1]); allBanks(argv[1],true); combat(argv[1]); combat(argv[1],3); mons3(argv[1]); deathEffects(); navigation(); sharedMovement(argv[1]); mons5(argv[1]); objetCollisions(argv[1]); objetSectorTransition(argv[1]); doorClearance(argv[1]);
-        if (argc>2) { originalMons5(argv[2]); original(argv[2]); allBanks(std::filesystem::path(argv[2]).parent_path()/"DATA",false); }
+        sectorVisibility(argv[1]);
+        placement(argv[1]);
+        rendererMatrix(argv[1]);
+        skippedRecordMapping(argv[1]);
+        otherBanks(argv[1]);
+        resourceFailures(argv[1]);
+        allBanks(argv[1],true);
+        combat(argv[1]);
+        combat(argv[1],3);
+        mons3(argv[1]);
+        deathEffects();
+        navigation();
+        sharedMovement(argv[1]);
+        mons5(argv[1]);
+        objetCollisions(argv[1]);
+        objetSectorTransition(argv[1]);
+        doorClearance(argv[1]);
+        if (argc > 2) {
+            originalMons5(argv[2]);
+            original(argv[2]);
+            allBanks(std::filesystem::path(argv[2]).parent_path() / "DATA", false);
+        }
         std::cout<<"Enemy placement/resource tests passed\n";
         return 0;
     } catch(const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }

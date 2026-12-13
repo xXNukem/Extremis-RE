@@ -1,6 +1,7 @@
 #pragma once
 
-#include <stdexcept>
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <vector>
@@ -14,7 +15,19 @@ struct Vertex {
 
 struct Wall {
     std::uint16_t vertexA, vertexB, type, extra;
+
+    constexpr bool verticesInRange(std::size_t count) const noexcept
+    {
+        return vertexA < count && vertexB < count;
+    }
 };
+
+// A connection can be an open passage. Pairing and door motion use extra
+// and the connection state table separately.
+constexpr bool isConnectionWall(std::uint16_t type)
+{
+    return (type & 0xf000) == 0x1000;
+}
 
 struct EntityA {
     std::uint16_t vertex, type, param1, param2;
@@ -40,6 +53,9 @@ struct Sector {
     std::vector<EntityA> entitiesA;
     std::vector<Polygon> polygons;
     std::vector<SectorRoute> routes;
+
+    // Neighbor i corresponds to wall i. A partial list has no implicit entries.
+    std::size_t neighborWallCount() const { return std::min(neighbors.size(), walls.size()); }
 };
 
 struct PlayerStart {
@@ -54,7 +70,7 @@ struct EnemyRecord {
 };
 
 struct Level {
-    std::uint16_t palBank, dalleBank, objetBank, monsBank;
+    std::uint16_t palBank = 0, dalleBank = 0, objetBank = 0, monsBank = 0;
     std::vector<Sector> sectors;
     std::vector<EnemyRecord> enemies;
     std::optional<PlayerStart> playerStart;

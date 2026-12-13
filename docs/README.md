@@ -20,6 +20,7 @@ No chronological "Step 204" reports here. Each chapter explains **one system**, 
 | [HUD, map and terminals](systems/interfaces.md) | The original 320×200 presentation, transfer terminals and modal interfaces. |
 | [Audio](systems/audio.md) | DSS sound banks, channels, effects, and the odd business of timing. |
 | [Rendering](systems/rendering.md) | DALLE walls, SOL floor/ceiling, sprites, palette and the software renderer. |
+| [Shared C++17 guide](../../VortexEngine/docs/cpp17.md) | Source conventions, diagnostics and review workflow for the sibling checkouts |
 
 ## The reference shelf
 
@@ -127,9 +128,20 @@ include/vortex/
 
 The readers in src/extremis/resources decode sprite banks, sector records, palettes and bounded executable text. World resolves sector coordinates and door geometry. Gameplay selects enemy profiles, animations, impacts and the original bomb damage rule. Original textures reach the renderer through versioned Vortex banks. The HUD selects helmet geometry, panel edge colors, content and transition tables in src/extremis/ui. GpuView binds those inputs to the public Vortex scene and overlay passes. The CPU presenter uses the corresponding overlay layout. Device staging, atlas updates, shader recording and retries live in Vortex. Application sessions retain the SDL window, presentation timing and sequence transitions.
 
-ARCH-021 gameplay builds need the modified sibling checkout (`-DEXTREMIS_VORTEX_SOURCE_DIR=../VortexEngine`) or a package installed from it (`-DEXTREMIS_USE_INSTALLED_VORTEX=ON` and `-DCMAKE_PREFIX_PATH=/path/to/prefix`). The default submodule at `da6111e` predates the new APIs.
+The default submodule pins Vortex at `542d8c7e54e99a8fa9e9ab7b3d2f4207b6fa5f60` for ARCH-021. To test local engine edits, select the sibling checkout (`-DEXTREMIS_VORTEX_SOURCE_DIR=../VortexEngine`) or a package installed from it (`-DEXTREMIS_USE_INSTALLED_VORTEX=ON` and `-DCMAKE_PREFIX_PATH=/path/to/prefix`). Check the selected path in the build's `CMakeCache.txt`.
 
 The [door controller](../src/extremis/world/door_control.cpp) publishes the Vortex opening geometry and uses directed sector crossings. [Weapon fire](../src/extremis/gameplay/player/weapon_fire.cpp) submits motion and contact policy to the stable ray slots. [Item presentation](../src/app/session/item_animation.cpp) consumes frame completion, and [ambient effects](../src/extremis/ui/ambient_effects.cpp) selects the original lamp color and attenuation. The [GPU view](../src/extremis/render/first_person/presentation/gpu_view.cpp) passes the resolved scene color to the engine compositor. The regression cases include `dos_door_states`, `door_interaction_collision`, `equipped_weapon_fire`, `original_ending`, `ambient_effects`, and the two `original_frame` cases with the level-23 references.
+
+## C++17 maintenance
+
+The [shared guide](../../VortexEngine/docs/cpp17.md) covers the compiler checks and review workflow. These port-specific contracts have dedicated regressions.
+
+| Contract | Implementation and regression |
+|---|---|
+| Level geometry | The [LAB reader](../src/extremis/resources/game_lab.cpp) validates indices before traversal. [Sector coordinates](../include/extremis/resources/sector_coordinates.h) preserve wall order and convert to world coordinates. A panel can retain coincident endpoints, while a door or map marker needs a direction. See `game_lab_reader`, `closed_doors`, `original_items_inventory` and `enhanced_map`. |
+| Input and timing | [Player input](../src/platform/sdl/input/player_input.cpp) updates mouse capture even when the camera is absent. [Movie playback](../src/extremis/cinematics/movie_player.h) keeps slot zero for stop and discards queued key repeats on a full startup skip. See `player_input_events`, `native_startup_skip` and `original_enemies`. |
+| Elapsed time | The [countdown test](../tests/bomb_tests.cpp) covers replacement and updates that cross several clock thresholds in one step. See `placed_bomb_clock`. |
+| Diagnostic builds | The CMake targets that own conditional class declarations propagate the Debug definition to their consumers. [Session tests](../tests/CMakeLists.txt) keep their diagnostic handlers available in Release. The menu and effect test executables keep their assertions enabled. See `survival_session`, `port_menu` and `vortex_enhanced_gore`. |
 
 ## Architecture review
 

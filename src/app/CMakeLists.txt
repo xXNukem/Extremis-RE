@@ -5,7 +5,8 @@ add_library(session_interfaces STATIC
     session/item_animation.cpp
     session/map_session.cpp
     session/item_input.cpp)
-target_compile_definitions(session_interfaces PRIVATE $<$<CONFIG:Debug>:EXTREMIS_DEBUG_MENU=1>)
+# All consumers must see the same declarations of ItemSession.
+target_compile_definitions(session_interfaces PUBLIC $<$<CONFIG:Debug>:EXTREMIS_DEBUG_MENU=1>)
 target_link_libraries(session_interfaces PUBLIC Vortex::Core Vortex::InputSDL survival_session original_hud door_control SDL3::SDL3)
 target_compile_features(session_interfaces PUBLIC cxx_std_17)
 set_target_properties(session_interfaces PROPERTIES CXX_EXTENSIONS NO)

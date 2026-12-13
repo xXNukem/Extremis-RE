@@ -1,29 +1,30 @@
-#include <vortex/world/region_actor.h>
-#include <vortex/render/first_person/sprites/actor_poses.h>
+#include "extremis/gameplay/enemies/enemy_system.h"
+#include "extremis/gameplay/enemies/enemy_navigation.h"
+#include "extremis/gameplay/enemies/enemy_profiles.h"
+#include "extremis/gameplay/enemies/enhanced_gore.h"
+#include "extremis/gameplay/enemies/gore_palette.h"
+#include "extremis/world/door_control.h"
+#include "extremis/world/objet_collision.h"
+
 #include <vortex/core/frame_sequence.h>
 #include <vortex/core/geometry/box_contact.h>
+#include <vortex/core/math/constants.h>
+#include <vortex/render/first_person/sprites/actor_poses.h>
 #include <vortex/render/first_person/sprites/billboard_query.h>
-#include <cstddef>
-#include <functional>
-#include <cstdint>
-#include <filesystem>
-#include <optional>
-#include <vector>
-#include "extremis/gameplay/enemies/enemy_system.h"
-#include "extremis/world/door_control.h"
-#include "vortex/core/math/constants.h"
-#include "extremis/gameplay/enemies/enemy_profiles.h"
-#include "extremis/gameplay/enemies/gore_palette.h"
-#include "extremis/gameplay/enemies/enemy_navigation.h"
+#include <vortex/world/region_actor.h>
 
-#include "extremis/world/objet_collision.h"
 #include <algorithm>
 #include <cmath>
-#include <fstream>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <iterator>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace enemies {
 namespace {
@@ -34,13 +35,58 @@ constexpr unsigned waiting[]{4,4,4,4,5,5,5,5,4,4,4,4,5,5,5,5,
                              4,4,4,4,5,5,5,5,5,6,8,8,7,6,5,4};
 constexpr unsigned attack[]{5,6,8,8,7,6,5};
 constexpr unsigned damage[]{1,1,1,2,5,4};
+static_assert(std::size(attack) == std::size(original::attack6));
+static_assert(std::size(waiting) == std::size(original::waiting5));
+static_assert(std::size(waiting) == std::size(original::waiting6));
+
 void frame(game_lab::EnemyRecord& enemy, unsigned image)
 {
     enemy.sprite=std::uint16_t(0x8000|(enemy.sprite&0x2000)|image);
 }
 
-
+bool clearPath(const collision::World& walls, collision::Point from, const Camera& camera)
+{
+    const double dx = camera.x - from.x;
+    const double dy = camera.y - from.y;
+    const double distance = std::hypot(dx, dy);
+    return distance < 1e-6 || !collision::rayDistance(walls, from, {dx / distance, dy / distance}, distance);
 }
+} // namespace
+
+collision::Point System::position(std::size_t index) const
+{
+    const auto& enemy = records_[index];
+    return {origins_[index].x + enemy.x, origins_[index].y + enemy.y};
+}
+
+std::vector<bool> System::visibleSectors(const game_lab::Level& level, const Camera& camera,
+                                         const std::optional<collision::Location>* knownLocation)
+{
+    // At a connection the camera can already belong to the next sector.
+    if (camera.sector) return doors::connectedSectors(level, *camera.sector);
+    const auto location = knownLocation ? *knownLocation : collision::locate(level, {camera.x, camera.y});
+    return doors::connectedSectors(level, location ? location->sector : level.sectors.size());
+}
+
+void System::waitFrame(game_lab::EnemyRecord& enemy, bool mirrorOnWrap) const
+{
+    constexpr vortex::FrameSequence cycle{std::size(waiting), vortex::Playback::loop};
+    enemy.state = 6;
+    enemy.phase = cycle.sample(enemy.phase + 1).frame;
+    if (mirrorOnWrap && !enemy.phase) enemy.sprite ^= 0x2000;
+    switch (bank_) {
+    case 5: frame(enemy, original::waiting5[enemy.phase]); break;
+    case 6: frame(enemy, original::waiting6[enemy.phase]); break;
+    default: frame(enemy, waiting[enemy.phase]); break;
+    }
+}
+
+void System::startReaction()
+{
+    reaction_ = 8;
+    sounds_.push_back(9 + (attackSound_++ & 1));
+}
+
 void System::load(const game_lab::Level& level, const std::filesystem::path& directory)
 {
     if(level.monsBank<1 || level.monsBank>original::profiles.size())
@@ -51,6 +97,7 @@ void System::load(const game_lab::Level& level, const std::filesystem::path& dir
     if (bank.images.size() != profile.frames)
         throw std::runtime_error("Invalid native monster action/effect image count");
     std::vector<collision::Point> origins;
+    origins.reserve(level.enemies.size());
     for (const auto& enemy:level.enemies) {
         const auto& sector=level.sectors.at(enemy.sector);
         if ((enemy.sprite&255)>=bank.images.size()) throw std::runtime_error("Invalid monster frame in bank "+std::to_string(level.monsBank));
@@ -80,15 +127,24 @@ void System::setEnhancedGore(bool enabled)
 {
     gore_.setEnabled(enabled);
 }
-void System::spawnEnhancedGore(std::size_t index, const Camera& camera)
+void System::finishDeath(std::size_t index, const Camera& camera)
 {
-    const auto& enemy=records_[index];
-    const collision::Point origin{origins_[index].x+enemy.x,origins_[index].y+enemy.y};
+    auto& enemy = records_[index];
+    enemy.health = 0xffff;
+    if (bank_ == 9) {
+        terminalDefeated_ = true; // EXE 0xe25e starts the ending. MONS9 has no death descriptor.
+        return;
+    }
+    const auto origin = position(index);
+    const auto elevation = baseElevation_ + (enemy.elevation & 255);
+    sounds_.push_back(17);
+    effects_.begin(origin, elevation, camera, baseHeight_, true, bank_);
     gore_.emissionBatch([&](auto& emitter) {
-        gore::emit(emitter,origin,baseElevation_+(enemy.elevation&255),baseHeight_,
-                   {camera.x,camera.y},enemy.angle*vortex::math::pi/360.0,bank_,ticks_,index);
+        gore::emit(emitter, origin, elevation, baseHeight_, {camera.x, camera.y},
+                   enemy.angle * vortex::math::pi / 360.0, bank_, ticks_, index);
     });
 }
+
 void System::rebuildScene()
 {
     scene_.objects.clear();
@@ -105,7 +161,8 @@ void System::rebuildScene()
             " state=" + std::to_string(e.state) +
             " phase=" + std::to_string(e.phase) +
             " sprite=" + std::to_string(e.sprite));
-        return sprites::Instance{origins_[i].x+e.x,origins_[i].y+e.y,baseElevation_+double(e.elevation&255),
+        const auto origin = position(i);
+        return sprites::Instance{origin.x,origin.y,baseElevation_+double(e.elevation&255),
                                  baseHeight_,image,(e.sprite&0x2000)!=0};
     },scene_.objects,0,&objectRecords_);
 }
@@ -134,44 +191,38 @@ void System::step(const game_lab::Level& level, const Camera& camera, const coll
     auto environment=gore::world(level,goreWorld_,&dynamicDoors);
     gore_.update(stepSeconds,environment.collision());
     const auto location=collision::locate(level,{camera.x,camera.y},camera.sector);
-    const auto visible=doors::connectedSectors(level,camera.sector.value_or(location ? location->sector : level.sectors.size()));
+    const auto visible = visibleSectors(level, camera, &location);
     for (std::size_t i=0;i<records_.size();++i) {
         auto& e=records_[i];
         if (e.health==0xffff) continue;
         if (e.behavior==2 && e.sector<visible.size() && visible[e.sector]) e.behavior=3;
-        if (bank_==5) { advance5(i,level,camera,walls,location,dynamicDoors,objets); continue; }
-        if (e.state==5) {
-            frame(e,(e.phase&1)?9:5);
-            if (vortex::stepUntil(e.phase,8)) {
-                e.health=0xffff;
-                if (bank_==9) terminalDefeated_=true; // EXE 0xe25e: ending, no explosion.
-                else {
-                    sounds_.push_back(17);
-                    effects_.begin({origins_[i].x+e.x,origins_[i].y+e.y},
-                        baseElevation_+(e.elevation&255),camera,baseHeight_,true,bank_);
-                    spawnEnhancedGore(i,camera);
-                }
-            }
-        } else if (e.state==4 && e.phase<(bank_==6?3u:1u)) {
-            ++e.phase; frame(e,(e.phase&1)?9:5);
+        if (bank_ == 5) {
+            advance5(i, level, camera, walls, location, dynamicDoors, objets);
+            continue;
         }
-        else if (e.state==2) {
-            if (vortex::stepUntil(e.phase,7)) {
-                e.phase=0; e.state=0; advance(i,level,camera,walls,location,dynamicDoors,objets);
-            }
-            else {
-                frame(e,bank_==6?original::attack6[e.phase]:attack[e.phase]);
-                const collision::Point p{origins_[i].x+e.x,origins_[i].y+e.y};
-                const double dx=camera.x-p.x,dy=camera.y-p.y,d=std::hypot(dx,dy);
-                if (e.phase==2 && (bank_!=6 || !reaction_) && location && location->sector==e.sector &&
-                    (bank_==6 || d<1e-6 || !collision::rayDistance(walls,p,{dx/d,dy/d},d))) {
-                    reaction_=8; sounds_.push_back(9+(attackSound_++&1));
-                }
-            }
-        } else {
-            if (e.state==4) { e.state=0; e.phase=0; }
-            advance(i,level,camera,walls,location,dynamicDoors,objets);
+        if (e.state == 5) {
+            // Death selects the image before incrementing. Hurt increments first.
+            frame(e, (e.phase & 1) ? 9 : 5);
+            if (vortex::stepUntil(e.phase, 8)) finishDeath(i, camera);
+            continue;
         }
+        if (e.state == 4 && e.phase < (bank_ == 6 ? 3u : 1u)) {
+            ++e.phase;
+            frame(e, (e.phase & 1) ? 9 : 5);
+            continue;
+        }
+        if (e.state == 2 && !vortex::stepUntil(e.phase, std::size(attack))) {
+            frame(e, bank_ == 6 ? original::attack6[e.phase] : attack[e.phase]);
+            if (e.phase != 2 || !location || location->sector != e.sector) continue;
+            // MONS6 ignores line of sight but cannot restart the shared reaction.
+            if (bank_ == 6 ? !reaction_ : clearPath(walls, position(i), camera)) startReaction();
+            continue;
+        }
+        if (e.state == 2 || e.state == 4) {
+            e.state = 0;
+            e.phase = 0;
+        }
+        advance(i, level, camera, walls, location, dynamicDoors, objets);
     }
     // EXE 0x165db..0x166b5: one shared reaction, 2 health units × 8 updates.
     if (reaction_) {
@@ -187,18 +238,18 @@ void System::advance(std::size_t i, const game_lab::Level& level, const Camera& 
                      const std::vector<doors::Door>& dynamicDoors, const sprites::Scene* objets)
 {
     auto& e=records_[i];
-    const collision::Point p{origins_[i].x+e.x,origins_[i].y+e.y};
+    const auto p = position(i);
     if (bank_==6) {
         // EXE 0xe90b..0xe9f0: stationary, same-sector Chebyshev proximity.
         if (playerLocation && playerLocation->sector==e.sector &&
             std::max(std::abs(camera.x-p.x),std::abs(camera.y-p.y))<original::profiles[5].reach) {
             e.state=2; e.phase=1; frame(e,original::attack6[1]);
         } else {
-            e.state=6; e.phase=vortex::FrameSequence{32,vortex::Playback::loop}.sample(e.phase+1).frame; frame(e,original::waiting6[e.phase]);
+            waitFrame(e, false);
         }
         return;
     }
-    auto location=collision::locate(level,p,e.sector);
+    const auto location = collision::locate(level, p, e.sector);
     if (!location) return;
     e.polygon=std::uint16_t(location->polygon);
     std::optional<collision::Point> destination;
@@ -211,19 +262,22 @@ void System::advance(std::size_t i, const game_lab::Level& level, const Camera& 
         const auto homeLocation=collision::locate(level,home,location->sector);
         if (homeLocation) destination=waypoint(level,*location,p,*homeLocation,home);
     }
-    if (!destination) { e.state=6; e.phase=vortex::FrameSequence{32,vortex::Playback::loop}.sample(e.phase+1).frame; frame(e,waiting[e.phase]); return; }
-    const double dx=destination->x-p.x,dy=destination->y-p.y;
-    const bool samePlayerPolygon=playerLocation && location->sector==playerLocation->sector &&
-                                 location->polygon==playerLocation->polygon;
-    const double distance=std::hypot(camera.x-p.x,camera.y-p.y);
-    if (samePlayerPolygon && pursuing && std::abs(camera.x-p.x)<100 && std::abs(camera.y-p.y)<100 &&
-        (distance<1e-6 || !collision::rayDistance(walls,p,{(camera.x-p.x)/distance,(camera.y-p.y)/distance},distance))) {
-        e.state=2; e.phase=1; e.sprite^=0x2000; frame(e,attack[1]); return;
+    if (!destination) {
+        waitFrame(e, false);
+        return;
     }
-    if (!pursuing && std::max(std::abs(dx),std::abs(dy))<50) {
-        e.state=6; e.phase=vortex::FrameSequence{32,vortex::Playback::loop}.sample(e.phase+1).frame;
-        if (!e.phase) e.sprite^=0x2000;
-        frame(e,waiting[e.phase]); return;
+    const bool samePlayerPolygon = playerLocation && samePolygon(*location, *playerLocation);
+    if (samePlayerPolygon && pursuing && std::abs(camera.x - p.x) < 100 && std::abs(camera.y - p.y) < 100 &&
+        clearPath(walls, p, camera)) {
+        e.state = 2;
+        e.phase = 1;
+        e.sprite ^= 0x2000;
+        frame(e, attack[1]);
+        return;
+    }
+    if (!pursuing && std::max(std::abs(destination->x - p.x), std::abs(destination->y - p.y)) < 50) {
+        waitFrame(e, true);
+        return;
     }
     const bool connectionMode=e.behavior>=3 && playerLocation && e.sector!=playerLocation->sector;
     // MONS1 keeps forward-only playback. The other walking banks use the
@@ -241,7 +295,7 @@ void System::move(std::size_t i,const game_lab::Level& level,const vortex::Regio
     const bool jump=bank_==5;
     const int phase=jump ? original::signedPhase(e.phase)
                          : (e.state==0 && e.phase<5 ? e.phase : 0);
-    vortex::RegionActorPose pose{{origins_[i].x+e.x,origins_[i].y+e.y},
+    vortex::RegionActorPose pose{position(i),
                                   e.sector,e.polygon,e.angle,phase,(e.sprite&0x2000)!=0};
     const collision::Settings settings;
     const vortex::RegionActorMotion motion{walls,settings.slide(),720,
@@ -342,10 +396,9 @@ void System::constrainPlayer(const game_lab::Level& level, const Camera& before,
     after.x=corrected.x; after.y=corrected.y;
 }
 bool System::blocksInterface(const game_lab::Level& level, const Camera& camera,
-                             const std::vector<doors::Door>& dynamicDoors) const
+                             const std::vector<doors::Door>& /*dynamicDoors*/) const
 {
-    const auto location=collision::locate(level,{camera.x,camera.y},camera.sector);
-    const auto visible=doors::connectedSectors(level,camera.sector.value_or(location ? location->sector : level.sectors.size()));
+    const auto visible = visibleSectors(level, camera);
     for (const auto& e:records_) {
         if (e.health==0xffff || e.sector>=level.sectors.size()) continue;
         if (visible[e.sector]) return true;
@@ -359,9 +412,6 @@ std::vector<unsigned> System::takeSounds()
     for (auto id:sounds_) if (std::find(result.begin(),result.end(),id)==result.end()) result.push_back(id);
     sounds_.clear(); return result;
 }
-} // namespace enemies
-
-namespace enemies {
 bool System::terminalDefeated() const
 {
     return terminalDefeated_;

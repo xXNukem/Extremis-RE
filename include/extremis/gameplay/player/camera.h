@@ -13,10 +13,13 @@ struct Camera {
     // DOS posture, advanced at the port's adapted 18 Hz cadence.
     double postureHeight = eyeHeight;
     double postureTime = 0;
-    double movementStep = 10; // DOS walking step at 18 Hz; scaled to port speed.
-    unsigned bobPhase = 0;
+    static constexpr double runHeight = 150; // Minimum posture for running.
+    static constexpr double walkingStep = 10; // Native units per 18 Hz tick.
+    double movementStep = walkingStep;
+    static constexpr unsigned bobCycle = 144;
+    unsigned bobPhase = 0; // [0, bobCycle), in sixteenths of a sample.
     double bobStartX = 0, bobStartY = 0;
-    std::optional<unsigned> sector; // Authoritative after spawn / connection crossing.
+    std::optional<unsigned> sector{}; // Authoritative after spawn / connection crossing.
     vortex::CameraPose renderPose() const;
     double viewHeight() const;
 };

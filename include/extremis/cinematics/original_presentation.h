@@ -36,6 +36,7 @@ public:
     const std::vector<std::uint32_t>& pixels() const;
 private:
     void enter(Screen screen);
+    void localizeCard(unsigned card);
     void logo(int t, bool scaled);
     void colors();
     const anm_format::Animation& movie() const;

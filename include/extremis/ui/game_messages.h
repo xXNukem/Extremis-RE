@@ -16,9 +16,11 @@ public:
     void postDestruction(std::int32_t remaining);
     void clear();
     void update(double seconds, bool active);
+    // Borrowed until the next queue mutation.
     std::array<std::string_view,5> visible() const;
 private:
-    void post(Id id,std::string_view value);
+    void post(Id id, std::string_view value);
+    void dropOldest();
     struct Entry { Id id=Id::PortalLocked; std::string text; double age = 0; };
     std::array<Entry,5> entries_{};
     unsigned size_ = 0;

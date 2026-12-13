@@ -87,7 +87,7 @@ The original starting values are simple enough:
 
 In the port, [`player_vitals.cpp`](../../src/extremis/gameplay/player/player_vitals.cpp) tracks this state separately from the HUD. Nominal oxygen consumption uses the 160 Hz clock, doubles for increased-use conditions, and pauses when gameplay simulation is inactive. Health and oxygen deaths are distinct causes. The UI merely displays what the simulation owns.
 
-A diagnostic F5/F7 path exists for tests in Debug builds. It is **not** a player feature in Release. The current Release test fixture that assumes those diagnostic controls are available is documented as a test-configuration issue.
+Debug gameplay supports diagnostic input such as F5 and F7. The Release game disables it. The [survival test target](../../tests/CMakeLists.txt) compiles its own copies of the input and session handlers with diagnostic input enabled in both configurations. This lets the test exercise the same resource changes without changing the game build.
 
 ## What's faithful, what's still adapted?
 

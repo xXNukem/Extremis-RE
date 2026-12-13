@@ -1,15 +1,43 @@
-#include <cstddef>
-#include <filesystem>
-#include <memory>
-#include <optional>
-#include <string>
-#include <vector>
 #include "extremis/audio/game_audio.h"
+#include "extremis/resources/game_lab.h"
 #include "extremis/world/door.h"
 #include "platform/sdl/audio/audio_player.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <filesystem>
 #include <iostream>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace {
+constexpr std::size_t movingDoorEffect = 27;
+
+constexpr std::size_t deathEffect(GameAudio::DeathSound cause)
+{
+    if (cause == GameAudio::DeathSound::Oxygen) return 26;
+    if (cause == GameAudio::DeathSound::SelfDestruction) return 29;
+    return 25;
+}
+
+bool audibleDoorMotion(const game_lab::Level& level, const std::vector<doors::Door>& doors,
+                       std::optional<unsigned> listenerSector)
+{
+    if (listenerSector && *listenerSector >= level.sectors.size()) return false;
+    const auto* sector = listenerSector ? &level.sectors[*listenerSector] : nullptr;
+    return std::any_of(doors.begin(), doors.end(), [&](const doors::Door& door) {
+        if (door.stateIndex >= level.connectionStates.size()) return false;
+        const auto matches = [&](const game_lab::Wall& wall) {
+            return game_lab::isConnectionWall(wall.type) && wall.extra == door.stateIndex;
+        };
+        if (sector && std::none_of(sector->walls.begin(), sector->walls.end(), matches)) return false;
+        const auto state = level.connectionStates[door.stateIndex];
+        return doors::dos::phase(state) > 0 && doors::dos::leafVisible(state);
+    });
+}
+} // namespace
 
 GameAudio::GameAudio() : player_(std::make_unique<audio::Player>()) {}
 GameAudio::~GameAudio() = default;
@@ -45,7 +73,7 @@ void GameAudio::beginDeath(DeathSound cause)
     death_ = cause;
     // Original direct death branches: AX=0 -> BANK[25], AX=1 -> BANK[26].
     // Native DSS loop semantics are retained; no forced repeat or invented timer.
-    player_->play(cause == DeathSound::Oxygen ? 26 : cause == DeathSound::SelfDestruction ? 29 : 25);
+    player_->play(deathEffect(cause));
 }
 void GameAudio::pause(bool paused) { player_->pause(paused); }
 
@@ -73,7 +101,7 @@ void GameAudio::stopEffects()
 void GameAudio::endDeath()
 {
     if (!death_) return;
-    player_->stop(*death_ == DeathSound::Oxygen ? 26 : *death_ == DeathSound::SelfDestruction ? 29 : 25);
+    player_->stop(deathEffect(*death_));
     death_.reset();
 }
 
@@ -112,23 +140,12 @@ void GameAudio::updateFootsteps(unsigned footsteps)
 void GameAudio::updateDoors(const game_lab::Level& level, const std::vector<doors::Door>& doors,
                             bool active, std::optional<unsigned> listenerSector)
 {
-    const bool moving = active && std::any_of(doors.begin(),doors.end(),[&](const auto& door) {
-        if (door.stateIndex>=level.connectionStates.size()) return false;
-        if (listenerSector) {
-            if (*listenerSector>=level.sectors.size()) return false;
-            const auto& walls=level.sectors[*listenerSector].walls;
-            if (std::none_of(walls.begin(),walls.end(),[&](const auto& wall) {
-                    return (wall.type&0xf000)==0x1000 && wall.extra==door.stateIndex;
-                })) return false;
-        }
-        const auto state=level.connectionStates[door.stateIndex];
-        return doors::dos::phase(state)>0 && doors::dos::leafVisible(state);
-    });
+    const bool moving = active && audibleDoorMotion(level, doors, listenerSector);
     // One full effect per movement episode. Keep the latch until movement ends,
     // even when the shorter audio has already finished; never force a repeat or
     // truncate its tail when the door reaches an endpoint.
-    const bool started=player_->trigger(27,vortex::audio::Trigger::oncePerActivation,moving);
-    const auto stats = player_->statistics(27);
+    const bool started = player_->trigger(movingDoorEffect, vortex::audio::Trigger::oncePerActivation, moving);
+    const auto stats = doorStatistics();
     if (started && stats) std::cout << "Door audio ID=27 request=" << stats->requests
                                     << " decodedFrames=" << stats->decodedFrames << " repeat=off\n";
     if (stats && stats->completed != reportedCompletions_) {
@@ -141,7 +158,7 @@ void GameAudio::updateDoors(const game_lab::Level& level, const std::vector<door
 
 std::optional<audio::PlaybackStats> GameAudio::doorStatistics()
 {
-    return effectStatistics(27);
+    return effectStatistics(movingDoorEffect);
 }
 
 std::optional<audio::PlaybackStats> GameAudio::effectStatistics(std::size_t id)

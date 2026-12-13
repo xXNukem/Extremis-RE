@@ -1,18 +1,25 @@
-#include <cstdint>
-#include <filesystem>
-#include <vector>
+#include "language_fixture.h"
+#include "test_check.h"
 #include "extremis/cinematics/original_presentation.h"
 #include "extremis/ui/localization.h"
+
 #include <algorithm>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
 #include <iostream>
 #include <limits>
-#include <stdexcept>
 #include <utility>
+#include <vector>
 
-using namespace original_presentation;
 namespace {
+using original_presentation::Phase;
+using original_presentation::Presentation;
+using original_presentation::Resources;
+using original_presentation::Screen;
+using original_presentation::loadResources;
 constexpr double tick=7457.0/1193182.0,pulse=1.0/70;
-void check(bool ok,const char* message) {if(!ok) throw std::runtime_error(message);}
+using extremis_test::check;
 Resources fixture() {
     Resources r;
     r.conceptPalette.fill(0xffffffff);r.conceptPalette[0]=255;
@@ -36,7 +43,6 @@ void fullSequence(Resources r) {
     std::vector<Screen> screens{p.screen()};
     std::vector<std::pair<unsigned,unsigned>> concept,title;
     unsigned holds=0,holdPulses=0,cardHolds=0;
-    auto previousScreen=p.screen();auto previousPhase=p.phase();
     for(unsigned i=0;i<20000 && p.screen()!=Screen::Done;++i) {
         if(p.screen()==Screen::LogoMovie || p.screen()==Screen::Title) {
             auto& frames=p.screen()==Screen::Title?title:concept;
@@ -44,7 +50,9 @@ void fullSequence(Resources r) {
             if(frames.empty() || frames.back()!=current) frames.push_back(current);
         }
         if(p.screen()==Screen::LogoHold) ++holdPulses;
-        previousScreen=p.screen();previousPhase=p.phase();p.advance(pulse);
+        const auto previousScreen = p.screen();
+        const auto previousPhase = p.phase();
+        p.advance(pulse);
         if(previousScreen==Screen::LogoHold && p.screen()!=previousScreen) {
             check(holdPulses==70,"Logo must hold for 70 retraces after each playback");
             ++holds;holdPulses=0;
@@ -115,36 +123,40 @@ void keyboard() {
     reach(p,Screen::Done,Phase::FadeOut);
 }
 void malformed() {
-    auto r=fixture();r.concept.frames.pop_back();
-    try {Presentation p(std::move(r));throw std::logic_error("Accepted missing CONCEPT frame");}
-    catch(const std::runtime_error&) {}
-    r=fixture();r.cards[2].frames[0].resize(12);
-    try {Presentation p(std::move(r));throw std::logic_error("Accepted incomplete credit canvas");}
-    catch(const std::runtime_error&) {}
+    auto resources = fixture();
+    resources.concept.frames.pop_back();
+    extremis_test::expectRejection([&] { Presentation invalid(std::move(resources)); },
+                                   "Accepted missing CONCEPT frame");
+    resources = fixture();
+    resources.cards[2].frames[0].resize(12);
+    extremis_test::expectRejection([&] { Presentation invalid(std::move(resources)); },
+                                   "Accepted incomplete credit canvas");
 }
 void localizedCards(const std::filesystem::path& data) {
     using localization::Language;
     Language language=Language::English;
-    localization::bind(&language);
+    const localization::ScopedLanguage languageScope(language);
     Presentation english(loadResources(data));
     reach(english,Screen::Presente,Phase::FadeIn);
     const auto original=english.indices();
-    language=Language::Spanish;
+    extremis_test::selectLanguage(language, Language::Spanish);
     Presentation spanish(loadResources(data));
     reach(spanish,Screen::Presente,Phase::FadeIn);
     check(spanish.screen()==english.screen() && spanish.phase()==english.phase() &&
           spanish.brightness()==english.brightness(),"Localized credit changed timing");
     check(spanish.indices()!=original,"Spanish credit was not overlaid");
-    language=Language::French;
+    extremis_test::selectLanguage(language, Language::French);
     Presentation french(loadResources(data));
     reach(french,Screen::Presente,Phase::FadeIn);
     check(french.indices()==original,"French original credit changed");
-    localization::bind(nullptr);
 }
 }
 int main(int argc,char** argv) {
     try {
-        fullSequence(fixture());timingAndGraphics();keyboard();malformed();
+        fullSequence(fixture());
+        timingAndGraphics();
+        keyboard();
+        malformed();
         if(argc>1) {fullSequence(loadResources(argv[1]));localizedCards(argv[1]);}
         std::cout<<"Original startup order/frames/fades/timing/keyboard tests passed"<<(argc>1?" with original resources":"")<<"\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

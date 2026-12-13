@@ -1,9 +1,35 @@
+#include "extremis/gameplay/player/player_inventory.h"
+
+#include <algorithm>
 #include <array>
 #include <cstdint>
-#include "extremis/gameplay/player/player_inventory.h"
-#include <algorithm>
+#include <utility>
 
 namespace player {
+namespace {
+constexpr std::uint16_t emptyPanel = 0xffff;
+
+// Panel quantities are whole seconds. A depleted container stays in its
+// slot, so a later exchange must return an empty container of the same kind.
+Transfer takeTimedSupply(int& slot, std::uint16_t& contents, bool allowChargedExchange)
+{
+    if (slot > 0 && !allowChargedExchange) return Transfer::Capacity;
+    const int seconds = contents & 0x0fff;
+    const int previous = std::exchange(slot, seconds * Vitals::ticksPerSecond);
+    if (previous < 0) {
+        contents = emptyPanel;
+        return Transfer::Taken;
+    }
+    contents = std::uint16_t((contents & 0xf000) | (previous / Vitals::ticksPerSecond));
+    return Transfer::Exchanged;
+}
+} // namespace
+
+void Inventory::storeEquippedSlot()
+{
+    if (weapon_ < weaponAmmo_.size()) weaponAmmo_[weapon_] = ammunition_;
+}
+
 void Inventory::startWith(const Loadout& loadout)
 {
     cards_ = loadout.cards;
@@ -14,7 +40,7 @@ void Inventory::startWith(const Loadout& loadout)
     weapon_ = loadout.weapon;
     ammunition_ = loadout.ammunition;
     weaponAmmo_.fill(-1);
-    if (weapon_<weaponAmmo_.size()) weaponAmmo_[weapon_] = ammunition_;
+    storeEquippedSlot();
     batteryMode_ = BatteryMode::Off;
 }
 
@@ -29,28 +55,29 @@ Transfer Inventory::replaceCard(std::uint16_t& contents, unsigned slot)
 }
 Transfer Inventory::takeSupply(std::uint16_t& contents, bool exchangeChargedBattery)
 {
-    if (contents == 0xffff) return Transfer::Empty;
-    const unsigned kind = contents >> 12, amount = contents & 0xfff;
-    if (kind==0) {
-        if (battery_>0 && !exchangeChargedBattery) return Transfer::Capacity;
-        const int previous=battery_;
-        battery_=int(amount)*Vitals::ticksPerSecond;
-        contents=previous<0 ? 0xffff : std::uint16_t(previous/Vitals::ticksPerSecond);
-        return previous<0?Transfer::Taken:Transfer::Exchanged;
+    if (contents == emptyPanel) return Transfer::Empty;
+    switch (contents >> 12) {
+    case 0:
+        return takeTimedSupply(battery_, contents, exchangeChargedBattery);
+    case 1:
+        if ((contents & 0x0fff) > Vitals::maximumOxygen / Vitals::ticksPerSecond)
+            return Transfer::Unsupported;
+        return takeTimedSupply(oxygenReserve_, contents, false);
+    case 2:
+        return takeInjector(contents);
+    case 3:
+    case 4:
+    case 5:
+        return takeCard(contents);
+    case 6:
+        // EXE 0x191a8..0x191d2 initializes the single slot to 100 on pickup.
+        if (mine_ >= 0) return Transfer::Capacity;
+        mine_ = 100;
+        contents = emptyPanel;
+        return Transfer::Taken;
+    default:
+        return Transfer::Unsupported;
     }
-    // EXE 0x191a8..0x191d2: one mine slot, initialized to 100 on pickup.
-    if (kind == 6) {
-        if (mine_>=0) return Transfer::Capacity;
-        mine_=100; contents=0xffff; return Transfer::Taken;
-    }
-    if (kind == 2) return takeInjector(contents);
-    if (kind >= 3 && kind <= 5) return takeCard(contents);
-    if (kind != 1 || amount > 1800) return Transfer::Unsupported;
-    if (oxygenReserve_ > 0) return Transfer::Capacity; // Original replacement choice pending.
-    const int previous = oxygenReserve_;
-    oxygenReserve_ = int(amount) * Vitals::ticksPerSecond;
-    contents = previous < 0 ? 0xffff : 0x1000;
-    return previous < 0 ? Transfer::Taken : Transfer::Exchanged;
 }
 
 Transfer Inventory::takeInjector(std::uint16_t& contents)
@@ -59,7 +86,7 @@ Transfer Inventory::takeInjector(std::uint16_t& contents)
         if (slot > 0) continue;
         const int previous = slot;
         slot = contents & 0xfff;
-        contents = previous < 0 ? 0xffff : 0x2000;
+        contents = previous < 0 ? emptyPanel : 0x2000;
         return previous < 0 ? Transfer::Taken : Transfer::Exchanged;
     }
     return Transfer::Capacity;
@@ -70,7 +97,7 @@ Transfer Inventory::takeCard(std::uint16_t& contents)
     for (auto& slot : cards_) {
         if (slot >= 0) continue;
         slot = int(contents)-0x3000; // (kind-3)<<12 | card identifier.
-        contents = 0xffff;
+        contents = emptyPanel;
         return Transfer::Taken;
     }
     return Transfer::Capacity;
@@ -78,35 +105,38 @@ Transfer Inventory::takeCard(std::uint16_t& contents)
 
 Transfer Inventory::exchangeWeapon(std::uint16_t& contents)
 {
-    if (contents == 0xffff) return Transfer::Empty;
+    if (contents == emptyPanel) return Transfer::Empty;
     const unsigned next = contents >> 12;
-    if (next > 5) return Transfer::Unsupported;
-    const unsigned ammunition = contents & 0xfff;
-    if (!multipleWeaponSlots_) {
-        // Exact original exchange: the previous equipped gun returns to the cabinet.
-        contents = std::uint16_t((weapon_<<12) | unsigned(ammunition_));
-        weapon_ = next;
-        ammunition_ = int(ammunition);
-        // Classic exchanges invalidate any dormant arsenal to prevent duplication.
+    if (next >= weaponAmmo_.size()) return Transfer::Unsupported;
+    const int ammunition = contents & 0x0fff;
+
+    auto result = Transfer::Exchanged;
+    if (multipleWeaponSlots_) {
+        if (weapon_ >= weaponAmmo_.size()) return Transfer::Unsupported;
+        storeEquippedSlot();
+        // Only the incoming family is exchanged. A first pickup empties the cabinet.
+        const int previous = weaponAmmo_[next];
+        if (previous < 0) {
+            contents = emptyPanel;
+            result = Transfer::Taken;
+        } else {
+            contents = std::uint16_t((next << 12) | unsigned(previous));
+        }
+    } else {
+        // Classic mode always returns the equipped item and clears dormant slots.
+        contents = std::uint16_t((weapon_ << 12) | unsigned(ammunition_));
         weaponAmmo_.fill(-1);
-        weaponAmmo_[weapon_] = ammunition_;
-        return Transfer::Exchanged;
     }
-    weaponAmmo_[weapon_] = ammunition_;
-    const int previous = weaponAmmo_[next];
-    // Same weapon family: replace only its own slot, leaving that gun in the cabinet.
-    // First pickup: the cabinet becomes empty, other weapon slots are untouched.
-    contents = previous<0 ? 0xffff : std::uint16_t((next<<12) | unsigned(previous));
-    weaponAmmo_[next] = int(ammunition);
     weapon_ = next;
-    ammunition_ = int(ammunition);
-    return previous<0 ? Transfer::Taken : Transfer::Exchanged;
+    ammunition_ = ammunition;
+    storeEquippedSlot();
+    return result;
 }
 
 void Inventory::setMultipleWeaponSlots(bool enabled)
 {
     if (multipleWeaponSlots_==enabled) return;
-    if (weapon_<weaponAmmo_.size()) weaponAmmo_[weapon_] = ammunition_;
+    storeEquippedSlot();
     multipleWeaponSlots_ = enabled;
 }
 
@@ -116,7 +146,7 @@ bool Inventory::selectWeapon(unsigned index)
 {
     if (!multipleWeaponSlots_ || index>=weaponAmmo_.size() || index==weapon_ || weaponAmmo_[index]<0)
         return false;
-    if (weapon_<weaponAmmo_.size()) weaponAmmo_[weapon_] = ammunition_;
+    storeEquippedSlot();
     weapon_ = index;
     ammunition_ = weaponAmmo_[index];
     return true;
@@ -161,14 +191,12 @@ unsigned Inventory::weapon() const { return weapon_; }
 int Inventory::ammunition() const { return ammunition_; }
 bool Inventory::consumeShot()
 {
-    if (weapon_>=6 || ammunition_<=0) return false;
+    if (weapon_ >= weaponAmmo_.size() || ammunition_ <= 0) return false;
     --ammunition_;
-    weaponAmmo_[weapon_] = ammunition_;
+    storeEquippedSlot();
     return true;
 }
-} // namespace player
 
-namespace player {
 bool Inventory::setBatteryMode(BatteryMode mode)
 {
     if (mode!=BatteryMode::Off && battery_<=0) return false;
@@ -188,9 +216,6 @@ void Inventory::updateBattery(std::uint16_t gameplayTicks)
     battery_=std::max(0,battery_-int(gameplayTicks));
     if (!battery_) batteryMode_=BatteryMode::Off;
 }
-}
-
-namespace player {
 bool Inventory::useMine()
 {
     if (mine_<0) return false;

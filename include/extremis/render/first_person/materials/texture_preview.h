@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <string>
 
-// Original wall materials by default; N/M retain the provisional single-image preview.
+// Original wall materials by default; PgDn/PgUp select the provisional single-image preview.
 class TexturePreview {
 public:
     void load(const std::filesystem::path& dataDirectory, std::uint16_t dalleBank,

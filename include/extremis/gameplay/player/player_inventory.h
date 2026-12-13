@@ -45,13 +45,14 @@ public:
     bool toggleDetector();
     void updateBattery(std::uint16_t gameplayTicks);
 private:
+    void storeEquippedSlot();
     Transfer takeInjector(std::uint16_t& contents);
     Transfer takeCard(std::uint16_t& contents);
     std::array<int,3> cards_{-1,-1,-1};
     std::array<int,2> injectors_{-1,-1};
     int oxygenReserve_ = -1;
     int mine_ = -1;
-    int battery_ = -1; // Original new-game template0x1d8be DWORD -1.
+    int battery_ = -1; // Original new-game template 0x1d8be DWORD -1.
     BatteryMode batteryMode_ = BatteryMode::Off;
     unsigned weapon_ = 0;
     int ammunition_ = 500; // Original new-game template.

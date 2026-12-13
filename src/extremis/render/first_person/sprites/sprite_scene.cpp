@@ -1,22 +1,25 @@
+#include "extremis/render/first_person/sprites/sprite_scene.h"
+
+#include "extremis/resources/sector_coordinates.h"
+#include "extremis/resources/sprite_bank.h"
+#include "original_sprite_data.h"
+
 #include <vortex/core/frame_sequence.h>
 #include <vortex/render/first_person/sprites/image_animation.h>
+
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
-#include "extremis/render/first_person/sprites/sprite_scene.h"
-#include "extremis/resources/sector_coordinates.h"
-#include "original_sprite_data.h"
-
-#include <array>
-#include <algorithm>
 #include <stdexcept>
 #include <utility>
 
 namespace sprites {
 std::optional<double> worldHeight(unsigned bank, std::size_t image)
 {
-    if(bank<1 || bank>original::counts.size() || image>=original::counts[bank-1]) return {};
+    static_assert(original::heights.size() == detail::objetCounts.size());
+    if (!detail::hasObjetDimensions(bank, image)) return {};
     return original::heights[bank-1][image];
 }
 
@@ -25,18 +28,24 @@ const vortex::sprites::SpriteProgram& original::animation(unsigned bank)
     static const auto programs=[] {
         using vortex::Playback;
         using vortex::sprites::ImageCycle;
-        std::array<vortex::sprites::SpriteProgram,11> result;
+        // Bank zero is the empty program, including for unrecognized bank IDs.
+        std::array<vortex::sprites::SpriteProgram, detail::objetCounts.size() + 1> result;
         // EXE 0x14d1f..0x1517e. The patch and column tables use one-based
         // image IDs. Convert the inclusive native row spans once at load.
         const auto patch=[&](unsigned id,unsigned to,unsigned first,int x,int y,ImageCycle cycle,
                              unsigned stride=1,unsigned last=UINT32_MAX) {
             result[id].patches.push_back({to-1,first-1,x,y,cycle,stride,last});
         };
-        const auto flow=[&](unsigned id,unsigned target,const auto& table) {
-            const unsigned count=table[1];
-            vortex::sprites::ColumnFlow run{target-1,2,count&1,{}};
-            for (unsigned col=0;col<count;++col)
-                run.columns.push_back({int(table[0]+col),int(table[2+2*col]),int(table[3+2*col]+1)});
+        const auto flow = [&](unsigned id, unsigned target, const auto& table) {
+            const unsigned count = table[1];
+            if (table.size() != 2 + 2 * count)
+                throw std::logic_error("Invalid OBJET column table");
+            vortex::sprites::ColumnFlow run{target - 1, 2, count & 1, {}};
+            run.columns.reserve(count);
+            for (unsigned col = 0; col < count; ++col) {
+                const auto row = 2 + 2 * col;
+                run.columns.push_back({int(table[0] + col), int(table[row]), int(table[row + 1] + 1)});
+            }
             result[id].flows.push_back(std::move(run));
         };
         constexpr ImageCycle pair{{2,Playback::loop}},loop4{{4,Playback::loop}};

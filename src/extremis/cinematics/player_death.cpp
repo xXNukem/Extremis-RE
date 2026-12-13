@@ -1,45 +1,102 @@
-#include <vortex/core/graphics/channel_fade.h>
-#include <vortex/core/frame_sequence.h>
+#include "extremis/cinematics/player_death.h"
 #include "extremis/resources/executable_text.h"
+#include "extremis/ui/cinematic_text.h"
+#include "extremis/ui/localization.h"
+#include "extremis/ui/utf8_glyph.h"
+#include "extremis/world/pit_clock.h"
+
+#include <vortex/core/frame_sequence.h>
+#include <vortex/core/graphics/channel_fade.h>
 #include <vortex/core/graphics/frame_operations.h>
 #include <vortex/core/graphics/indexed_blit.h>
-#include <string_view>
-#include <cstddef>
+
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <string>
-#include <utility>
-#include <vector>
-#include "extremis/world/pit_clock.h"
-#include "extremis/cinematics/player_death.h"
-#include "extremis/ui/localization.h"
-#include "extremis/ui/cinematic_text.h"
-#include <algorithm>
-#include <cmath>
 #include <fstream>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace player {
 namespace {
-int glyph(unsigned char c)
-{
-    if(c>='0' && c<='9') return c-'0';
-    if(c>='A' && c<='Z') return c-'A'+10;
-    if(c>='a' && c<='z') return c-'a'+36;
-    const std::string punctuation=":-?!',.";
-    const auto p=punctuation.find(c);
-    return p==std::string::npos ? -1 : int(p)+62;
-}
-void blit(std::vector<std::uint8_t>& pixels,const spr_format::Image& image,int x,int y,int top,int bottom)
-{
-    x-=image.anchorX; y-=image.anchorY;
-    vortex::blitIndexed(image.indices.data(),image.width,image.height,image.width,{0,0,image.width,image.height},
-                        pixels.data()+320*top,320,bottom-top,320,{x,y-top,image.width,image.height},0);
+using Stage = DeathPresentation::Stage;
 
+const anm_format::Animation& movieFor(const DeathResources& resources, DeathCause cause, Stage stage)
+{
+    if (stage >= Stage::GameOverReveal) return resources.gameOver;
+    if (cause == DeathCause::Health) return resources.health;
+    if (cause == DeathCause::SelfDestruction) return resources.explosion;
+    return resources.oxygen;
 }
 
+void drawBody(std::vector<std::uint8_t>& indices, const std::vector<spr_format::Image>& body, unsigned step)
+{
+    constexpr std::array<int, 6> positions{55, 75, 95, 95, 90, 55};
+    const auto pose = step % positions.size();
+    const auto& image = body[pose];
+    // Only x55..264, y26..173 of the work page reach the visible page.
+    // The 1:1 keyed blit can clip directly to that region using the full pitch.
+    constexpr vortex::IndexedRect region{55, 26, 210, 148};
+    const int x = positions[pose] - region.x - image.anchorX;
+    const int y = -int(step) - image.anchorY;
+    auto* out = indices.data() + region.y * 320 + region.x;
+    vortex::blitIndexed(image.indices.data(), image.width, image.height, image.width,
+                        {0, 0, image.width, image.height}, out, region.width, region.height, 320,
+                        {x, y, image.width, image.height}, 0);
 }
+
+void drawGameOver(std::vector<std::uint8_t>& indices, const DeathResources& resources,
+                  unsigned progress, unsigned length)
+{
+    const auto language=localization::current();
+    const bool localized=language!=localization::Language::English;
+    std::array<std::string_view, 8> lines{};
+    for (unsigned i=0;i<lines.size();++i) {
+        const auto& line=resources.lines[i];
+        if (localized) {
+            const auto id="ending.game_over.line.0"+std::to_string(i+1);
+            lines[i]=localization::cinematicById(id,language);
+        }
+        if (lines[i].empty()) lines[i]=line;
+    }
+    const vortex::TextReveal reveal{progress, length};
+    reveal.lines(lines,60,10,[&](std::string_view line) {
+        return localized ? localization::letters(line).count() : line.size();
+    },[&](std::string_view line,int y,std::size_t visible,std::size_t count) {
+        if (localized) {
+            const auto run=localization::movieRun(resources.font,line,localization::basicGlyph,false);
+            localization::drawIndexed(indices,resources.font,line,unsigned(visible),
+                std::max(1u,unsigned(count)),run.centered(320),y,320,y+10,10,localization::basicGlyph);
+        } else {
+            const auto run = localization::nativeRun(resources.font, line, localization::basicGlyph,
+                                                      {1, 4, 0, false, false, true});
+            vortex::TextLayout box{run.centered(320),y};
+            box.prefix=visible;
+            vortex::TextCanvas<std::uint8_t>{indices.data(),320,200,320}.draw(run,box);
+        }
+    });
+}
+
+vortex::ChannelTransfer deathTransfer(DeathCause cause, Stage phase, unsigned step)
+{
+    const auto fade = [](unsigned level) {
+        return vortex::ChannelTransfer::brightness(level, vortex::ChannelEncoding::nearestSixBits);
+    };
+    if (phase == Stage::Body && step <= 25) return vortex::ChannelTransfer::tint(100 - step * 4, {63, 0, 0});
+    if (phase == Stage::MovieReveal) return vortex::ChannelTransfer::tint(100 - step * 4, {63, 63, 63});
+    if (phase == Stage::Fade) return fade(100 - step * (cause == DeathCause::Health ? 5 : 2));
+    if (phase == Stage::GameOverReveal) return fade(step * 4);
+    if (phase == Stage::GameOverFade) return fade(100 - step);
+    return vortex::ChannelTransfer::brightness(phase == Stage::Finished ? 0u : 100u);
+}
+} // namespace
+
 DeathResources loadDeathResources(const std::filesystem::path& directory)
 {
     DeathResources r;
@@ -60,21 +117,22 @@ DeathResources loadDeathResources(const std::filesystem::path& directory)
 DeathPresentation::DeathPresentation(DeathResources resources):resources_(std::move(resources))
 {
     for(const auto* movie:{&resources_.health,&resources_.oxygen,&resources_.gameOver})
-        if(movie->frames.empty() || std::any_of(movie->frames.begin(),movie->frames.end(),
-            [](const auto& f){return f.size()!=64000;})) throw std::runtime_error("Invalid death framebuffer");
+        if (!movie->hasCompleteFrames()) throw std::runtime_error("Invalid death framebuffer");
     if(resources_.body.size()!=6 || resources_.font.size()<69 || resources_.lines.size()!=8)
         throw std::runtime_error("Invalid death sprite/text resources");
     for (const auto& line:resources_.lines) textLength_+=unsigned(line.size());
-    for(const auto* bank:{&resources_.body,&resources_.font}) for(const auto& s:*bank)
-        if(s.width<=0 || s.height<=0 || s.width>320 || s.height>200 ||
-           s.indices.size()!=std::size_t(s.width)*s.height) throw std::runtime_error("Invalid death sprite");
+    for (const auto* bank : {&resources_.body, &resources_.font}) {
+        for (const auto& image : *bank) {
+            if (!image.fits(320, 200)) throw std::runtime_error("Invalid death sprite");
+        }
+    }
 }
 void DeathPresentation::loadExplosion(const std::filesystem::path& directory)
 {
     if(!resources_.explosion.frames.empty()) return;
     auto movie=anm_format::load(directory/"VAIS_EXP.ANM");
-    if(movie.frames.size()!=60 || std::any_of(movie.frames.begin(),movie.frames.end(),
-        [](const auto& f){return f.size()!=64000;})) throw std::runtime_error("Invalid ship explosion movie");
+    if (movie.frames.size() != 60 || !movie.hasCompleteFrames())
+        throw std::runtime_error("Invalid ship explosion movie");
     resources_.explosion=std::move(movie);
 }
 void DeathPresentation::reset()
@@ -88,9 +146,8 @@ void DeathPresentation::begin(DeathCause cause,const std::vector<std::uint32_t>&
 {
     if(active() || cause==DeathCause::None) return;
     if(background.size()!=64000) throw std::runtime_error("Death needs the original 320x200 canvas");
-    if(cause==DeathCause::SelfDestruction && (resources_.explosion.frames.empty() ||
-       std::any_of(resources_.explosion.frames.begin(),resources_.explosion.frames.end(),
-           [](const auto& f){return f.size()!=64000;}))) throw std::runtime_error("Missing ship explosion movie");
+    if (cause == DeathCause::SelfDestruction && !resources_.explosion.hasCompleteFrames())
+        throw std::runtime_error("Missing ship explosion movie");
     reset();
     using Gate=vortex::StageGate;
     std::vector<vortex::StageSequence<Stage>::Clip> clips{{Stage::Tint,26}};
@@ -116,8 +173,8 @@ void DeathPresentation::begin(DeathCause cause,const std::vector<std::uint32_t>&
     playback_.start(std::move(clips),Stage::Finished);
     compose();
 }
-bool DeathPresentation::takeSoundStart() { const bool b=soundStart_; soundStart_=false; return b; }
-bool DeathPresentation::takeSoundStop() { const bool b=soundStop_; soundStop_=false; return b; }
+bool DeathPresentation::takeSoundStart() { return std::exchange(soundStart_, false); }
+bool DeathPresentation::takeSoundStop() { return std::exchange(soundStop_, false); }
 void DeathPresentation::advance(double seconds,bool keyPressed,bool keyHeld)
 {
     if(!active() || stage()==Stage::Finished || !std::isfinite(seconds) || seconds<0) return;
@@ -139,74 +196,34 @@ void DeathPresentation::compose()
     const auto phase=stage();
     const auto step=playback_.frame();
     if(phase==Stage::Tint) {
-        pixels_=background_;
+        pixels_.resize(background_.size());
         const unsigned amount=tintPercent();
         const unsigned side=cause_==DeathCause::Health ? 0 : 63;
         const auto tables=vortex::makeChannelTables(vortex::ChannelTransfer::tint(amount,{63,side,side}));
         vortex::applyChannelTables(background_.data(),pixels_.data(),pixels_.size(),tables,true);
         return;
     }
-    const bool end=phase>=Stage::GameOverReveal;
-    const auto& resource=end?resources_.gameOver:cause_==DeathCause::Health?resources_.health:
-        cause_==DeathCause::SelfDestruction?resources_.explosion:resources_.oxygen;
-    const auto frame=phase==Stage::Movie ? step :
-        !end && cause_!=DeathCause::Health && phase>Stage::Movie ? resource.frames.size()-1 : 0;
-    auto indices=resource.frames[frame];
-    if(phase==Stage::Body) {
-        constexpr int x[]{55,75,95,95,90,55};
-        // Native transfer rectangle is x55..264, y26..173. Pixels outside it
-        // remain the background even though the sprite clip extends to row199.
-        auto work=indices;
-        blit(work,resources_.body[step%6],x[step%6],26-int(step),26,200);
-        vortex::blitIndexed(work.data(),320,200,320,{55,26,210,148},
-                            indices.data(),320,200,320,{55,26,210,148});
+    const auto& resource = movieFor(resources_, cause_, phase);
+    const bool holdLast = phase > Stage::Movie && phase < Stage::GameOverReveal && cause_ != DeathCause::Health;
+    std::size_t frame = 0;
+    if (phase == Stage::Movie) frame = step;
+    if (holdLast) frame = resource.frames.size() - 1;
+    const auto& page = resource.frames[frame];
+    std::vector<std::uint8_t> composed;
+    const bool overlay = phase == Stage::Body || phase > Stage::GameOverReveal;
+    if (overlay) {
+        composed = page;
+        if (phase == Stage::Body)
+            drawBody(composed, resources_.body, step);
+        else
+            drawGameOver(composed, resources_, phase == Stage::Text ? step + 1 : textLength_, textLength_);
     }
-    if(end && phase!=Stage::GameOverReveal) {
-        const auto language=localization::current();
-        const bool localized=language!=localization::Language::English;
-        std::array<std::string_view,8> lines;
-        for (unsigned i=0;i<lines.size();++i) {
-            const auto& line=resources_.lines[i];
-            if (localized) {
-                const auto id="ending.game_over.line.0"+std::to_string(i+1);
-                lines[i]=localization::cinematicById(id,language);
-            }
-            if (lines[i].empty()) lines[i]=line;
-        }
-        const vortex::TextReveal reveal{phase==Stage::Text?step+1:textLength_,textLength_};
-        reveal.lines(lines,60,10,[&](std::string_view line) {
-            return localized ? localization::letters(line).count() : line.size();
-        },[&](std::string_view line,int y,std::size_t visible,std::size_t count) {
-            if (localized) {
-                const auto run=localization::movieRun(resources_.font,line,glyph,false);
-                localization::drawIndexed(indices,resources_.font,line,unsigned(visible),
-                    std::max(1u,unsigned(count)),run.centered(320),y,320,y+10,10,glyph);
-            } else {
-                const auto run=localization::nativeRun(resources_.font,line,glyph,{1,4,0,false,false,true});
-                vortex::TextLayout box{run.centered(320),y};
-                box.prefix=visible;
-                vortex::TextCanvas<std::uint8_t>{indices.data(),320,200,320}.draw(run,box);
-            }
-        });
-    }
-    pixels_.resize(64000);
-    const auto fade=[](unsigned level) {
-        return vortex::ChannelTransfer::brightness(level,vortex::ChannelEncoding::nearestSixBits);
-    };
-    const auto transfer=[&] {
-        if(phase==Stage::Body && step<=25) return vortex::ChannelTransfer::tint(100-step*4,{63,0,0});
-        if(phase==Stage::MovieReveal) return vortex::ChannelTransfer::tint(100-step*4,{63,63,63});
-        if(phase==Stage::Fade) return fade(100-step*(cause_==DeathCause::Health?5:2));
-        if(phase==Stage::GameOverReveal) return fade(step*4);
-        if(phase==Stage::GameOverFade) return fade(100-step);
-        return vortex::ChannelTransfer::brightness(phase==Stage::Finished ? 0u : 100u);
-    };
-    vortex::IndexedMaterial{indices.data(),320,200,resource.palette.data()}.writeChannels(
-        pixels_.data(),320,transfer());
-}
+    const auto& indices = overlay ? composed : page;
+    pixels_.resize(indices.size());
+    vortex::IndexedMaterial{indices.data(), 320, 200, resource.palette.data()}.writeChannels(
+        pixels_.data(), 320, deathTransfer(cause_, phase, step));
 }
 
-namespace player {
 DeathCause DeathPresentation::cause() const
 {
     return cause_;

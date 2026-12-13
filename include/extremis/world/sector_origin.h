@@ -1,6 +1,9 @@
 #pragma once
 #include "extremis/resources/game_lab.h"
 
+#include <cstdint>
+#include <optional>
+
 namespace game_lab {
 inline std::optional<Vertex> sectorPosition(const Level& level, unsigned sector, std::uint16_t x, std::uint16_t y)
 {

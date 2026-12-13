@@ -1,22 +1,26 @@
+#include "extremis/cinematics/original_presentation.h"
+
+#include "extremis/ui/localization.h"
+#include "extremis/ui/cinematic_text.h"
+#include "extremis/ui/utf8_glyph.h"
+#include "extremis/resources/texture_bank.h"
+
 #include <vortex/core/graphics/indexed_palette.h>
 #include <vortex/core/graphics/channel_fade.h>
 #include <vortex/core/graphics/frame_tween.h>
 #include <vortex/core/graphics/indexed_material.h>
-#include <cstddef>
+#include "vortex/core/graphics/color.h"
+
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <string>
-#include <vector>
-#include "extremis/cinematics/original_presentation.h"
-#include "extremis/ui/localization.h"
-#include "extremis/ui/cinematic_text.h"
-#include "vortex/core/graphics/color.h"
-#include "extremis/resources/texture_bank.h"
-#include <algorithm>
-#include <cmath>
 #include <stdexcept>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace original_presentation {
 Resources loadResources(const std::filesystem::path& directory) {
@@ -36,16 +40,13 @@ Resources loadResources(const std::filesystem::path& directory) {
 Presentation::Presentation(Resources resources):resources_(std::move(resources)) {
     const auto validate=[](const anm_format::Animation& a,unsigned count) {
         if(a.frames.size()!=count) throw std::runtime_error("Unsupported original presentation frame count");
-        for(const auto& f:a.frames)
-            if(f.size()!=64000) throw std::runtime_error("Invalid original presentation canvas");
+        if (!a.hasCompleteFrames()) throw std::runtime_error("Invalid original presentation canvas");
     };
     validate(resources_.concept,24);validate(resources_.title,18);
     for(const auto& a:resources_.cards) validate(a,1);
     if(!resources_.creditFont.empty() && resources_.creditFont.size()!=86) throw std::runtime_error("Invalid credit font");
     const auto& s=resources_.conceptSprite;
-    if(s.width<=0 || s.height<=0 || s.width>320 || s.height>200 ||
-       s.anchorX<0 || s.anchorX>320 || s.anchorY<0 || s.anchorY>200 ||
-       s.indices.size()!=std::size_t(s.width)*s.height)
+    if (!s.fits(320, 200) || !s.anchorWithin(320, 200))
         throw std::runtime_error("Invalid CONCEPT sprite");
     enter(Screen::LogoIn);
 }
@@ -77,36 +78,46 @@ void Presentation::enter(Screen screen) {
         brightness_=0;
         const unsigned card=screen==Screen::Presente?0:1+unsigned(screen)-unsigned(Screen::Who1);
         palette_=resources_.cards[card].palette;canvas_=resources_.cards[card].frames[0];
-        if(localization::current()==localization::Language::Spanish && !resources_.creditFont.empty()) {
-            const std::string id=card?"intro.who.0"+std::to_string(card):"intro.presente";
-            const auto translated=localization::cinematicById(id,localization::current());
-            if(!translated.empty()) {
-                const int first=card?77:83,last=card?92:103;
-                const auto map=[](unsigned char c)->int {
-                    if(c>='a'&&c<='z') c=static_cast<unsigned char>(c-'a'+'A');
-                    if(c>='A'&&c<='Z') return 42+c-'A';
-                    if(c>='0'&&c<='9') return 68+c-'0';
-                    return -1;
-                };
-                std::array<std::uint8_t,256> removeWhite{};
-                std::uint8_t white=1;unsigned brightness=0;
-                for(unsigned i=1;i<256;++i) {
-                    const auto c=palette_[i],red=c>>24,green=(c>>16)&255,blue=(c>>8)&255;
-                    if(red<=180 || green<=180 || blue<=180) removeWhite[i]=std::uint8_t(i);
-                    const unsigned value=red+green+blue;
-                    if(value>brightness) {brightness=value;white=std::uint8_t(i);}
-                }
-                vortex::mapIndexed(canvas_.data(),320,200,320,{45,first,230,last-first},removeWhite.data());
-                const int w=localization::measureIndexed(resources_.creditFont,translated,map);
-                localization::drawIndexed(canvas_,resources_.creditFont,translated,1,1,
-                    std::max(0,(320-w)/2),card?79:88,320,card?93:104,11,map,false,white);
-            }
-        }
+        localizeCard(card);
         break;
     }
     }
     colors();
 }
+void Presentation::localizeCard(unsigned card)
+{
+    const auto language = localization::current();
+    if (language != localization::Language::Spanish || resources_.creditFont.empty()) return;
+    const auto id = card ? "intro.who.0" + std::to_string(card) : "intro.presente";
+    const auto text = localization::cinematicById(id, language);
+    if (text.empty()) return;
+
+    // Erase the original white lettering and reuse the first brightest
+    // palette entry as ink. Index zero remains the background.
+    std::array<std::uint8_t, 256> removeWhite{};
+    std::uint8_t white = 1;
+    unsigned brightest = 0;
+    for (unsigned i = 1; i < palette_.size(); ++i) {
+        const auto color = palette_[i];
+        const auto red = color >> 24, green = (color >> 16) & 255, blue = (color >> 8) & 255;
+        if (red <= 180 || green <= 180 || blue <= 180) removeWhite[i] = std::uint8_t(i);
+        const auto brightness = red + green + blue;
+        if (brightness > brightest) {
+            brightest = brightness;
+            white = std::uint8_t(i);
+        }
+    }
+    const vortex::IndexedRect region = card ? vortex::IndexedRect{45, 77, 230, 15}
+                                            : vortex::IndexedRect{45, 83, 230, 20};
+    vortex::mapIndexed(canvas_.data(), 320, 200, 320, region, removeWhite.data());
+    const auto map = [](unsigned char c) {
+        return localization::casqueAlphanumeric(localization::asciiUpper(c));
+    };
+    const int width = localization::measureIndexed(resources_.creditFont, text, map);
+    localization::drawIndexed(canvas_, resources_.creditFont, text, 1, 1, std::max(0, (320 - width) / 2),
+                              card ? 79 : 88, 320, card ? 93 : 104, 11, map, false, white);
+}
+
 void Presentation::logo(int t,bool scaled) {
     const auto& s=resources_.conceptSprite;
     const vortex::FrameTween pose{t,160};

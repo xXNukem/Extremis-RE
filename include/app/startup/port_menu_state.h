@@ -64,7 +64,8 @@ private:
     int monitorWidth_ = 1920, monitorHeight_ = 1080;
     int appliedWidth_ = 0, appliedHeight_ = 0;
     bool videoModeAvailable_ = true;
-    static int hitTest(float x, float y, unsigned count, bool submenu);
+    int hitTest(float x, float y) const;
+    std::string videoLabel(unsigned row) const;
     PortMenuChoice activate();
     void back();
     void changeValue(int delta);

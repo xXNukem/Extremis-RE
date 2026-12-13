@@ -2,7 +2,6 @@
 
 #include <vortex/platform/sdl_presentation.h>
 
-#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <string_view>

@@ -1,9 +1,45 @@
 #pragma once
-#include <cstddef>
-#include <cstdint>
-#include <string_view>
 #include <vortex/core/graphics/indexed_text.h>
+
+#include <cstddef>
+#include <string_view>
+
 namespace localization {
+constexpr unsigned char asciiUpper(unsigned char c)
+{
+    return c >= 'a' && c <= 'z' ? static_cast<unsigned char>(c - 'a' + 'A') : c;
+}
+
+// INVENT_T, TYPOOVER and the movie fonts share their first 69 sprites.
+constexpr int basicGlyph(unsigned char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'Z') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'z') return c - 'a' + 36;
+    constexpr std::string_view punctuation = ":-?!',.";
+    const auto index = punctuation.find(char(c));
+    return index == punctuation.npos ? -1 : 62 + int(index);
+}
+
+// Absolute indices into CASQUE.SPR. The HUD keeps the original case.
+// Only the credits and menu fold lowercase letters before lookup.
+inline constexpr int firstCasqueGlyph = 42;
+constexpr int casqueAlphanumeric(unsigned char c)
+{
+    if (c >= 'A' && c <= 'Z') return firstCasqueGlyph + c - 'A';
+    if (c >= '0' && c <= '9') return 68 + c - '0';
+    return -1;
+}
+
+constexpr int casqueGlyph(unsigned char c)
+{
+    if (const int index = casqueAlphanumeric(c); index >= 0) return index;
+    if (c == 255) return 85;
+    constexpr std::string_view punctuation = "?!'.,:-";
+    const auto index = punctuation.find(char(c));
+    return index == punctuation.npos ? -1 : 78 + int(index);
+}
+
 struct Glyph { unsigned char base; char mark; unsigned bytes; };
 inline Glyph glyph(std::string_view text, std::size_t i) {
     const auto c=static_cast<unsigned char>(text[i]);
@@ -14,19 +50,38 @@ inline Glyph glyph(std::string_view text, std::size_t i) {
     if(c==0xe2 && i+2<text.size() && d==0x80 && static_cast<unsigned char>(text[i+2])==0x99) return {'\'',0,3};
     if(c==0xc2 && d==0xbf) return {'?', 'i',2};
     if(c==0xc2 && d==0xa1) return {'!', 'i',2};
-    if(c==0xc3) {
-        const auto letter=[&](char upper,char mark)->Glyph {
-            return {static_cast<unsigned char>(d>=0xa0?upper-'A'+'a':upper),mark,2};
+    if (c == 0xc3) {
+        // Paired upper/lower forms differ by 0x20 in the continuation byte.
+        // The original mapping treats only uppercase Ò as an O with a circumflex.
+        if (d == 0x92) return {'O', 'e', 2};
+        const bool lower = d >= 0xa0;
+        const auto letter = [lower](char upper, char mark) -> Glyph {
+            const auto base = lower ? upper - 'A' + 'a' : upper;
+            return {static_cast<unsigned char>(base), mark, 2};
         };
-        if(d==0x91 || d==0xb1) return letter('N','t');
-        if(d==0x87 || d==0xa7) return letter('C','c');
-        if(d==0x86 || d==0xa6) return letter('A','e');
-        if(d==0x92) return letter('O','e');
-        if(d==0x80 || d==0xa0 || d==0x81 || d==0xa1 || d==0x82 || d==0xa2) return letter('A',d==0x80||d==0xa0?'g':d==0x81||d==0xa1?'a':'e');
-        if(d==0x88 || d==0xa8 || d==0x8a || d==0xaa || d==0x89 || d==0xa9 || d==0x8b || d==0xab) return letter('E',d==0x89||d==0xa9?'a':d==0x8b||d==0xab?'u':d==0x88||d==0xa8?'g':'e');
-        if(d==0x8c || d==0xac || d==0x8e || d==0xae || d==0x8f || d==0xaf || d==0x8d || d==0xad) return letter('I',d==0x8d||d==0xad?'a':d==0x8f||d==0xaf?'u':d==0x8c||d==0xac?'g':'e');
-        if(d==0x93 || d==0xb3 || d==0x94 || d==0xb4 || d==0x96 || d==0xb6) return letter('O',d==0x93||d==0xb3?'a':d==0x96||d==0xb6?'u':'e');
-        if(d==0x99 || d==0xb9 || d==0x9a || d==0xba || d==0x9b || d==0xbb || d==0x9c || d==0xbc) return letter('U',d==0x9a||d==0xba?'a':d==0x9c||d==0xbc?'u':d==0x99||d==0xb9?'g':'e');
+        switch (lower ? d - 0x20 : d) {
+        case 0x80: return letter('A', 'g');
+        case 0x81: return letter('A', 'a');
+        case 0x82:
+        case 0x86: return letter('A', 'e');
+        case 0x87: return letter('C', 'c');
+        case 0x88: return letter('E', 'g');
+        case 0x89: return letter('E', 'a');
+        case 0x8a: return letter('E', 'e');
+        case 0x8b: return letter('E', 'u');
+        case 0x8c: return letter('I', 'g');
+        case 0x8d: return letter('I', 'a');
+        case 0x8e: return letter('I', 'e');
+        case 0x8f: return letter('I', 'u');
+        case 0x91: return letter('N', 't');
+        case 0x93: return letter('O', 'a');
+        case 0x94: return letter('O', 'e');
+        case 0x96: return letter('O', 'u');
+        case 0x99: return letter('U', 'g');
+        case 0x9a: return letter('U', 'a');
+        case 0x9b: return letter('U', 'e');
+        case 0x9c: return letter('U', 'u');
+        }
     }
     return {'?',0,2};
 }

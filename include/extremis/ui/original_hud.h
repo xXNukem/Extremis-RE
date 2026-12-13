@@ -14,6 +14,7 @@
 
 namespace hud {
 constexpr int width = 320, height = 200, viewHeight = 150;
+inline constexpr float displayAspect = 4.f / 3;
 
 // Visual inputs only. The runtime adapter supplies the protagonist's vitals;
 // this module owns no health, oxygen, inventory, weapon or message timers.
@@ -51,7 +52,7 @@ Presentation presentation(int outputWidth, int outputHeight);
 class Renderer {
 public:
     explicit Renderer(Resources resources);
-    // Composes onto a complete 320x200 software framebuffer. No allocations.
+    // Composes onto a complete 320x200 software framebuffer. Localized messages may allocate.
     // Returns false, without writes, for an invalid framebuffer size.
     bool draw(std::vector<std::uint32_t>& pixels, const State& state) const;
     // One untouched background pixel per scanline, directly from CASQUE[1].
@@ -67,6 +68,7 @@ private:
     void weaponView(std::vector<std::uint32_t>& pixels, const State& state) const;
     void weapon(std::vector<std::uint32_t>& pixels, const State& state) const;
     int message(std::vector<std::uint32_t>& pixels, std::string_view text, int y = 16) const;
+    void radar(std::vector<std::uint32_t>& pixels, const detector::Reading& reading) const;
     void equipment(std::vector<std::uint32_t>& pixels, const State& state) const;
     Resources resources_;
     vortex::OverlayBorder border_;

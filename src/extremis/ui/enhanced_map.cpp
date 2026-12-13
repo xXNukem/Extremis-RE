@@ -6,7 +6,6 @@
 #include "extremis/ui/utf8_glyph.h"
 #include "extremis/ui/original_map.h"
 
-#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -14,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace enhanced_map {
 namespace {
@@ -33,7 +33,7 @@ constexpr vortex::SymbolStroke<std::uint32_t> playerSymbol[]{
 auto geometry(const game_lab::Level& level)
 {
     return game_lab::mapGeometry(level,game_lab::MapLayers::sectorOrder,
-        [](auto type){return (type&0xf000)==0x1000 ? 1u : 2u;});
+        [](auto type) { return game_lab::isConnectionWall(type) ? 1u : 2u; });
 }
 
 std::vector<Badge> badges(const game_lab::Level& level,const vortex::MapProjection<>& projection,
@@ -58,55 +58,71 @@ std::optional<LandmarkKind> kindFor(std::uint16_t type)
     default: return {};
     }
 }
-std::string_view glyph(LandmarkKind kind)
+struct MarkerStyle {
+    std::string_view prefix, name;
+    std::uint32_t ink;
+};
+
+constexpr MarkerStyle markerStyle(LandmarkKind kind)
 {
-    const auto language=localization::current();
-    switch(kind) {
-    case LandmarkKind::Elevator: return localization::byId("map.marker_elevator",language);
-    case LandmarkKind::WeaponLocker: return localization::byId("map.marker_weapons",language);
-    case LandmarkKind::SupplyLocker: return localization::byId("map.marker_supplies",language);
-    case LandmarkKind::Terminal: return localization::byId("map.marker_terminal",language);
-    case LandmarkKind::Reader: return localization::byId("map.marker_reader",language);
-    case LandmarkKind::Security: return localization::byId("map.marker_security",language);
+    switch (kind) {
+    case LandmarkKind::Elevator: return {"map.marker_elevator", "map.name_elevator", 0xe7ffc0ff};
+    case LandmarkKind::WeaponLocker: return {"map.marker_weapons", "map.name_weapons", 0xb9f9a0ff};
+    case LandmarkKind::SupplyLocker: return {"map.marker_supplies", "map.name_supplies", 0x9debb4ff};
+    case LandmarkKind::Terminal: return {"map.marker_terminal", "map.name_terminal", 0xb2ffa3ff};
+    case LandmarkKind::Reader: return {"map.marker_reader", "map.name_reader", 0x9eeabaff};
+    case LandmarkKind::Security: return {"map.marker_security", "map.name_security", 0xcbff9bff};
     }
-    return {};
+    return {{}, {}, textInk};
 }
-std::string_view landmarkName(LandmarkKind kind)
+
+auto fitMap(const vortex::VectorMap& map, vortex::Point player)
 {
-    const auto language=localization::current();
-    switch(kind) {
-    case LandmarkKind::Elevator: return localization::byId("map.name_elevator",language);
-    case LandmarkKind::WeaponLocker: return localization::byId("map.name_weapons",language);
-    case LandmarkKind::SupplyLocker: return localization::byId("map.name_supplies",language);
-    case LandmarkKind::Terminal: return localization::byId("map.name_terminal",language);
-    case LandmarkKind::Reader: return localization::byId("map.name_reader",language);
-    case LandmarkKind::Security: return localization::byId("map.name_security",language);
-    }
-    return {};
+    return map.fit(mapBox, 11., vortex::MapFit::pixelCenters, player);
 }
-std::uint32_t markerInk(LandmarkKind kind)
-{
-    switch(kind) {
-    case LandmarkKind::Elevator: return 0xe7ffc0ff;
-    case LandmarkKind::WeaponLocker: return 0xb9f9a0ff;
-    case LandmarkKind::SupplyLocker: return 0x9debb4ff;
-    case LandmarkKind::Terminal: return 0xb2ffa3ff;
-    case LandmarkKind::Reader: return 0x9eeabaff;
-    case LandmarkKind::Security: return 0xcbff9bff;
-    }
-    return textInk;
-}
+
 void drawMarker(const Display& display,const std::vector<std::uint8_t>& font,const Badge& badge)
 {
-    const auto ink=markerInk(badge.kind);
+    const auto style = markerStyle(badge.kind);
+    const auto ink = style.ink;
     badge.draw(display,ink,markerBackground,halo,3);
     if(badge.kind==LandmarkKind::Elevator) for(int y:{badge.y-badge.radiusY+2,badge.y+badge.radiusY-2})
         display.line(badge.x-badge.radiusX+2,y,badge.x+badge.radiusX-2,y,halo);
-    auto caption=std::string(glyph(badge.kind));
+    auto caption = std::string(localization::byId(style.prefix, localization::current()));
     if(badge.count>1) caption+=std::to_string(badge.count);
     interface_font::draw(display.pixels,font,ink,caption,badge.x-int(caption.size()*4)/2,badge.y-4);
 }
+
+bool drawLegend(std::vector<std::uint32_t>& pixels, const std::vector<std::uint8_t>& font)
+{
+    constexpr std::array<LandmarkKind, 6> order{LandmarkKind::Elevator, LandmarkKind::WeaponLocker,
+        LandmarkKind::SupplyLocker, LandmarkKind::Terminal, LandmarkKind::Reader, LandmarkKind::Security};
+    constexpr int columns = 3, lettersPerColumn = 24, columnWidth = 4 * lettersPerColumn;
+    const auto language = localization::current();
+    // Start both rows at x=18 to bypass the interface font's right-panel compression.
+    for (std::size_t row = 0; row < order.size() / columns; ++row) {
+        std::string text;
+        for (std::size_t col = 0; col < columns; ++col) {
+            const auto style = markerStyle(order[row * columns + col]);
+            std::string label(localization::byId(style.prefix, language));
+            label += ' ';
+            label += localization::byId(style.name, language);
+            const auto length = localization::letters(label).count();
+            if (length > lettersPerColumn) return false;
+            text += label;
+            if (col + 1 < columns) text.append(lettersPerColumn - length, ' ');
+        }
+        interface_font::draw(pixels, font, textInk, text, 18, 182 + int(row) * 9);
+    }
+    // Draw the two-letter prefixes again in their marker colours.
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        const auto style = markerStyle(order[i]);
+        interface_font::draw(pixels, font, style.ink, localization::byId(style.prefix, language),
+                             18 + int(i % columns) * columnWidth, 182 + int(i / columns) * 9);
+    }
+    return true;
 }
+} // namespace
 
 std::vector<Landmark> landmarks(const game_lab::Level& level)
 {
@@ -116,8 +132,10 @@ std::vector<Landmark> landmarks(const game_lab::Level& level)
         for(std::size_t wallIndex=0;wallIndex<sector.walls.size();++wallIndex) {
             const auto& wall=sector.walls[wallIndex];
             const auto kind=kindFor(wall.type);
-            if(!kind || wall.vertexA>=sector.vertices.size() || wall.vertexB>=sector.vertices.size()) continue;
-            const auto a=game_lab::worldVertex(sector,wall.vertexA),b=game_lab::worldVertex(sector,wall.vertexB);
+            if (!kind) continue;
+            const auto points = game_lab::wallEndpoints(sector, wall);
+            if (!points) continue;
+            const auto& [a, b] = *points;
             const double dx=b.x-a.x,dy=b.y-a.y,length=std::hypot(dx,dy);
             if(length<1) continue;
             // Exactly the player-facing normal used by items::World::reachable.
@@ -131,7 +149,7 @@ std::vector<Landmark> landmarks(const game_lab::Level& level)
 std::vector<Badge> layoutBadges(const game_lab::Level& level,const Camera& camera)
 {
     const vortex::Point player{camera.x,camera.y};
-    const auto p=geometry(level).fit(mapBox,11.,vortex::MapFit::pixelCenters,player);
+    const auto p=fitMap(geometry(level), player);
     if(!p) return {};
     return badges(level,*p,p->at(player));
 }
@@ -145,7 +163,7 @@ bool Renderer::draw(std::vector<std::uint32_t>& pixels,const game_lab::Level& le
        original_map::zoneCode(state.zone).empty()) return false;
     const auto map=geometry(level);
     const vortex::Point player{state.camera.x,state.camera.y};
-    const auto p=map.fit(mapBox,11.,vortex::MapFit::pixelCenters,player);
+    const auto p=fitMap(map, player);
     if(!p) return false;
     const Display screen{{0,0,W,H},pixels};
     const auto display=screen.window(mapBox);
@@ -164,26 +182,7 @@ bool Renderer::draw(std::vector<std::uint32_t>& pixels,const game_lab::Level& le
     interface_font::draw(pixels,originalFont,textInk,
         std::string(localization::byId("map.enhanced_zone",localization::current()))+" "+
         std::string(original_map::zoneCode(state.zone)),18,12);
-    // Two rows of three fully translated labels. Draw each row from x=18
-    // to avoid the original interface font's right-panel text compression.
-    // Recolor only the two-letter prefixes, which also appear on the map.
-    constexpr std::array<LandmarkKind,6> legend{{LandmarkKind::Elevator,LandmarkKind::WeaponLocker,
-        LandmarkKind::SupplyLocker,LandmarkKind::Terminal,LandmarkKind::Reader,LandmarkKind::Security}};
-    for(int row=0;row<2;++row) {
-        std::string text;
-        for(int col=0;col<3;++col) {
-            const auto kind=legend[std::size_t(row)*3+col];
-            const std::string label=std::string(glyph(kind))+" "+std::string(landmarkName(kind));
-            const auto length=localization::letters(label).count();
-            if(length>24) return false; // Each of the three 96px columns must fit.
-            text+=label;
-            if(col<2) text.append(24-length,' ');
-        }
-        interface_font::draw(pixels,originalFont,textInk,text,18,182+row*9);
-    }
-    for(std::size_t i=0;i<legend.size();++i)
-        interface_font::draw(pixels,originalFont,markerInk(legend[i]),glyph(legend[i]),
-                             18+int(i%3)*96,182+int(i/3)*9);
+    if (!drawLegend(pixels, originalFont)) return false;
     interface_font::draw(pixels,originalFont,border,
         localization::byId("map.enhanced_hint",localization::current()),18,3);
     return true;

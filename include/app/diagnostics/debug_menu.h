@@ -1,5 +1,6 @@
 #pragma once
 #ifdef EXTREMIS_DEBUG_MENU
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -18,12 +19,14 @@ public:
     std::optional<ItemSession::Travel> takeTravel();
 private:
     friend struct DebugMenuChecks;
+    enum Category : unsigned { Levels, Weapons, Enemies, Supplies, Cards, Codes, CategoryCount };
     struct Entry { std::string label; std::uint16_t contents=0; std::optional<ItemSession::Travel> travel; };
-    std::array<std::vector<Entry>,6> entries_;
+    std::array<std::vector<Entry>, CategoryCount> entries_;
     std::vector<game_lab::Level> levels_;
     void refresh(unsigned zone);
     bool open_=false, enemies_=true;
-    unsigned category_=0, row_=0, zone_=999, slot_=0;
+    unsigned category_=Levels, zone_=999, slot_=0;
+    std::size_t row_=0;
     std::optional<std::uint16_t> replacement_;
     std::optional<ItemSession::Travel> travel_;
     std::string notice_;

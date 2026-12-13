@@ -1,6 +1,9 @@
 #pragma once
+
 #include "extremis/resources/game_lab.h"
+
 #include <algorithm>
+#include <cstdint>
 
 namespace extremis::gameplay {
 inline unsigned blastStrength(game_lab::Vertex origin, game_lab::Vertex target)

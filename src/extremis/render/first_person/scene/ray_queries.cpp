@@ -1,11 +1,12 @@
 #include "extremis/render/first_person/scene/ray_queries.h"
 #include "ray_scene.h"
 
+#include <vector>
+
 WallHit castWallRay(const game_lab::Level& level, const Camera& camera,
                     double dx, double dy)
 {
-    const auto scene=extremis::render_detail::prepareRayScene(level,camera,nullptr);
-    return vortex::castPreparedSceneRay(scene,{dx,dy});
+    return castSceneRay(level, camera, dx, dy, nullptr);
 }
 
 WallHit castSceneRay(const game_lab::Level& level, const Camera& camera,

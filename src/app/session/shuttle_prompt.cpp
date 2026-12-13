@@ -1,27 +1,28 @@
-#include <vortex/core/graphics/channel_fade.h>
-#include <vortex/input/sdl_input.h>
-#include <vortex/core/timeline.h>
 #include "extremis/resources/executable_text.h"
-#include <vortex/core/graphics/indexed_material.h>
-#include <vortex/core/graphics/indexed_blit.h>
-#include <vortex/platform/sdl_presentation.h>
-#include <string_view>
-#include <algorithm>
-#include <array>
-#include <cstdint>
-#include <filesystem>
-#include <string>
-#include <vector>
 #include "app/session/shuttle_session.h"
 #include "extremis/ui/localization.h"
 #include "extremis/ui/cinematic_text.h"
 #include "extremis/cinematics/playback_result.h"
 #include "extremis/resources/anm_format.h"
 #include "extremis/resources/spr_format.h"
+
+#include <vortex/core/graphics/channel_fade.h>
+#include <vortex/input/sdl_input.h>
+#include <vortex/core/timeline.h>
+#include <vortex/core/graphics/indexed_material.h>
+#include <vortex/core/graphics/indexed_blit.h>
+#include <vortex/platform/sdl_presentation.h>
 #include <SDL3/SDL.h>
+
+#include <array>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
 #include <fstream>
-#include <memory>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace shuttle {
 namespace {
@@ -40,10 +41,10 @@ StartupCreditsResult prompt(SDL_Window* window,SDL_Renderer* renderer,const std:
         const auto font=spr_format::load(directory/"CON_VUET.SPR");
         if(instruments.size()<89 || font.size()<69 || hangar.frames.empty() || interior.frames.empty())
             throw std::runtime_error("Incomplete boarding resources");
-        std::array<std::string,6> text;
-        const unsigned offsets[]{0x22d71,0x22d98,0x22d9c,0x22da0,0x22dc2,0x22dfb};
+        constexpr std::array<unsigned, 6> offsets{0x22d71, 0x22d98, 0x22d9c, 0x22da0, 0x22dc2, 0x22dfb};
+        std::array<std::string, offsets.size()> text;
         std::ifstream exe(directory.parent_path()/"EXTREMIS.EXE",std::ios::binary);
-        for(unsigned i=0;i<6;++i) {
+        for (unsigned i = 0; i < offsets.size(); ++i) {
             exe.seekg(offsets[i]);
             text[i]=extremis::resources::readTerminatedText(exe,127);
         }
@@ -56,15 +57,8 @@ StartupCreditsResult prompt(SDL_Window* window,SDL_Renderer* renderer,const std:
                                 canvas.data(),320,200,320,{x,y,s.width,s.height},0);
         };
         const auto translatedLabel=[&](std::string_view id,const std::string& original,int y) {
-            const auto localized=localization::cinematicById(id,localization::current());
-            if(localized.empty()) {
-                const auto run=localization::nativeRun(font,original,localization::movieGlyph);
-                vortex::TextCanvas<std::uint8_t>{canvas.data(),320,200,320}.draw(run,{run.centered(320,false),y});
-                return;
-            }
-            const auto run=localization::movieRun(font,localized,localization::movieGlyph,false);
-            localization::drawIndexed(canvas,font,localized,unsigned(original.size()),unsigned(original.size()),
-                run.centered(320),y,320,y+11,11,localization::movieGlyph);
+            const auto label = localization::cinematicById(id, localization::current());
+            localization::drawPromptLabel(canvas, font, original, label, y, unsigned(original.size()), false);
         };
         bool yes=true;
         // Require release across modal boundaries, including two queued confirmations.
@@ -110,12 +104,17 @@ StartupCreditsResult prompt(SDL_Window* window,SDL_Renderer* renderer,const std:
             });
         };
         const auto present=[&] {
-            const auto& background=displayed==Step::Boarding?hangar:interior;
+            const bool boarding = displayed == Step::Boarding;
+            const auto& background = boarding ? hangar : interior;
             canvas=background.frames[0];
-            if(displayed!=Step::Boarding) image(instruments[88],0,39);
-            if(displayed==Step::MissingCard || displayed==Step::Securities) translatedLabel(displayed==Step::MissingCard?"shuttle.prompt.03":"shuttle.prompt.04",text[displayed==Step::MissingCard?4:5],20);
-            else {
-                translatedLabel(displayed==Step::Boarding?"shuttle.prompt.01":"shuttle.prompt.02",text[displayed==Step::Boarding?0:3],20);
+            if (!boarding) image(instruments[88], 0, 39);
+            if (displayed == Step::MissingCard) {
+                translatedLabel("shuttle.prompt.03", text[4], 20);
+            } else if (displayed == Step::Securities) {
+                translatedLabel("shuttle.prompt.04", text[5], 20);
+            } else {
+                if (boarding) translatedLabel("shuttle.prompt.01", text[0], 20);
+                else translatedLabel("shuttle.prompt.02", text[3], 20);
                 if(!yes || blink.frame()<80) translatedLabel("comm.yes",text[1],30);
                 if(yes || blink.frame()<80) translatedLabel("comm.no",text[2],40);
             }

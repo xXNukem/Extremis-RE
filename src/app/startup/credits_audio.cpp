@@ -1,10 +1,13 @@
-#include <vortex/core/math/random.h>
-#include <algorithm>
 #include "credits_audio.h"
+
 #include "credits_timeline.h"
 
+#include <vortex/core/math/random.h>
+
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <string>
 
 namespace startup_credits {
 namespace {
@@ -59,7 +62,7 @@ void CreditsAudio::start(float gain)
     }
     std::uint32_t random=0xFA71FACEu;
     double lowNoise=0.;
-    track.mix(titleStart+.25,2.85,[&](double t) {
+    track.mix(titleStart + titleHit, 2.85,[&](double t) {
         vortex::math::lcg32(random);
         const double noise=double((random>>8)&0xFFFFu)/32768.0-1.0;
         lowNoise+=.13*(noise-lowNoise);

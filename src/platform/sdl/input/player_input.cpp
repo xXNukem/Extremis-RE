@@ -3,6 +3,33 @@
 #include <SDL3/SDL.h>
 #include <cmath>
 
+namespace {
+player::Input classicInput(const vortex::input::ModalKeyboard& keys)
+{
+    // DOS resolves opposite arrows in favour of Down and Right.
+    const double forward = keys[SDL_SCANCODE_DOWN] ? -1.0 : static_cast<double>(keys[SDL_SCANCODE_UP]);
+    const double turn = keys[SDL_SCANCODE_RIGHT] ? -1.0 : static_cast<double>(keys[SDL_SCANCODE_LEFT]);
+    return {forward, 0, turn, 0, keys[SDL_SCANCODE_LALT], keys[SDL_SCANCODE_SPACE]};
+}
+
+player::Input modernInput(const vortex::input::SDLInput& devices, double mouseX)
+{
+    const auto axis = [&](SDL_Scancode positive, SDL_Scancode negative) {
+        return static_cast<double>(devices.keyDown(positive)) - static_cast<double>(devices.keyDown(negative));
+    };
+    return {axis(SDL_SCANCODE_W, SDL_SCANCODE_S),
+            axis(SDL_SCANCODE_D, SDL_SCANCODE_A),
+            axis(SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT),
+            mouseX,
+            devices.keyDown(SDL_SCANCODE_LSHIFT) || devices.keyDown(SDL_SCANCODE_RSHIFT),
+#ifdef __APPLE__
+            vortex::input::secondaryFunctionHeld()};
+#else
+            devices.keyDown(SDL_SCANCODE_LCTRL)};
+#endif
+}
+} // namespace
+
 PlayerInput::PlayerInput(SDL_Window* window, DoorControl& doors)
     : devices_(window, {SDL_SCANCODE_W, SDL_SCANCODE_S, SDL_SCANCODE_D, SDL_SCANCODE_A,
           SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_RSHIFT,
@@ -58,45 +85,30 @@ bool PlayerInput::update(Camera* camera, bool view3D, double seconds, bool defer
             return true;
         }
         classicKeys_.focus(true);
-        input_ = {
-            classicKeys_[SDL_SCANCODE_DOWN] ? -1.0 : double(classicKeys_[SDL_SCANCODE_UP]),
-            0,
-            classicKeys_[SDL_SCANCODE_RIGHT] ? -1.0 : double(classicKeys_[SDL_SCANCODE_LEFT]),
-            0,
-            classicKeys_[SDL_SCANCODE_LALT],
-            classicKeys_[SDL_SCANCODE_SPACE]};
-        if (!deferMovement) move(*camera,seconds,false);
-        return true;
+        input_ = classicInput(classicKeys_);
+    } else {
+        using CaptureStatus = vortex::input::SDLInput::CaptureStatus;
+        const auto sample = devices_.updateSampled(camera && view3D);
+        if (sample.status == CaptureStatus::Failed) return false;
+        if (!camera || sample.status != CaptureStatus::Ready) return true;
+        input_ = modernInput(devices_, sample.dx);
     }
 
-    using CaptureStatus = vortex::input::SDLInput::CaptureStatus;
-    const auto sample = devices_.updateSampled(camera && view3D);
-    if (sample.status != CaptureStatus::Ready) return sample.status != CaptureStatus::Failed;
-    input_ = {
-        double(devices_.keyDown(SDL_SCANCODE_W)) - double(devices_.keyDown(SDL_SCANCODE_S)),
-        double(devices_.keyDown(SDL_SCANCODE_D)) - double(devices_.keyDown(SDL_SCANCODE_A)),
-        double(devices_.keyDown(SDL_SCANCODE_LEFT)) - double(devices_.keyDown(SDL_SCANCODE_RIGHT)),
-        sample.dx,
-        devices_.keyDown(SDL_SCANCODE_LSHIFT) || devices_.keyDown(SDL_SCANCODE_RSHIFT),
-#ifdef __APPLE__
-        vortex::input::secondaryFunctionHeld()};
-#else
-        devices_.keyDown(SDL_SCANCODE_LCTRL)};
-#endif
-    if (!deferMovement) move(*camera,seconds,false);
+    if (!deferMovement) move(*camera, seconds, false);
     return true;
 }
 
 void PlayerInput::move(Camera& camera, double seconds, bool blocked, const player::MovementConstraint& constrain)
 {
     if (!fireReady()) return;
-    input_.blockMovement=blocked;
-    const double beforeX=camera.x, beforeY=camera.y;
-    footsteps_ += player::update(camera,input_,seconds,settings_,&doors_.staticWorld(),audioEnabled_,constrain,objectConstraint_);
-    input_.mouseX=0; // Relative mouse motion is consumed once, even across ticks.
-    running_=!blocked && input_.run && camera.postureHeight>=150 &&
-        (input_.forward!=0 || input_.right!=0);
-    movementDistance_+=std::hypot(camera.x-beforeX,camera.y-beforeY);
+    input_.blockMovement = blocked;
+    const double beforeX = camera.x, beforeY = camera.y;
+    footsteps_ += player::update(camera, input_, seconds, settings_, &doors_.staticWorld(),
+                                 audioEnabled_, constrain, objectConstraint_);
+    input_.mouseX = 0; // Consume relative motion once, even across ticks.
+    running_ = !blocked && input_.run && camera.postureHeight >= Camera::runHeight &&
+               (input_.forward != 0 || input_.right != 0);
+    movementDistance_ += std::hypot(camera.x - beforeX, camera.y - beforeY);
 }
 
 void PlayerInput::recoil(Camera& camera, const player::MovementConstraint& constrain)

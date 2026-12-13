@@ -1,9 +1,14 @@
-#include <vortex/input/sdl_input.h>
-#include <filesystem>
 #include "app_session.h"
 #include "destination_level.h"
 
+#include <vortex/input/sdl_input.h>
+
+#include <filesystem>
+#include <optional>
+
+#ifdef EXTREMIS_DEBUG_MENU
 #include "app/diagnostics/debug_menu.h"
+#endif
 #include "app/session/victory_session.h"
 #include "extremis/cinematics/playback_result.h"
 #include "extremis/audio/game_audio.h"
@@ -49,10 +54,7 @@ void AppSession::transferLevel(SDL_Window* window, SDL_Renderer* renderer,
     };
     // An elevator travelling within the same level must not reload the world.
     if (!restartRequested && data && travel.zone == data->level.zoneIndex) {
-        auto arrivalLevel = data->level;
-        arrivalLevel.playerStart = travel.arrival;
-
-        const auto nextCamera=initialCamera(arrivalLevel);
+        const auto nextCamera = cameraAtStart(data->level, travel.arrival);
         if(!presentElevator()) {
             doorControl.resetLevel();
             return;
@@ -99,7 +101,7 @@ void AppSession::transferLevel(SDL_Window* window, SDL_Renderer* renderer,
             if (deathPresentation) deathPresentation->reset();
             victory.reset();
 #ifdef EXTREMIS_DEBUG_MENU
-            debugMenu=DebugMenu{}; debugMenu.load(std::filesystem::u8path(options.labPath));
+            debugMenu.load(std::filesystem::u8path(options.labPath));
 #endif
         }
         items.load(destination.levelData.level); // New game resets plans; elevator travel keeps them.

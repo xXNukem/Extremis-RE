@@ -1,10 +1,8 @@
-#include <string_view>
-#include <cstddef>
-#include <array>
-#include <cstdint>
-#include <filesystem>
-#include <string>
-#include <vector>
+#include "language_fixture.h"
+#include "panel_fixture.h"
+#include "keypad_fixture.h"
+#include "test_check.h"
+#include "test_sdl.h"
 #include "extremis/ui/original_interactions.h"
 #include "extremis/ui/localization.h"
 #include "extremis/ui/interface_font.h"
@@ -16,22 +14,42 @@
 #include "extremis/gameplay/player/survival_session.h"
 #include "extremis/audio/game_audio.h"
 #include "extremis/world/door_control.h"
+
 #include <SDL3/SDL.h>
+#include <vortex/platform/sdl_presentation.h>
+
 #include <algorithm>
+#include <array>
+#include <climits>
 #include <cmath>
-#include <map>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
 #include <iostream>
-#include <stdexcept>
+#include <map>
+#include <string>
+#include <string_view>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 namespace {
-void check(bool condition,const char* message) { if (!condition) throw std::runtime_error(message); }
+using extremis_test::check;
+
+constexpr std::array allScreens{
+    interaction::Screen::Code, interaction::Screen::Supply, interaction::Screen::Weapon,
+    interaction::Screen::Cards, interaction::Screen::Reader, interaction::Screen::Plan,
+    interaction::Screen::Codes, interaction::Screen::Inventory, interaction::Screen::Elevator
+};
+
 interaction::Resources fixture()
 {
     interaction::Resources r;
     r.pickupMovie.frames.assign(5,std::vector<std::uint8_t>(64000));
     const auto fill=[](unsigned count) {
         std::vector<spr_format::Image> result;
+        result.reserve(count);
         for(unsigned i=0;i<count;++i) result.push_back({1,1,0,0,{std::uint8_t(i+1)}});
         return result;
     };
@@ -60,8 +78,35 @@ std::uint32_t color(unsigned i) {return (i<<24)|255;}
 void graphics()
 {
     const auto resources=fixture(); const interaction::Renderer renderer(resources);
-    for(auto screen:{interaction::Screen::Code,interaction::Screen::Supply,interaction::Screen::Weapon,
-                     interaction::Screen::Cards,interaction::Screen::Reader,interaction::Screen::Plan,interaction::Screen::Codes,interaction::Screen::Inventory,interaction::Screen::Elevator}) {
+    // A public state can outlive a transition. A fully clipped sprite must
+    // stay offscreen when a stale frame would overflow a signed displacement.
+    const auto clipped = [&](interaction::Screen screen, interaction::Phase phase) {
+        interaction::State state;
+        state.screen = screen;
+        state.phase = phase;
+        state.codeAccepted = true;
+        const auto frame = [&](unsigned index) {
+            std::vector<std::uint32_t> pixels(320 * 200, 0xabcdef12);
+            state.frame = index;
+            check(renderer.draw(pixels, state), "Clipped transition failed");
+            return pixels;
+        };
+        // The three independent reader lights use the low six frame bits.
+        // Match their phase while keeping the reference displacement in range.
+        const auto outside = frame(1023);
+        if (screen == interaction::Screen::Reader) {
+            check(outside[58 * 320 + 164] == color(3) && outside[58 * 320 + 198] == color(4) &&
+                  outside[74 * 320 + 198] == color(5), "Reader lights must keep their own animation");
+        }
+        check(frame(INT_MAX) == outside && frame(UINT_MAX) == outside,
+              "Offscreen transition wrapped back into the panel");
+    };
+    clipped(interaction::Screen::Supply, interaction::Phase::PanelSlide);
+    clipped(interaction::Screen::Code, interaction::Phase::HandIn);
+    clipped(interaction::Screen::Code, interaction::Phase::HandOut);
+    clipped(interaction::Screen::Elevator, interaction::Phase::HandIn);
+    clipped(interaction::Screen::Reader, interaction::Phase::CardWithdraw);
+    for (const auto screen : allScreens) {
         interaction::State s; s.screen=screen; s.contents=0x2064; s.cards={1,0x1001,-1};
         std::vector<std::uint32_t> pixels(320*200,0xabcdef12);
         check(renderer.draw(pixels,s),"Original modal draw failed");
@@ -82,16 +127,16 @@ void graphics()
                   "Wrong framebuffer modified");
         }
     }
-    bool failed=false;
-    auto bad=resources; bad.smallFont[2]=254;
-    try {interaction::Renderer invalid(bad);} catch(const std::runtime_error&) {failed=true;}
-    check(failed,"Invalid font bitmap mapping accepted");
-    failed=false; bad=resources; bad.supplies[12].indices.pop_back();
-    try {interaction::Renderer invalid(bad);} catch(const std::runtime_error&) {failed=true;}
-    check(failed,"Truncated modal sprite accepted");
-    failed=false;
-    try {interaction::load("/missing-original-interface-assets");} catch(const std::runtime_error&) {failed=true;}
-    check(failed,"Missing modal resources accepted");
+    auto bad = resources;
+    bad.smallFont[2] = 254;
+    extremis_test::expectRejection([&] { interaction::Renderer invalid(bad); },
+                                   "Invalid font bitmap mapping accepted");
+    bad = resources;
+    bad.supplies[12].indices.pop_back();
+    extremis_test::expectRejection([&] { interaction::Renderer invalid(bad); },
+                                   "Truncated modal sprite accepted");
+    extremis_test::expectRejection([&] { interaction::load("/missing-original-interface-assets"); },
+                                   "Missing modal resources accepted");
 }
 void checksum()
 {
@@ -113,12 +158,12 @@ struct Session {
     DoorControl control{obstacles,doors,level};
     Session(std::uint16_t type=0x3205,std::uint16_t contents=0x2064) {
         level.connectionStates.resize(8); level.connectionStates[7]=0x400;
-        game_lab::Sector sector{};
-        sector.vertices={{100,200},{100,0}}; sector.walls={{0,1,type,contents}};
+        const auto sector = extremis_test::panelSector(type, contents);
         level.sectors.push_back(sector);
         if(type==0x3002 && contents<interaction::original::lifts.size()) {
             const auto& routes=interaction::original::lifts[contents].routes;
             const auto source=std::find_if(routes.begin(),routes.end(),[](const auto& r){return r.exists;});
+            check(source != routes.end(), "Lift fixture has no source");
             level.zoneIndex=source->zone;level.sectors.clear();level.sectors.resize(source->sector+1);
             level.sectors[source->sector]=sector;camera.sector=source->sector;
         }
@@ -141,17 +186,17 @@ struct Session {
         tap(code);
         settle();
     }
-    void select(unsigned key) {
-        while(items.interfaceState()->selection/7>key/7) press(SDL_SCANCODE_UP);
-        while(items.interfaceState()->selection/7<key/7) press(SDL_SCANCODE_DOWN);
-        while(items.interfaceState()->selection%7>key%7) press(SDL_SCANCODE_LEFT);
-        while(items.interfaceState()->selection%7<key%7) press(SDL_SCANCODE_RIGHT);
-    }
-    void code(std::string_view value="IJEKAH") {
-        check(items.modal() && items.interfaceState()->screen==interaction::Screen::Code,
+    void enterLetters(std::string_view value, SDL_Scancode confirm)
+    {
+        check(items.modal() && items.interfaceState()->screen == interaction::Screen::Code,
               "Expected the zone keypad before entering a code");
-        for(char c:value) {select(unsigned(c-'A')+(c>='G'?1:0)); press(SDL_SCANCODE_SPACE);}
-        select(13); press(SDL_SCANCODE_SPACE);
+        extremis_test::enterLetters(items, value, confirm, [this](SDL_Scancode key) { press(key); });
+    }
+
+    void code(std::string_view value = "IJEKAH")
+    {
+        enterLetters(value, SDL_SCANCODE_SPACE);
+        press(SDL_SCANCODE_SPACE);
     }
 };
 void zoneAuthorizations()
@@ -208,11 +253,7 @@ void keypadExit()
     }
     // Even a complete valid entry must be discarded when the selected button is Exit.
     s.press(SDL_SCANCODE_E);
-    for (char c : std::string("IJEKAH")) {
-        s.select(unsigned(c-'A')+(c>='G'));
-        s.press(SDL_SCANCODE_E);
-    }
-    s.select(13);
+    s.enterLetters("IJEKAH", SDL_SCANCODE_E);
     s.press(SDL_SCANCODE_DOWN);
     SDL_Event confirm{};
     confirm.type=SDL_EVENT_KEY_DOWN; confirm.key.windowID=17; confirm.key.scancode=SDL_SCANCODE_E;
@@ -228,7 +269,7 @@ void keypadExit()
     r.smallFont[98]=128;
     const interaction::Renderer renderer(r);
     auto language=localization::Language::Spanish;
-    localization::bind(&language);
+    const localization::ScopedLanguage languageScope(language);
     interaction::State state;
     std::vector<std::uint32_t> pixels(320*200);
     for (auto key : {0u,interaction::keypadExit}) {
@@ -237,7 +278,6 @@ void keypadExit()
         check(pixels[92*320+88]==color(key ? 102 : 220),"Exit focus border missing");
         for (int i=0;i<5;++i) check(pixels[94*320+91+4*i]==color(102),"SALIR glyph missing");
     }
-    localization::bind(nullptr);
 }
 void lockerCodePreference()
 {
@@ -275,19 +315,18 @@ void lockerInteraction(const std::filesystem::path& directory, const std::filesy
     const auto path=directory/"settings.ini";
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");
     SDL_SetHint(SDL_HINT_AUDIO_DRIVER,"dummy");
-    check(SDL_Init(SDL_INIT_VIDEO),SDL_GetError());
-    auto* window=SDL_CreateWindow("Locker interaction",640,400,0);
-    check(window!=nullptr,SDL_GetError());
-    auto* video=SDL_CreateRenderer(window,"software");
-    check(video!=nullptr,SDL_GetError());
+    const extremis_test::SdlSession videoSession(SDL_INIT_VIDEO);
+    vortex::presentation::Display display;
+    extremis_test::checkSdl(display.open({"Locker interaction", 640, 400, 0}, extremis_test::softwareRenderer));
+    const auto handles = display.handles();
     const auto toggleInPause=[&](UserSettings& settings) {
         SDL_Event event{};
         event.type=SDL_EVENT_WINDOW_FOCUS_GAINED;
-        event.window.windowID=SDL_GetWindowID(window);
-        check(SDL_PushEvent(&event),SDL_GetError());
+        event.window.windowID=SDL_GetWindowID(handles.window);
+        extremis_test::checkSdl(SDL_PushEvent(&event));
         const auto key=[&](SDL_Scancode code) {
-            SDL_Event e{}; e.type=SDL_EVENT_KEY_DOWN; e.key.windowID=SDL_GetWindowID(window);
-            e.key.scancode=code; check(SDL_PushEvent(&e),SDL_GetError());
+            SDL_Event e{}; e.type=SDL_EVENT_KEY_DOWN; e.key.windowID=SDL_GetWindowID(handles.window);
+            e.key.scancode=code; extremis_test::checkSdl(SDL_PushEvent(&e));
         };
         for(int i=0;i<3;++i) key(SDL_SCANCODE_DOWN); // Pause → Options
         key(SDL_SCANCODE_RETURN);
@@ -295,9 +334,8 @@ void lockerInteraction(const std::filesystem::path& directory, const std::filesy
         key(SDL_SCANCODE_RETURN);
         key(SDL_SCANCODE_RETURN); // Ignore locker codes
         for(int i=0;i<3;++i) key(SDL_SCANCODE_ESCAPE);
-        event={}; event.type=SDL_EVENT_QUIT; // Fail promptly if the menu didn't resume.
-        check(SDL_PushEvent(&event),SDL_GetError());
-        check(showPortMenu(window,video,{},true,settings,path).choice==PortMenuChoice::Resume,
+        extremis_test::checkSdl(extremis_test::pushQuit()); // Stop if the menu fails to resume.
+        check(showPortMenu(handles.window, handles.renderer, {}, true, settings, path).choice==PortMenuChoice::Resume,
               "Pause menu did not resume the game");
         SDL_FlushEvent(SDL_EVENT_QUIT);
     };
@@ -331,6 +369,7 @@ void lockerInteraction(const std::filesystem::path& directory, const std::filesy
             check(panel!=world.panels().end() && panel->contents==contents,"Stock locker contents differ");
             const auto& a=panel->face.a; const auto& b=panel->face.b;
             const double dx=b.x-a.x, dy=b.y-a.y, length=std::hypot(dx,dy);
+            check(length > 0, "Degenerate locker panel");
             s.camera={(a.x+b.x)/2+50*dy/length,(a.y+b.y)/2-50*dx/length,std::atan2(dx,-dy)};
             s.camera.sector=8;
             s.obstacles=collision::staticWorld(s.level); s.doors=doors::closedDoors(s.level);
@@ -384,7 +423,6 @@ void lockerInteraction(const std::filesystem::path& directory, const std::filesy
         check(accepted && accepted->codeAccepted && accepted->phase==Phase::PanelSlide &&
               keypadVisible(*accepted),"Earned zone authorization lost its normal keypad transition");
     }
-    SDL_DestroyRenderer(video); SDL_DestroyWindow(window); SDL_Quit();
     std::cout<<"Supply and weapon lockers: loaded ON, paused OFF, paused ON; rendered frames verified.\n";
 }
 void flows()
@@ -622,11 +660,13 @@ void originalTravel()
     check(admitted(*route(2,0),9,1,14),"E009 did not bypass destination filter");
     check(!admitted(*route(2,0),0,1,14) && !admitted(*route(2,0),10,1,14),
           "Invalid E-card identifier accepted");
-    const ItemSession::Travel restart{0,{0,300,320,180}};
+    const ItemSession::Travel restart{0, {0, 300, 320, 180}};
     check(!restart.elevator,"Restart unexpectedly requests a cinematic");
     for (unsigned index=0;index<lifts.size();++index) for(const auto& source:lifts[index].routes)
     for (unsigned row=0;row<4;++row) {
-        const auto& r=*route(index,row);
+        const auto* destinationRoute = route(index, row);
+        check(destinationRoute != nullptr, "Missing elevator row");
+        const auto& r = *destinationRoute;
         if (!r.exists || !source.exists) continue;
         Session s(0x3002,std::uint16_t(index));
         const auto panel=s.level.sectors[*s.camera.sector];
@@ -653,10 +693,14 @@ void originalTravel()
             check(!travel && !s.items.modal(),"Current destination must dismiss without transfer");
             continue;
         }
+        const auto& routes = lifts[index].routes;
+        const auto origin = std::find_if(routes.begin(), routes.end(), [&](const auto& from) {
+            return from.exists && from.zone == s.level.zoneIndex && from.sector == s.camera.sector;
+        });
+        check(origin != routes.end(), "Missing origin in elevator table");
         check(travel && travel->elevator && travel->elevator->lift==index &&
               travel->elevator->destinationFloor==r.floor &&
-              travel->elevator->sourceFloor==std::find_if(lifts[index].routes.begin(),lifts[index].routes.end(),
-                  [&](const auto& from){return from.exists && from.zone==s.level.zoneIndex && from.sector==s.camera.sector;})->floor &&
+              travel->elevator->sourceFloor==origin->floor &&
               travel->zone==r.zone && travel->arrival.sector==r.sector &&
               travel->arrival.x==lifts[index].x && travel->arrival.y==lifts[index].y &&
               travel->arrival.angle==lifts[index].angle,"Table route not reachable from interface");
@@ -1111,23 +1155,19 @@ void codeTerminal()
 void sequenceTiming()
 {
     using interaction::Phase;
-    const auto raw=[](Session& s,SDL_Scancode key) {
-        SDL_Event e{}; e.type=SDL_EVENT_KEY_DOWN; e.key.windowID=17; e.key.scancode=key;
-        s.items.handleEvent(e,17); s.tick(); e.type=SDL_EVENT_KEY_UP; s.items.handleEvent(e,17);
-    };
-    const auto enter=[&](Session& s) {
+    const auto enter = [](Session& s) {
         s.press(SDL_SCANCODE_E);
-        for(char c:std::string("IJEKAH")) {s.select(unsigned(c-'A')+(c>='G'));s.press(SDL_SCANCODE_SPACE);}
-        s.select(13);raw(s,SDL_SCANCODE_SPACE);
-        check(s.items.interfaceState()->phase==Phase::CodeResult && s.items.interfaceState()->notice=="OK...",
+        s.enterLetters("IJEKAH", SDL_SCANCODE_SPACE);
+        s.tap(SDL_SCANCODE_SPACE);
+        check(s.items.modal() && s.items.interfaceState()->phase==Phase::CodeResult && s.items.interfaceState()->notice=="OK...",
               "Accepted code feedback skipped");
     };
-    Session canceled(0x3606,0); enter(canceled); raw(canceled,SDL_SCANCODE_ESCAPE);
+    Session canceled(0x3606,0); enter(canceled); canceled.tap(SDL_SCANCODE_ESCAPE);
     check(!canceled.items.modal() && !canceled.items.planTransferred(),"Canceled code feedback granted plan");
     for(int rate:{30,60,120,160}) {
         Session s(0x3606,0); enter(s);
-        for(unsigned i=0;i<300 && s.items.interfaceState()->phase!=Phase::Shutters;++i) s.tick();
-        check(s.items.interfaceState()->phase==Phase::Shutters,"Plan never opened shutters");
+        for(unsigned i=0;i<300 && s.items.modal() && s.items.interfaceState()->phase!=Phase::Shutters;++i) s.tick();
+        check(s.items.modal() && s.items.interfaceState()->phase==Phase::Shutters,"Plan never opened shutters");
         check(s.items.interfaceState()->transfer==100 && !s.items.planTransferred(),"Animation granted plan early");
         double time=0;
         while(time+1.0/rate<900.0/160-1e-8) {
@@ -1140,22 +1180,40 @@ void sequenceTiming()
         for(unsigned i=0;i<30 && s.items.modal();++i) s.tick();
         check(!s.items.modal() && s.player.hudState().injectors==0,"Transfer failed to close or invented pickup");
     }
-    Session opening(0x3606,0);raw(opening,SDL_SCANCODE_E);
-    raw(opening,SDL_SCANCODE_SPACE);
+    Session opening(0x3606,0);opening.tap(SDL_SCANCODE_E);
+    opening.tap(SDL_SCANCODE_SPACE);
     check(opening.items.interfaceState()->entered.empty(),"Opening confirmation leaked into keyboard");
     const auto frame=opening.items.interfaceState()->frame;
     opening.items.update(&opening.camera,false,opening.obstacles,opening.player,opening.audio,&opening.control,100);
     opening.items.update(&opening.camera,true,opening.obstacles,opening.player,opening.audio,&opening.control,100);
     check(opening.items.interfaceState()->frame==frame,"Unfocused animation caught up on resume");
     Session reader(0x3308,0x0107);std::uint16_t card=0x4001;reader.player.inventory().takeSupply(card);
-    reader.press(SDL_SCANCODE_E);raw(reader,SDL_SCANCODE_SPACE);
+    reader.press(SDL_SCANCODE_E);reader.tap(SDL_SCANCODE_SPACE);
     check(reader.level.connectionStates[7]==0x400,"Card granted access before insertion");
-    for(unsigned i=0;i<200 && reader.items.interfaceState()->phase!=Phase::CardResult;++i) reader.tick();
+    for(unsigned i=0;i<200 && reader.items.modal() && reader.items.interfaceState()->phase!=Phase::CardResult;++i) reader.tick();
+    check(reader.items.modal() && reader.items.interfaceState()->phase == Phase::CardResult,
+          "Card never reached the result phase");
     check(reader.level.connectionStates[7]==0 && reader.player.inventory().cards()[0]==0x1001,
           "Inserted card did not unlock once or was consumed");
     for(unsigned i=0;i<250 && reader.items.modal();++i) reader.tick();
     check(!reader.items.modal(),"Reader result failed to withdraw and close automatically");
 }
+void localizedInventory(const interaction::Renderer& renderer)
+{
+    auto language = localization::Language::English;
+    const localization::ScopedLanguage languageScope(language);
+    interaction::State state;
+    state.screen = interaction::Screen::Inventory;
+    state.batteryCharge = 7200;
+    const auto [english, spanish, french] = extremis_test::drawTranslations(
+        renderer, state, language, "inventory rendering failed", "Localized inventory did not change pixels");
+    for (int y = 11; y < 36; ++y) {
+        const auto border = 180 + y * 320;
+        check(english[border]==spanish[border] && english[border]==french[border],
+              "Inventory section border changed with language");
+    }
+}
+
 void originals(const std::filesystem::path& directory)
 {
     const auto resources=interaction::load(directory);
@@ -1171,55 +1229,35 @@ void originals(const std::filesystem::path& directory)
                   (std::string("Real TYPO_3X5 accent disappeared: ")+std::string(character)).c_str());
     }
     const interaction::Renderer renderer(resources);
-    localization::Language language=localization::Language::English;
-    localization::bind(&language);
-    interaction::State localizedState;localizedState.screen=interaction::Screen::Inventory;
-    localizedState.batteryCharge=7200;
-    std::vector<std::uint32_t> english(64000),spanish(64000),french(64000);
-    check(renderer.draw(english,localizedState),"English inventory rendering failed");
-    language=localization::Language::Spanish;
-    check(renderer.draw(spanish,localizedState),"Spanish inventory rendering failed");
-    language=localization::Language::French;
-    check(renderer.draw(french,localizedState),"French inventory rendering failed");
-    check(english!=spanish && english!=french && spanish!=french,"Localized inventory did not change pixels");
-    for(int y=11;y<36;++y) {
-        const auto border=180+y*320;
-        check(english[border]==spanish[border] && english[border]==french[border],
-              "Inventory section border changed with language");
-    }
-    localization::bind(nullptr);
+    localizedInventory(renderer);
     std::filesystem::create_directories("build/panel-debug");
-    unsigned i=0;
-    for(auto screen:{interaction::Screen::Code,interaction::Screen::Supply,interaction::Screen::Weapon,
-                     interaction::Screen::Cards,interaction::Screen::Reader,interaction::Screen::Plan,interaction::Screen::Codes,interaction::Screen::Inventory,interaction::Screen::Elevator}) {
+    const auto savePixels = [](std::vector<std::uint32_t>& pixels, const std::string& name) {
+        const auto path = "build/panel-debug/" + name + ".bmp";
+        extremis_test::saveDosFrame(pixels, path.c_str());
+    };
+    const auto save = [&](const interaction::State& state, const std::string& name) {
+        std::vector<std::uint32_t> pixels(320 * 200, 0x121212ff);
+        check(renderer.draw(pixels, state), "Original modal composition failed");
+        savePixels(pixels, name);
+    };
+
+    unsigned screenIndex = 0;
+    for (const auto screen : allScreens) {
         interaction::State state; state.screen=screen; state.contents=screen==interaction::Screen::Weapon?0x11f4:0x3001;
         state.cards={1,0x1001,-1};
         if(screen==interaction::Screen::Reader) state.notice="VALID CARD..... DOOR UNLOCKING!";
         if(screen==interaction::Screen::Codes) state.notice="CODE ZONE C200  IJEKAH";
-        std::vector<std::uint32_t> pixels(320*200,0x121212ff);
-        check(renderer.draw(pixels,state),"Original resource modal composition failed");
-        auto* surface=SDL_CreateSurfaceFrom(320,200,SDL_PIXELFORMAT_RGBA8888,pixels.data(),320*4);
-        check(surface!=nullptr,"Cannot create diagnostic modal surface");
-        const auto path="build/panel-debug/interface-"+std::to_string(i++)+".bmp";
-        const bool saved=SDL_SaveBMP(surface,path.c_str()); SDL_DestroySurface(surface);
-        check(saved,"Cannot save modal diagnostic");
+        save(state, "interface-" + std::to_string(screenIndex++));
     }
     // Real overlays are darkening masks, not illuminated labels.
     for(const auto* bank:{&resources.supplies,&resources.weapons})
         for(unsigned index:{14u,15u})
             check(std::all_of((*bank)[index].indices.begin(),(*bank)[index].indices.end(),
                              [](auto c){return c==0 || c==220;}),"Original option overlay palette changed");
-    const auto save=[&](const interaction::State& state,const std::string& name) {
-        std::vector<std::uint32_t> pixels(320*200,0x121212ff);
-        check(renderer.draw(pixels,state),"Variant composition failed");
-        auto* surface=SDL_CreateSurfaceFrom(320,200,SDL_PIXELFORMAT_RGBA8888,pixels.data(),320*4);
-        check(surface!=nullptr,"Cannot create variant surface");
-        const bool saved=SDL_SaveBMP(surface,("build/panel-debug/"+name+".bmp").c_str());
-        SDL_DestroySurface(surface); check(saved,"Cannot save variant");
-    };
     for(auto screen:{interaction::Screen::Inventory,interaction::Screen::Cards,
                     interaction::Screen::Supply,interaction::Screen::Weapon}) {
-        localization::bind(&language);
+        auto language = localization::Language::English;
+        const localization::ScopedLanguage languageScope(language);
         interaction::State state; state.screen=screen;
         state.contents=screen==interaction::Screen::Weapon?0x11f4:0x0064;
         state.batteryCharge=72000;
@@ -1228,18 +1266,17 @@ void originals(const std::filesystem::path& directory)
                         screen==interaction::Screen::Supply?"supply":"weapon";
         std::array<std::vector<std::uint32_t>,3> rendered;
         for(unsigned i=0;i<3;++i) {
-            language=static_cast<localization::Language>(i);
+            extremis_test::selectLanguage(language, static_cast<localization::Language>(i));
             rendered[i].assign(64000,0x121212ff);
             check(renderer.draw(rendered[i],state),"Localized modal draw failed");
-            save(state,std::string(name)+"-language-"+std::to_string(i));
+            savePixels(rendered[i], std::string(name) + "-language-" + std::to_string(i));
         }
         check(rendered[0]!=rendered[1] && rendered[0]!=rendered[2] && rendered[1]!=rendered[2],
               (std::string("Real-resource modal did not distinguish EN/ES/FR: ")+name).c_str());
-        language=localization::Language::English;
+        extremis_test::selectLanguage(language, localization::Language::English);
         std::vector<std::uint32_t> restored(64000,0x121212ff);
         check(renderer.draw(restored,state) && restored==rendered[1],"Language change required reopening modal");
     }
-    localization::bind(nullptr);
     for(unsigned variant=0;variant<3;++variant) {
         interaction::State state;
         state.screen=variant==2?interaction::Screen::Inventory:interaction::Screen::Supply;
@@ -1247,15 +1284,14 @@ void originals(const std::filesystem::path& directory)
         state.replacing=variant==1;
         state.inventoryUse=variant==2;
         state.batteryCharge=72000;
-        localization::bind(&language);
-        std::vector<std::uint32_t> en(64000),es(64000),fr(64000);
-        language=localization::Language::English;check(renderer.draw(en,state),"English variant draw failed");
-        language=localization::Language::Spanish;check(renderer.draw(es,state),"Spanish variant draw failed");
-        language=localization::Language::French;check(renderer.draw(fr,state),"French variant draw failed");
-        check(en!=es && en!=fr && es!=fr,"Card, battery or inventory-use modal was not localized");
-        save(state,"variant-"+std::to_string(variant)+"-fr");
-        language=localization::Language::Spanish;save(state,"variant-"+std::to_string(variant)+"-es");
-        localization::bind(nullptr);
+        auto language = localization::Language::English;
+        const localization::ScopedLanguage languageScope(language);
+        extremis_test::drawTranslations(renderer, state, language, "variant draw failed",
+                                        "Card, battery or inventory-use modal was not localized");
+        const auto prefix = "variant-" + std::to_string(variant);
+        save(state, prefix + "-fr");
+        extremis_test::selectLanguage(language, localization::Language::Spanish);
+        save(state, prefix + "-es");
     }
     for(unsigned selection=0;selection<2;++selection) {
         interaction::State state; state.screen=interaction::Screen::Supply; state.contents=0x4001;
@@ -1287,16 +1323,16 @@ void originals(const std::filesystem::path& directory)
     interaction::State rejected; rejected.screen=interaction::Screen::Cards;
     rejected.cards={1,0x1001,0x2001}; rejected.notice="Incompatible card type";
     save(rejected,"cards-rejected");
-    localization::bind(&language);
     for(unsigned section=0;section<6;++section) {
+        auto language = localization::Language::English;
+        const localization::ScopedLanguage languageScope(language);
         interaction::State state; state.screen=interaction::Screen::Inventory;
         state.selection=section; state.cards={1,0x1001,-1}; state.injectors={100,0}; state.oxygenReserve=144000;
         for(unsigned i=0;i<3;++i) {
-            language=static_cast<localization::Language>(i);
+            extremis_test::selectLanguage(language, static_cast<localization::Language>(i));
             save(state,"inventory-section-"+std::to_string(section)+"-language-"+std::to_string(i));
         }
     }
-    localization::bind(nullptr);
     interaction::State lift; lift.screen=interaction::Screen::Elevator; lift.elevatorIndex=1;
     for(unsigned row=0;row<4;++row) { lift.selection=row; save(lift,"elevator-"+std::to_string(row)); }
     SDL_SetHint(SDL_HINT_AUDIO_DRIVER,"dummy");
@@ -1304,9 +1340,9 @@ void originals(const std::filesystem::path& directory)
     const auto motor=audible.audio.effectStatistics(11);
     check(motor && motor->requests==1,"Inventory opening did not request original BANK[11]");
     for(int frame=0;frame<100;++frame) audible.tick();
-    check(audible.audio.effectStatistics(11)->requests==1,"Visible modal retriggered interface motor");
+    check(audible.audio.effectStatistics(11).value().requests==1,"Visible modal retriggered interface motor");
     audible.press(SDL_SCANCODE_ESCAPE);
-    check(audible.audio.effectStatistics(11)->requests==2,"Inventory close motor missing or duplicated");
+    check(audible.audio.effectStatistics(11).value().requests==2,"Inventory close motor missing or duplicated");
     std::cout<<"Original modal banks, PAL_DI, fonts and nine compositions verified.\n";
 }
 }
@@ -1317,7 +1353,31 @@ int main(int argc,char* argv[])
             lockerInteraction(argv[2],argc==4?argv[3]:"");
             return 0;
         }
-        graphics(); checksum(); keypadExit(); zoneAuthorizations(); lockerCodePreference(); flows(); selectionRegressions(); detectorInventory(); batteryCabinet(); bombInventory(); inventoryAndElevator(); originalTravel(); unifiedControls(); cardCountsAndLiftDirections(); capacityAndPlan(); pauseAndFailures(); codeTerminal(); sequenceTiming(); missingVariants(); destructionReaders(); if(argc==2) originals(argv[1]); if(argc==3 && std::string_view(argv[1])=="--lab") { originalTravelLab(argv[2]); allPanelsLab(argv[2]); }
+        graphics();
+        checksum();
+        keypadExit();
+        zoneAuthorizations();
+        lockerCodePreference();
+        flows();
+        selectionRegressions();
+        detectorInventory();
+        batteryCabinet();
+        bombInventory();
+        inventoryAndElevator();
+        originalTravel();
+        unifiedControls();
+        cardCountsAndLiftDirections();
+        capacityAndPlan();
+        pauseAndFailures();
+        codeTerminal();
+        sequenceTiming();
+        missingVariants();
+        destructionReaders();
+        if (argc == 2) originals(argv[1]);
+        if (argc == 3 && std::string_view(argv[1]) == "--lab") {
+            originalTravelLab(argv[2]);
+            allPanelsLab(argv[2]);
+        }
         std::cout<<"Original interaction coordinates, bounds, resources and code format passed.\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

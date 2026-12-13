@@ -1,17 +1,15 @@
-#include <cstdint>
+#include "test_check.h"
 #include "extremis/audio/footstep_cadence.h"
 #include "extremis/gameplay/player/player_control.h"
 
 #include <cmath>
+#include <cstdint>
+#include <exception>
 #include <iostream>
 #include <limits>
-#include <stdexcept>
 
 namespace {
-void check(bool value, const char* message)
-{
-    if (!value) throw std::runtime_error(message);
-}
+using extremis_test::check;
 
 double move(Camera& camera, const player::Input& input, double seconds,
             const collision::World* world = nullptr)

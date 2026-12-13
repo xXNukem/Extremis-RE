@@ -1,10 +1,10 @@
-#include <string_view>
 #include "extremis/gameplay/player/continuation.h"
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <initializer_list>
+#include <string_view>
 
 namespace continuation {
 namespace {
@@ -51,7 +51,7 @@ char normalize(char character)
 
 const Checkpoint* find(std::string_view code)
 {
-    if (code.size() != 8) return nullptr;
+    if (code.size() != codeLength) return nullptr;
     const auto hit = std::find_if(entries.begin(), entries.end(), [&](const Entry& entry) {
         return std::equal(code.begin(), code.end(), entry.checkpoint.code.begin(),
             [](char a, char b) { return normalize(a) == b; });

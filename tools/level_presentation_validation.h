@@ -1,13 +1,47 @@
 // Validation only. Compare the production renderers using identical game data
 // on the same SDL presentation device, including the native DOS transitions.
 #pragma once
+#include "extremis/gameplay/enemies/enemy_system.h"
 #include "extremis/render/first_person/presentation/first_person_view.h"
 #include <SDL3/SDL.h>
 #include <vortex/platform/sdl_presentation.h>
+#include <cstddef>
 #include <cstdio>
+#include <filesystem>
+#include <vector>
+
+namespace render_benchmark {
+// readFrame uses four bytes per pixel. A BMP reference checks only RGB, but
+// the two native presentation paths must also agree on the fourth byte.
+enum class FrameChannels : std::size_t { rgb = 3, all = 4 };
+
+inline const Uint8* frameRow(const SDL_Surface& surface, int y)
+{
+    return static_cast<const Uint8*>(surface.pixels) + std::size_t(y) * std::size_t(surface.pitch);
+}
+
+// The caller checks the dimensions and formats before comparing rows.
+inline std::size_t frameDifferences(const SDL_Surface& cpu, const SDL_Surface& gpu,
+                                    FrameChannels channels, const char* report = nullptr)
+{
+    std::size_t differences = 0;
+    for (int y = 0; y < cpu.h; ++y) {
+        const auto* p = frameRow(cpu, y);
+        const auto* q = frameRow(gpu, y);
+        for (int x = 0; x < cpu.w; ++x, p += 4, q += 4) {
+            if (SDL_memcmp(p, q, static_cast<std::size_t>(channels)) == 0) continue;
+            if (report && differences < 4)
+                std::fprintf(stderr, "%s at (%d,%d) CPU %02x%02x%02x%02x GPU %02x%02x%02x%02x\n",
+                             report, x, y, p[0], p[1], p[2], p[3], q[0], q[1], q[2], q[3]);
+            ++differences;
+        }
+    }
+    return differences;
+}
+} // namespace render_benchmark
 
 inline bool verifyLevelPresentation(SDL_Renderer* renderer,const game_lab::Level& level,
-        const Camera& camera,std::vector<doors::Door> doors,const wall_textures::Bank& walls,
+        const Camera& camera,const std::vector<doors::Door>& doors,const wall_textures::Bank& walls,
         const sprites::Scene& sprites,const enemies::System& enemies,const hud::Renderer& hud,
         const std::filesystem::path& data) {
     VideoRenderSettings settings;
@@ -32,20 +66,12 @@ inline bool verifyLevelPresentation(SDL_Renderer* renderer,const game_lab::Level
             if(!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) || !draw()) return nullptr;
             return vortex::presentation::readFrame(renderer,SDL_PIXELFORMAT_UNKNOWN);
         };
-        auto a=capture(drawCpu);
-        auto b=capture(drawGpu);
-        size_t differences=0;
-        bool ok=a && b && a->w==b->w && a->h==b->h && a->format==b->format && SDL_BYTESPERPIXEL(a->format)==4;
-        if(ok) for(int y=0;y<a->h;++y) for(int x=0;x<a->w;++x) {
-            auto* p=static_cast<const Uint8*>(a->pixels)+y*a->pitch+x*4;
-            auto* q=static_cast<const Uint8*>(b->pixels)+y*b->pitch+x*4;
-            if (SDL_memcmp(p,q,4)!=0) {
-                if (differences<4) std::fprintf(stderr,
-                    "%s at (%d,%d) CPU %02x%02x%02x%02x GPU %02x%02x%02x%02x\n",
-                    name,x,y,p[0],p[1],p[2],p[3],q[0],q[1],q[2],q[3]);
-                ++differences;
-            }
-        }
+        const auto expected = capture(drawCpu);
+        const auto actual = capture(drawGpu);
+        const bool ok = expected && actual && expected->w == actual->w && expected->h == actual->h &&
+                        expected->format == actual->format && SDL_BYTESPERPIXEL(expected->format) == 4;
+        const auto differences = ok ? render_benchmark::frameDifferences(
+            *expected, *actual, render_benchmark::FrameChannels::all, name) : std::size_t{0};
         std::printf("PRESENTATION %s differences=%zu\n",name,differences);
         return ok && (differences==0 || SDL_SetError("Presentation mismatch: %s (%zu)",name,differences));
     };

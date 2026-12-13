@@ -1,24 +1,25 @@
+#include "extremis/resources/texture_bank.h"
+
+#include "extremis/resources/spr_format.h"
+#include "extremis/resources/vga_palette.h"
+#include "resource_io.h"
+
 #include <vortex/core/graphics/indexed_palette.h>
+
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <vector>
-#include "extremis/resources/texture_bank.h"
-#include "extremis/resources/spr_format.h"
-#include "extremis/resources/vga_palette.h"
-
-#include <array>
 #include <fstream>
 #include <stdexcept>
 #include <string>
-#include <utility>
+#include <vector>
 
 namespace wall_textures {
 namespace {
 constexpr int width = 60;
 constexpr int height = 74;
 constexpr std::size_t imageBytes = width * height;
-constexpr std::size_t bankBytes = 239760;
 
 std::vector<std::uint8_t> readExactFile(const std::filesystem::path& path,
                                       std::size_t expectedSize)
@@ -31,14 +32,8 @@ std::vector<std::uint8_t> readExactFile(const std::filesystem::path& path,
         throw std::runtime_error("Unsupported size for " + path.string() +
                                  "; expected " + std::to_string(expectedSize) + " bytes");
     }
-    std::vector<std::uint8_t> bytes(expectedSize);
-    file.seekg(0);
-    if (!file.read(reinterpret_cast<char*>(bytes.data()), bytes.size())) {
-        throw std::runtime_error("Cannot read " + path.string());
-    }
-    return bytes;
+    return extremis::resources::readContents(file, expectedSize, path);
 }
-
 } // namespace
 
 std::array<Rgb, 256> loadPalette(const std::filesystem::path& path)
@@ -86,9 +81,10 @@ Bank load(const std::filesystem::path& dataDirectory, std::uint16_t dalleBank,
     const auto palette = loadPalette(palPath);
     // Original DAL addressing uses fixed 4440-byte records for every bank.
     // DALLE5 contains 35 records; the other original banks contain 54.
-    const auto bytes = readExactFile(dalPath, dalleBank == 5 ? 35 * imageBytes : bankBytes);
+    const std::size_t count = dalleBank == 5 ? 35 : 54;
+    const auto bytes = readExactFile(dalPath, count * imageBytes);
     Bank bank;
-    bank.replaceIndexed(bytes.size()/imageBytes,palette,[&](std::size_t i) {
+    bank.replaceIndexed(count, palette,[&](std::size_t i) {
         // Original DAL stores complete top-to-bottom columns.
         return vortex::IndexedTextureSource{bytes.data()+i*imageBytes,imageBytes,width,height,height,1};
     });

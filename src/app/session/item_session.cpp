@@ -1,16 +1,19 @@
+#include "app/session/item_session.h"
+
+#include "extremis/audio/game_audio.h"
+#include "extremis/gameplay/player/survival_session.h"
+#include "extremis/world/door_control.h"
+#include "extremis/world/original_travel.h"
+
+#include <SDL3/SDL_log.h>
+
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <string>
-#include "app/session/item_session.h"
-#include "extremis/world/original_travel.h"
-#include "extremis/gameplay/player/survival_session.h"
-#include "extremis/audio/game_audio.h"
-#include "extremis/world/door_control.h"
-#include <SDL3/SDL_log.h>
-#include <algorithm>
-#include <utility>
 #include <stdexcept>
+#include <string>
+#include <utility>
 
 std::optional<ItemSession::Travel> ItemSession::takeTravel() { return std::exchange(travel_,std::nullopt); }
 
@@ -28,8 +31,9 @@ void ItemSession::load(const game_lab::Level& level)
     zone_=level.zoneIndex; travel_.reset(); bombPlacement_=false;
     world_.emplace(level); accessCode_=level.accessCode;
     codeTargets_=level.codeTargets;
-    interface_.reset(); panel_.reset(); take_=injector_=oxygen_=false; action_=Action::None;
-    inventoryRequested_=false; keysDown_.clear();
+    interface_.reset();
+    panel_.reset();
+    clearInput();
     SDL_Log("I: toggle inventory; E: interact/confirm; WASD/arrows: navigate; Z: heal; X: oxygen; Escape: cancel zone keypad or open port menu; Backspace: close interface.");
 }
 bool ItemSession::modal() const { return interface_.has_value(); }
@@ -58,25 +62,48 @@ void ItemSession::debugShortenDestruction() {
     if(securitiesComplete()) selfDestruction_.debugShorten();
 }
 #endif
+void ItemSession::discardRequests()
+{
+    action_ = Action::None;
+    inventoryRequested_ = take_ = injector_ = oxygen_ = false;
+}
+
 void ItemSession::clearInput()
 {
-    action_=Action::None; inventoryRequested_=take_=injector_=oxygen_=false;
+    discardRequests();
     keysDown_.clear();
 }
 const interaction::State* ItemSession::interfaceState() const { return interface_?&*interface_:nullptr; }
 void ItemSession::setAvailable(bool available)
 {
     available_=available;
-    if (!available) { interface_.reset(); inventoryRequested_=take_=injector_=oxygen_=false; action_=Action::None; }
+    if (!available) {
+        interface_.reset();
+        discardRequests();
+    }
 }
 
-void ItemSession::open(std::size_t index, SurvivalSession& player, bool ignoreLockerCodes)
+void ItemSession::open(std::size_t index, SurvivalSession& player, GameAudio& audio,
+                       DoorControl* security, bool ignoreLockerCodes)
 {
+    if (!available_) return;
+    const auto& panel = world_->panels()[index];
+    const unsigned id = panel.contents & 0xff;
+    const bool disabled = panel.securityPanel && id >= 1 && id <= securities_.size() && securities_[id - 1];
+    if (disabled || (panel.cardReader && security &&
+                     security->useCardReader(panel.contents, {}) == DoorControl::CardResult::AlreadyDisabled)) {
+        player.postMessage(messages::Id::AlreadyDisabled);
+        return;
+    }
+    if (panel.storesItems() && panel.contents == 0xffff) {
+        player.postMessage(messages::Id::EmptyPanel);
+        return;
+    }
+    if (panel.elevator) audio.interfaceMotor();
     player.clearMessages();
-    panel_=index;
-    interface_.emplace(); blink_=0;
-    const auto& panel=world_->panels()[index];
-
+    panel_ = index;
+    interface_.emplace();
+    blink_ = 0;
     interface_->contents=panel.contents;
     interface_->zoneName=interaction::original::codes[zone_].zone;
     interface_->securityPanel=panel.securityPanel;
@@ -85,25 +112,25 @@ void ItemSession::open(std::size_t index, SurvivalSession& player, bool ignoreLo
     interface_->elevatorIndex=panel.contents;
     interface_->elevatorZone=zone_;
     interface_->elevatorSector=unsigned(panel.sector);
-    if (panel.elevator || panel.cardReader || panel.codeReader || panel.securityPanel) {
+    auto phase = interaction::Phase::Opening;
+    if (panel.usesCard() || ignoreLockerCodes) {
         showContents(player);
-    } else if (ignoreLockerCodes) {
-        showContents(player);
-        startPhase(interaction::Phase::PanelSlide);
-        return;
+        if (!panel.usesCard()) phase = interaction::Phase::PanelSlide;
     } else {
         interface_->screen=interaction::Screen::Code;
         interface_->codeAccepted=authorizedZones_[zone_];
         if(interface_->codeAccepted) interface_->notice="CODE ZONE "+interface_->zoneName+" ALREADY SEIZED";
     }
-    startPhase(interaction::Phase::Opening);
+    startPhase(phase);
+    if (interface_->screen != interaction::Screen::Cards) audio.interfaceMotor();
 }
+
 void ItemSession::showContents(const SurvivalSession& player)
 {
     auto& s=*interface_; s.selection=0; s.notice.clear();
     const auto& panel=world_->panels()[*panel_];
     if (panel.codePanel) s.screen=interaction::Screen::Plan;
-    else if (panel.elevator || panel.cardReader || panel.codeReader || panel.securityPanel) {
+    else if (panel.usesCard()) {
         s.screen=interaction::Screen::Cards;
         s.cards=player.inventory().cards();
         // Availability is not compatibility. Show even one incompatible card;
@@ -136,26 +163,35 @@ void ItemSession::navigate(Action action)
     if (s.screen!=interaction::Screen::Codes) s.notice.clear();
     const int delta=(action==Action::Left || action==Action::Up)?-1:1;
     if (s.screen==interaction::Screen::Code) {
-        const int row=int(s.selection)/7, col=int(s.selection)%7;
-        if (s.selection==interaction::keypadExit) {
-            if (action==Action::Up) s.selection=7;
-        } else if (row==1 && action==Action::Down) s.selection=interaction::keypadExit;
-        else if (horizontal)
-            s.selection=unsigned(row*7+std::clamp(col+delta,0,6));
-        else s.selection=unsigned(std::clamp(row+delta,0,1)*7+col);
+        constexpr int columns = interaction::keypadColumns;
+        const int row = int(s.selection) / columns;
+        const int col = int(s.selection) % columns;
+        if (s.selection == interaction::keypadExit) {
+            if (action == Action::Up) s.selection = interaction::keypadColumns;
+        } else if (row == 1 && action == Action::Down) {
+            s.selection = interaction::keypadExit;
+        } else if (horizontal) {
+            s.selection = unsigned(row * columns + std::clamp(col + delta, 0, columns - 1));
+        } else {
+            s.selection = unsigned(std::clamp(row + delta, 0, 1) * columns + col);
+        }
     } else if (s.screen==interaction::Screen::Cards) {
         unsigned count=unsigned(std::count_if(s.cards.begin(),s.cards.end(),[](int c){return c>=0;}));
         s.selection=unsigned(std::clamp(int(s.selection)+delta,0,int(count)));
     } else s.selection=unsigned(std::clamp(int(s.selection)+delta,0,1));
     blink_=0; s.blinkVisible=true;
 }
-void ItemSession::confirmCode(SurvivalSession& player)
+void ItemSession::confirmCode()
 {
     auto& s=*interface_;
     s.pressedKey=s.selection; s.fingerPhase=1;
-    if (s.selection==6) { if (!s.entered.empty()) s.entered.pop_back(); return; }
-    if (s.selection!=13) {
-        if (s.entered.size()<6) s.entered+=char('A'+s.selection-(s.selection>6?1:0));
+    if (s.selection == interaction::keypadErase) {
+        if (!s.entered.empty()) s.entered.pop_back();
+        return;
+    }
+    if (s.selection != interaction::keypadEnter) {
+        if (s.entered.size() < 6)
+            s.entered += char('A' + s.selection - (s.selection > interaction::keypadErase ? 1 : 0));
         return;
     }
     const auto checksum=interaction::codeChecksum(s.entered);
@@ -164,9 +200,8 @@ void ItemSession::confirmCode(SurvivalSession& player)
     s.codeAccepted=*checksum==*accessCode_;
     s.notice=s.codeAccepted?"OK...":"WRONG CODE!!...";
     startPhase(interaction::Phase::CodeResult);
-    (void)player;
 }
-void ItemSession::confirmCard(SurvivalSession& player, GameAudio& audio, DoorControl* security)
+void ItemSession::confirmCard(SurvivalSession& player, GameAudio& audio)
 {
     auto& s=*interface_;
     unsigned index=0;
@@ -222,12 +257,16 @@ void ItemSession::usePendingCard(SurvivalSession& player, GameAudio& audio, Door
     if (!security) { interface_.reset(); return; }
     const auto result=security->useCardReader(s.contents,pendingCard_);
     using Result=DoorControl::CardResult;
-    if (result==Result::Unlocked) { audio.acceptCard(); player.postMessage(messages::Id::DoorUnlocked); }
-    else if (result==Result::AlreadyDisabled) player.postMessage(messages::Id::AlreadyDisabled);
-    else player.postMessage(messages::Id::CardRejected);
-    s.screen=interaction::Screen::Reader;
-    s.notice=std::string(messages::text(result==Result::Unlocked?messages::Id::DoorUnlocked:
-        result==Result::AlreadyDisabled?messages::Id::AlreadyDisabled:messages::Id::CardRejected));
+    auto message = messages::Id::CardRejected;
+    if (result == Result::Unlocked) {
+        audio.acceptCard();
+        message = messages::Id::DoorUnlocked;
+    } else if (result == Result::AlreadyDisabled) {
+        message = messages::Id::AlreadyDisabled;
+    }
+    player.postMessage(message);
+    s.screen = interaction::Screen::Reader;
+    s.notice = messages::text(message);
 }
 
 void ItemSession::showCode()
@@ -239,27 +278,32 @@ void ItemSession::showCode()
     const auto& code=interaction::original::codes[index];
     s.notice="CODE ZONE "+std::string(code.zone)+"  "+std::string(code.letters);
 }
-void ItemSession::confirm(SurvivalSession& player, GameAudio& audio, DoorControl* security)
+void ItemSession::confirmElevator(GameAudio& audio)
 {
-    using Screen=interaction::Screen;
-    switch(interface_->screen) {
-    case Screen::Elevator: {
-        const auto& s=*interface_;
-        const auto* route=interaction::original::route(s.elevatorIndex,s.selection);
-        if (!route || !interaction::original::admitted(*route,s.useSelection,
-                                                     s.elevatorZone,s.elevatorSector)) return;
-        const auto& lift=interaction::original::lifts[s.elevatorIndex];
-        if(route->zone!=s.elevatorZone || route->sector!=s.elevatorSector) {
-            const auto source=std::find_if(lift.routes.begin(),lift.routes.end(),[&](const auto& r) {
-                return r.exists && r.zone==s.elevatorZone && r.sector==s.elevatorSector;
-            });
-            if(source==lift.routes.end()) return; // Invalid source: never invent a floor.
-            travel_=Travel{route->zone,{route->sector,lift.x,lift.y,lift.angle},
-                           ElevatorTravel{s.elevatorIndex,source->floor,route->floor}};
-        }
-        audio.interfaceKey(); interface_.reset(); clearInput();
+    const auto& s = *interface_;
+    const auto* route = interaction::original::route(s.elevatorIndex, s.selection);
+    if (!route || !interaction::original::admitted(*route, s.useSelection, s.elevatorZone, s.elevatorSector))
         return;
+
+    const auto& lift = interaction::original::lifts[s.elevatorIndex];
+    if (route->zone != s.elevatorZone || route->sector != s.elevatorSector) {
+        const auto source = std::find_if(lift.routes.begin(), lift.routes.end(), [&](const auto& r) {
+            return r.exists && r.zone == s.elevatorZone && r.sector == s.elevatorSector;
+        });
+        if (source == lift.routes.end()) return; // No known departure floor.
+        travel_ = Travel{route->zone, {route->sector, lift.x, lift.y, lift.angle},
+                         ElevatorTravel{s.elevatorIndex, source->floor, route->floor}};
     }
+    audio.interfaceKey();
+    interface_.reset();
+    clearInput();
+}
+
+void ItemSession::confirm(SurvivalSession& player, GameAudio& audio)
+{
+    using interaction::Screen;
+    switch (interface_->screen) {
+    case Screen::Elevator: confirmElevator(audio); return;
     case Screen::Inventory:
         audio.interfaceKey();
         if (interface_->selection==5 || (interface_->selection==0 && interface_->inventoryUse))
@@ -274,32 +318,39 @@ void ItemSession::confirm(SurvivalSession& player, GameAudio& audio, DoorControl
         return;
     case Screen::Code:
         if (interface_->selection==interaction::keypadExit) closePanel(audio);
-        else { audio.interfaceKey(); confirmCode(player); }
+        else { audio.interfaceKey(); confirmCode(); }
         return;
-    case Screen::Cards: audio.interfaceKey(); confirmCard(player,audio,security); return;
+    case Screen::Cards: audio.interfaceKey(); confirmCard(player, audio); return;
     case Screen::Reader: startPhase(interaction::Phase::CardWithdraw); return;
     case Screen::Plan: return;
-    case Screen::Supply: case Screen::Weapon: break;
+    case Screen::Supply:
+    case Screen::Weapon: confirmContents(player, audio); return;
     }
+}
+
+void ItemSession::confirmContents(SurvivalSession& player, GameAudio& audio)
+{
+    using interaction::Screen;
     audio.confirmItemSelection(); // Original confirmation precedes both Yes and No branches.
     if (interface_->selection) { closePanel(audio); return; }
-    const auto result=world_->take(*panel_,player.inventory(),interface_->replacing);
+    const auto kind = interface_->contents >> 12;
+    const auto result = world_->take(*panel_, player.inventory(), interface_->replacing);
     if (result==player::Transfer::Taken || result==player::Transfer::Exchanged) {
         interface_->contentTaken=true;
         closePanel(audio);
     } else if (result==player::Transfer::Empty) {
         player.postMessage(messages::Id::EmptyPanel); interface_.reset();
-    } else if ((interface_->contents>>12)>=3 && (interface_->contents>>12)<=5) {
+    } else if (kind>=3 && kind<=5) {
         interface_->screen=Screen::Cards; interface_->cards=player.inventory().cards();
         interface_->selection=0; interface_->replacing=true;
-    } else if ((interface_->contents>>12)==6) interface_->notice="ALREADY HAVE A MINE";
+    } else if (kind==6) interface_->notice="ALREADY HAVE A MINE";
     else if (result==player::Transfer::Capacity && interface_->screen==Screen::Supply &&
-             (interface_->contents>>12)==0) {
+             kind==0) {
         interface_->replacing=true;
         interface_->batteryCharge=player.inventory().batteryCharge();
         interface_->selection=0;
         blink_=0;
-    } else interface_->notice=(interface_->contents>>12)==1?
+    } else interface_->notice=kind==1?
         "ALREADY HAVE AN OXYGEN BOTTLE":"ALREADY HAVE TWO INJECTORS";
 }
 void ItemSession::update(const Camera* camera, bool active, const collision::World& obstacles,
@@ -323,7 +374,7 @@ void ItemSession::update(const Camera* camera, bool active, const collision::Wor
         }
         if (animate(seconds,player,audio,security)) return;
         interface_->blinkVisible=(blink_++%64)<32; // Original selector counter, not a recovered Hz rate.
-        if (action==Action::Confirm) confirm(player,audio,security);
+        if (action==Action::Confirm) confirm(player, audio);
         else if (action!=Action::None) {
             const auto before=interface_->selection;
             navigate(action);
@@ -340,26 +391,7 @@ void ItemSession::update(const Camera* camera, bool active, const collision::Wor
     }
     if (take) {
         const auto target=world_?world_->target(*camera,obstacles):std::nullopt;
-        if (target) {
-            if (!available_) return; // Never open an invisible interface or activate a door behind it.
-            const auto& panel=world_->panels()[*target];
-            if (panel.securityPanel && (panel.contents&0xff)>=1 &&
-                (panel.contents&0xff)<=securities_.size() && securities_[(panel.contents&0xff)-1]) {
-                player.postMessage(messages::Id::AlreadyDisabled); return;
-            }
-            if (panel.cardReader && security &&
-                security->useCardReader(panel.contents,{})==DoorControl::CardResult::AlreadyDisabled) {
-                player.postMessage(messages::Id::AlreadyDisabled);
-                return;
-            }
-            if (!panel.codePanel && !panel.cardReader && !panel.codeReader && !panel.elevator && !panel.securityPanel && panel.contents==0xffff)
-                player.postMessage(messages::Id::EmptyPanel);
-            else {
-                if (panel.elevator) audio.interfaceMotor();
-                open(*target,player,ignoreLockerCodes);
-                if (interface_->screen!=interaction::Screen::Cards) audio.interfaceMotor();
-            }
-        }
+        if (target) open(*target, player, audio, security, ignoreLockerCodes);
         return; // One E selects one context; opening never confirms or also uses a door.
     }
     if (injector) player.inventory().useInjector(player.vitals());

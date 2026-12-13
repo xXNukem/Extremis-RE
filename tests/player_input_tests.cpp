@@ -1,4 +1,6 @@
-#include <vector>
+#include "panel_fixture.h"
+#include "test_check.h"
+#include "test_sdl.h"
 #include "platform/sdl/input/player_input.h"
 #include "app/session/item_session.h"
 #include "extremis/gameplay/player/survival_session.h"
@@ -6,15 +8,14 @@
 #include "app/session/map_session.h"
 
 #include <SDL3/SDL.h>
+
+#include <cstdint>
+#include <exception>
 #include <iostream>
-#include <memory>
-#include <stdexcept>
+#include <vector>
 
 namespace {
-void check(bool value, const char* message)
-{
-    if (!value) throw std::runtime_error(message);
-}
+using extremis_test::check;
 
 SDL_Event keyEvent(SDL_EventType type, SDL_Scancode scancode, bool repeat = false)
 {
@@ -27,15 +28,15 @@ SDL_Event keyEvent(SDL_EventType type, SDL_Scancode scancode, bool repeat = fals
     return event;
 }
 
+doors::Door inputDoor(std::uint16_t stateIndex, double x)
+{
+    return {stateIndex, {{{{x, 100}, {x, -100}, 23}, {{x, -100}, {x, 100}, 33}}}};
+}
+
 void testQueuedEventsToDoorState()
 {
     const collision::World walls;
-    const doors::Door first{7, {{{{100, 100}, {100, -100}, 23},
-                                  {{100, -100}, {100, 100}, 33}}}};
-    auto second = first;
-    second.stateIndex = 8;
-    for (auto& face : second.faces) { face.a.x = 180; face.b.x = 180; }
-    std::vector<doors::Door> doors{first, second};
+    const std::vector<doors::Door> doors{inputDoor(7, 100), inputDoor(8, 180)};
     game_lab::Level level; level.connectionStates.resize(9);
     DoorControl control(walls, doors, level);
     const Camera camera{50, 0, 0};
@@ -54,8 +55,8 @@ void testQueuedEventsToDoorState()
     check(level.connectionStates[7]==0 && level.connectionStates[8]==0,
           "E must leave ordinary door words unchanged");
     items.update(&camera,true,walls,player,audio,&control);
-    check(level.connectionStates[7]==0,"Consumed E changed an ordinary door");
-    check(level.connectionStates[7]==0, "E must not activate an ordinary door");
+    check(level.connectionStates[7] == 0 && level.connectionStates[8] == 0,
+          "Consumed E changed an ordinary door");
 }
 void testModalMouseOwnership()
 {
@@ -77,7 +78,7 @@ void testMapOwnsQueuedActions()
     ItemSession items; game_lab::Level level; items.load(level);
     SurvivalSession player; GameAudio audio; Camera camera{50,0,0};
     const collision::World walls;
-    std::vector<doors::Door> doors{{7,{{{{100,100},{100,-100},23},{{100,-100},{100,100},33}}}}};
+    const std::vector<doors::Door> doors{inputDoor(7, 100)};
     level.connectionStates.resize(8);
     DoorControl control(walls,doors,level);
     original_map::Session map; map.beginFrame(0);
@@ -102,7 +103,7 @@ void testMapOwnsQueuedActions()
 }
 void testPlayerDeviceTransitions()
 {
-    const std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
+    const extremis_test::Window window(
         SDL_CreateWindow("PlayerInput test", 64, 64, 0), SDL_DestroyWindow);
     check(window != nullptr, "Cannot create input test window");
     SDL_PumpEvents();
@@ -114,7 +115,7 @@ void testPlayerDeviceTransitions()
     DoorControl control(walls, doors, level);
     Camera camera{};
     constexpr double tick = 1.0 / 18;
-    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> replacement(nullptr,SDL_DestroyWindow);
+    extremis_test::Window replacement(nullptr,SDL_DestroyWindow);
     {
         PlayerInput input(window.get(), control);
         SDL_Event mouse{};
@@ -186,20 +187,18 @@ void testPlayerDeviceTransitions()
         input.handleEvent(mouse,true);
         check(input.takeFireTrigger().pressed, "Replacement window did not receive a click");
     }
-    check(!SDL_GetWindowRelativeMouseMode(window.get()), "PlayerInput destruction left the cursor captured");
+    check(!SDL_GetWindowRelativeMouseMode(window.get()) && !SDL_GetWindowRelativeMouseMode(replacement.get()),
+          "PlayerInput destruction left the cursor captured");
 }
 
 void testClassic()
 {
-    const std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
+    const extremis_test::Window window(
         SDL_CreateWindow("Classic controls", 64, 64, 0), SDL_DestroyWindow);
     check(bool(window) && SDL_GetKeyboardFocus() == window.get(), "Classic window has no focus");
     const auto id = SDL_GetWindowID(window.get());
     game_lab::Level level{};
-    game_lab::Sector sector{};
-    sector.vertices = {{100,200},{100,0}};
-    sector.walls = {{0,1,0x3205,0x2064}};
-    level.sectors.push_back(sector);
+    level.sectors.push_back(extremis_test::panelSector(0x3205, 0x2064));
     const collision::World walls;
     const std::vector<doors::Door> doors;
     DoorControl control(walls,doors,level);
@@ -241,6 +240,11 @@ void testClassic()
     key(SDL_SCANCODE_DOWN);
     input.update(&camera,true,tick);
     check(camera.x < beforeReverse, "Down did not reverse");
+    const auto bothArrows = camera.x;
+    key(SDL_SCANCODE_UP);
+    input.update(&camera, true, tick);
+    check(camera.x < bothArrows, "Down must take priority over Up in Classic controls");
+    key(SDL_SCANCODE_UP, false);
     key(SDL_SCANCODE_DOWN,false);
     key(SDL_SCANCODE_LEFT);
     input.update(&camera,true,tick);
@@ -292,10 +296,18 @@ void testClassic()
     check(input.update(&camera,true,0) && !input.takeFireTrigger().held,
           "Modal input leaked into Classic gameplay");
 
+    check(input.update(nullptr, true, tick) && !input.fireReady(),
+          "Classic input retained movement without a camera");
+
     input.setClassicControls(false);
     check(input.update(&camera,true,0) && !input.fireReady() &&
           input.update(&camera,true,0) && input.fireReady() &&
           SDL_GetWindowRelativeMouseMode(window.get()), "Modern capture failed after switching profiles");
+    check(input.update(nullptr, true, tick) && !input.fireReady() &&
+          !SDL_GetWindowRelativeMouseMode(window.get()), "Modern capture persisted without a camera");
+    check(input.update(&camera, true, 0) && !input.fireReady() &&
+          input.update(&camera, true, 0) && input.fireReady() &&
+          SDL_GetWindowRelativeMouseMode(window.get()), "Modern capture failed after restoring the camera");
     input.setClassicControls(true);
     check(!SDL_GetWindowRelativeMouseMode(window.get()) && !input.takeFireTrigger().held,
           "Switching to Classic kept Modern capture or shooting state");
@@ -305,16 +317,17 @@ void testClassic()
 int main()
 {
     try {
-        check(SDL_Init(SDL_INIT_EVENTS), "SDL event initialization failed");
-        testQueuedEventsToDoorState(); testModalMouseOwnership(); testMapOwnsQueuedActions();
+        const extremis_test::SdlSession events(SDL_INIT_EVENTS, "SDL event initialization failed");
+        testQueuedEventsToDoorState();
+        testModalMouseOwnership();
+        testMapOwnsQueuedActions();
         check(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE),
               "Cannot select dummy video driver");
-        check(SDL_InitSubSystem(SDL_INIT_VIDEO), "SDL video initialization failed");
-        testPlayerDeviceTransitions(); testClassic();
-        SDL_Quit();
+        const extremis_test::SdlSubsystem video(SDL_INIT_VIDEO, "SDL video initialization failed");
+        testPlayerDeviceTransitions();
+        testClassic();
         std::cout << "Modal ownership, gameplay device transitions and E exclusion from ordinary doors passed.\n";
     } catch (const std::exception& error) {
-        SDL_Quit();
         std::cerr << error.what() << '\n';
         return 1;
     }

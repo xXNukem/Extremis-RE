@@ -1,23 +1,26 @@
-#include <vortex/core/math/random.h>
-#include <vortex/core/graphics/channel_fade.h>
+#include "extremis/cinematics/original_intro.h"
 #include "extremis/resources/executable_text.h"
+#include "extremis/ui/cinematic_text.h"
+#include "extremis/ui/localization.h"
+
+#include <vortex/core/graphics/channel_fade.h>
 #include <vortex/core/graphics/frame_tween.h>
+#include <vortex/core/graphics/indexed_blit.h>
 #include <vortex/core/graphics/indexed_material.h>
-#include <cstddef>
+#include <vortex/core/math/random.h>
+
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <string>
-#include <vector>
-#include "extremis/cinematics/original_intro.h"
-#include "extremis/ui/localization.h"
-#include "extremis/ui/cinematic_text.h"
-#include <algorithm>
-#include <cmath>
 #include <fstream>
-#include <limits>
+#include <iterator>
 #include <stdexcept>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace original_intro {
 namespace {
@@ -30,6 +33,11 @@ constexpr const char* spriteFiles[]{"PSEQ2_3.SPR","PSEQ6_2.SPR","PSEQ7_2.SPR","P
 constexpr unsigned spriteCounts[]{37,4,7,7,2,1,9,5,76};
 constexpr const char* soundFiles[]{"","BARGE2.DSS","CABINE.DSS","RADAR.DSS","LABO.DSS",
     "ALARME1.DSS","ALARME4.DSS","TOUCHE.DSS","OXYGENE.DSS","EXPLO.DSS"};
+static_assert(std::size(visualFiles) == index(Visual::Count));
+static_assert(std::size(spriteFiles) == index(Bank::Count));
+static_assert(std::size(spriteCounts) == index(Bank::Count));
+static_assert(std::size(soundFiles) == index(Sound::Count));
+
 struct Motion { int duration,x0,y0,x1,y1,sprite,panel,blink; };
 // EXE file 0x20d9f: thirteen records, not inferred animation keyframes.
 constexpr Motion motions[]{
@@ -55,14 +63,38 @@ Visual visual(Scene s) {
     default:return Visual::Explosion;
     }
 }
-bool movie(Scene s) {
-    return s==Scene::Ship || s==Scene::Radar || s==Scene::Labo || s==Scene::Message || s==Scene::Alarm;
+// The DOS movie wait uses a strict greater-than test. Return the first
+// tick that passes it (zero denotes a scene without an ANM).
+std::uint16_t moviePeriod(Scene scene)
+{
+    switch (scene) {
+    case Scene::Radar: return 8 + 1;
+    case Scene::Labo: return 10 + 1;
+    case Scene::Alarm: return 20 + 1;
+    case Scene::Ship:
+    case Scene::Message: return 15 + 1;
+    default: return 0;
+    }
 }
-unsigned interval(Scene s) {
-    return s==Scene::Radar?8:s==Scene::Labo?10:s==Scene::Alarm?20:15;
+
+std::uint16_t actionDuration(Scene scene)
+{
+    switch (scene) {
+    case Scene::Stars: return 280;
+    case Scene::Depart: return 320;
+    case Scene::Explosion: return 480;
+    case Scene::Cockpit:
+    case Scene::CockpitAlarm: return 321;
+    default: return 0;
+    }
 }
+} // namespace
+
+const char* soundFile(Sound sound)
+{
+    if (index(sound) >= std::size(soundFiles)) throw std::out_of_range("Invalid intro sound");
+    return soundFiles[index(sound)];
 }
-const char* soundFile(Sound sound) { return soundFiles[index(sound)]; }
 Resources loadResources(const std::filesystem::path& directory) {
     Resources r;
     for(unsigned i=0;i<r.visuals.size();++i) {
@@ -72,24 +104,19 @@ Resources loadResources(const std::filesystem::path& directory) {
     for(unsigned i=0;i<r.sprites.size();++i) r.sprites[i]=spr_format::load(directory/spriteFiles[i]);
     // Bounded reads of the original localized prose; never embed it in the port.
     std::ifstream exe(directory.parent_path()/"EXTREMIS.EXE",std::ios::binary);
-    constexpr unsigned offsets[]{0x23906,0x23a68}, lengths[]{350,316};
-    for(unsigned i=0;i<2;++i) {
-        r.text[i]=extremis::resources::readFixedText(exe,offsets[i],lengths[i]);
-    }
+    r.text = extremis::resources::readIntroText(exe);
     return r;
 }
 Presentation::Presentation(Resources resources,bool skipAtEntry):resources_(std::move(resources)) {
     for(const auto& a:resources_.visuals) {
         if(a.frames.empty() || a.frames.size()>1000) throw std::runtime_error("Invalid intro animation count");
-        for(const auto& f:a.frames) if(f.size()!=64000) throw std::runtime_error("Invalid intro canvas");
+        if (!a.hasCompleteFrames()) throw std::runtime_error("Invalid intro canvas");
     }
     for(unsigned i=0;i<resources_.sprites.size();++i) {
         const auto& bank=resources_.sprites[i];
         if(bank.size()!=spriteCounts[i]) throw std::runtime_error("Unsupported intro sprite count");
         for(const auto& s:bank)
-            if(s.width<=0 || s.height<=0 || s.width>320 || s.height>200 ||
-               s.anchorX<0 || s.anchorX>320 || s.anchorY<0 || s.anchorY>200 ||
-               s.indices.size()!=std::size_t(s.width)*s.height)
+            if (!s.fits(320, 200) || !s.anchorWithin(320, 200))
                 throw std::runtime_error("Invalid intro sprite bounds");
     }
     for(const auto& t:resources_.text)
@@ -99,16 +126,19 @@ Presentation::Presentation(Resources resources,bool skipAtEntry):resources_(std:
     else enter(Scene::Ship);
 }
 void Presentation::cue(unsigned voice,Sound sound,unsigned volume) { cues_.push_back({voice,sound,volume}); }
-std::vector<Cue> Presentation::takeCues() { auto result=std::move(cues_); cues_.clear(); return result; }
+std::vector<Cue> Presentation::takeCues()
+{
+    return std::exchange(cues_, {});
+}
 void Presentation::finish() {
     cue(1); cue(0); scene_=Scene::Done; canvas_.assign(64000,0); pixels_.assign(64000,255);
 }
 void Presentation::schedule() {
     using Gate=vortex::StageGate;
     using Clip=decltype(playback_)::Clip;
-    if(movie(scene_)) {
+    if (const auto period = moviePeriod(scene_)) {
         const auto count=unsigned(resources_.visuals[index(visual(scene_))].frames.size());
-        const Clip film{Part::film,count,Gate::intervalOnPulse,std::uint16_t(interval(scene_)+1),true};
+        const Clip film{Part::film,count,Gate::intervalOnPulse,period,true};
         if(scene_==Scene::Ship) playback_.start({{Part::reveal,26},film},Part::idle);
         else if(scene_==Scene::Message) {
             // ANM callbacks consume two original bytes each. The tail has at least one pose.
@@ -118,14 +148,13 @@ void Presentation::schedule() {
     } else if(scene_==Scene::Panel || scene_==Scene::Transfer) {
         std::vector<Clip> records;
         if(scene_==Scene::Panel) {
+            records.reserve(std::size(motions));
             for(const auto& motion:motions)
                 records.push_back({Part::motion,1,Gate::interval,std::uint16_t(motion.duration)});
         } else records.assign(9,{Part::motion,1,Gate::interval,20});
         playback_.start(std::move(records),Part::idle);
     } else if(scene_==Scene::Fade) playback_.start({{Part::fade,26}},Part::idle);
-    else if(unpaced()) {
-        const std::uint16_t duration=scene_==Scene::Stars?280:scene_==Scene::Depart?320:
-            scene_==Scene::Explosion?480:321;
+    else if (const auto duration = actionDuration(scene_)) {
         playback_.start({{Part::action,1,Gate::interval,duration}},Part::idle);
     } else playback_.reset();
 }
@@ -163,7 +192,8 @@ void Presentation::enter(Scene s) {
     default:break;
     }
     palette_=resources_.visuals[index(visual(s))].palette; palette_[0]=255;
-    if(movie(s)) movieFrame(); else compose();
+    if (moviePeriod(s)) movieFrame();
+    else compose();
 }
 void Presentation::sprite(Bank bank,int number,int x,int y,int w,int h,bool anchors) {
     const auto& b=resources_.sprites[index(bank)];
@@ -190,7 +220,7 @@ void Presentation::drawText(unsigned which) {
         box.prefix=textPosition_;
         vortex::TextCanvas<std::uint8_t>{canvas_.data(),320,200,320}.draw(run,box);
     }
-    textPosition_=std::min<unsigned>(textPosition_+2,text.size());
+    textPosition_=std::min(textPosition_ + 2, unsigned(text.size()));
 }
 void Presentation::movieFrame() {
     canvas_=resources_.visuals[index(visual(scene_))].frames.at(frame());
@@ -258,8 +288,7 @@ void Presentation::compose() {
     colors();
 }
 bool Presentation::unpaced() const {
-    return scene_==Scene::Cockpit || scene_==Scene::CockpitAlarm || scene_==Scene::Stars ||
-           scene_==Scene::Panel || scene_==Scene::Depart || scene_==Scene::Transfer || scene_==Scene::Explosion;
+    return scene_ == Scene::Panel || scene_ == Scene::Transfer || actionDuration(scene_) != 0;
 }
 void Presentation::advance(double seconds,bool escape,bool voice0Active) {
     if(scene_==Scene::Done || !std::isfinite(seconds) || seconds<0) return;
@@ -271,13 +300,20 @@ void Presentation::advance(double seconds,bool escape,bool voice0Active) {
     if(pendingEscape_ && (part==Part::film || part==Part::action)) {finish();return;}
     const auto oldRecord=record();
     const auto change=playback_.advance(std::uint16_t(ticks),retrace);
-    if(part==Part::motion || part==Part::message) {
-        // Poll Escape only at the end of a record or message interval.
-        if(change.advanced && pendingEscape_) {interruptedMotion_=oldRecord;finish();return;}
+    // Poll Escape only at the end of a record or message interval.
+    const bool intervalEnded = change.advanced && (part == Part::motion || part == Part::message);
+    if (intervalEnded && pendingEscape_) {
+        interruptedMotion_ = oldRecord;
+        finish();
+        return;
     }
     if(change.complete) {
         if(scene_==Scene::Radar && textPosition_<resources_.text[0].size()) {
-            playback_.restart();++moviePass_;cue(1,Sound::Radar,48);movieFrame();return;
+            playback_.restart();
+            ++moviePass_;
+            cue(1, Sound::Radar, 48);
+            movieFrame();
+            return;
         }
         enter(static_cast<Scene>(index(scene_)+1));return;
     }
@@ -296,6 +332,7 @@ void Presentation::advance(double seconds,bool escape,bool voice0Active) {
     if(part==Part::motion) {
         if(change.entered && scene_==Scene::Panel && motions[record()].panel!=-1) cue(1,Sound::Touch,48);
     } else {
+        // At most one subtraction per iteration. The cockpit includes phase 232.
         phase_=std::uint16_t(phase_+ticks);
         if(scene_==Scene::Cockpit || scene_==Scene::CockpitAlarm) {
             if(phase_>232) phase_-=232;
@@ -303,9 +340,6 @@ void Presentation::advance(double seconds,bool escape,bool voice0Active) {
     }
     compose();
 }
-}
-
-namespace original_intro {
 Scene Presentation::scene() const
 {
     return scene_;

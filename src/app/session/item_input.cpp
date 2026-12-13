@@ -1,8 +1,8 @@
-#include <cstdint>
 #include "app/session/item_session.h"
 
 #include <SDL3/SDL_events.h>
-#include <utility>
+
+#include <cstdint>
 
 bool ItemSession::requestContextualAction(const Camera& camera, const collision::World& obstacles)
 {
@@ -16,7 +16,7 @@ bool ItemSession::handleEvent(const SDL_Event& event, std::uint32_t windowId)
     using vortex::input::ModalEvent;
     const auto transition=keysDown_.handle(event,windowId);
     if (transition==ModalEvent::focusLost) {
-        action_=Action::None; inventoryRequested_=take_=injector_=oxygen_=false;
+        discardRequests();
         resumeAnimation_=true;
         return false;
     }

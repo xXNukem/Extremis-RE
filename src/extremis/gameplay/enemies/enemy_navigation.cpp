@@ -1,7 +1,11 @@
 #include "extremis/gameplay/enemies/enemy_navigation.h"
+
 #include <vortex/world/navigation.h>
+
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <optional>
 
 namespace enemies {
 namespace {

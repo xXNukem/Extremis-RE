@@ -1,41 +1,20 @@
-#include <vortex/input/sdl_input.h>
-#include <vortex/core/frame_sequence.h>
-#include <utility>
-#include <vortex/platform/sdl_presentation.h>
-#include <cstdint>
-#include <filesystem>
 #include "extremis/cinematics/original_intro_player.h"
-#include "platform/sdl/input/startup_skip.h"
 #include "extremis/cinematics/original_intro.h"
 #include "extremis/cinematics/original_presentation.h"
+#include "movie_player.h"
 #include "platform/sdl/audio/cinematic_voice_stream.h"
+#include "platform/sdl/input/startup_skip.h"
 #include "platform/sdl/video/render_state.h"
+
 #include <SDL3/SDL.h>
-#include <algorithm>
-#include <array>
-#include <memory>
+#include <vortex/core/frame_sequence.h>
+#include <vortex/input/sdl_input.h>
+#include <vortex/platform/sdl_presentation.h>
+
+#include <exception>
+#include <filesystem>
 #include <stdexcept>
-
-namespace {
-StartupCreditsResult introResult(vortex::input::PumpStatus status) {
-    using namespace vortex::input;
-    if (status==PumpStatus::quit) return StartupCreditsResult::Quit;
-    if (status==PumpStatus::failed) throw std::runtime_error(SDL_GetError());
-    const bool skipped=status==PumpStatus::stopped;
-    // A skip also discards queued repeats before the next player.
-    resetKeyboard(skipped ? Discard::keys : Discard::none);
-    return skipped ? StartupCreditsResult::SkipAll : StartupCreditsResult::Continue;
-}
-
-audio::Bank loadVoices(const std::filesystem::path& directory)
-{
-    audio::Bank bank(1); // Index zero is the stop sentinel.
-    using namespace original_intro;
-    for (unsigned i = 1; i < static_cast<unsigned>(Sound::Count); ++i)
-        bank.push_back({audio::loadSample(directory / soundFile(static_cast<Sound>(i))), 64, 0, 0});
-    return bank;
-}
-} // namespace
+#include <utility>
 
 StartupCreditsResult showOriginalIntro(SDL_Window* window,SDL_Renderer* renderer,
                                       const std::filesystem::path& directory, float gain) {
@@ -49,7 +28,7 @@ StartupCreditsResult showOriginalIntro(SDL_Window* window,SDL_Renderer* renderer
             return true;
         };
         const auto entry=vortex::input::pollWindow(id,[&](const SDL_Event& e) {return handle(e,skipAtEntry);});
-        if (entry!=vortex::input::PumpStatus::ready) return introResult(entry);
+        if (entry!=vortex::input::PumpStatus::ready) return extremis::cinematics::finishMovie(entry);
         original_intro::Presentation intro(original_intro::loadResources(directory),skipAtEntry);
         SDL_Log("Original intro: PSEQ12 invalid-buffer sprite draw suppressed; host loop/RNG timing adapted (see introduction.md)");
         platform::sdl::RenderState restore(renderer);
@@ -57,7 +36,10 @@ StartupCreditsResult showOriginalIntro(SDL_Window* window,SDL_Renderer* renderer
         if(!output.prepareLogical(renderer,320,200)) throw std::runtime_error(SDL_GetError());
         platform::sdl::CinematicVoiceStream audio;
         try {
-            audio.open(loadVoices(directory), "Original intro", gain);
+            using original_intro::Sound;
+            audio.open(extremis::cinematics::loadVoices(directory, Sound::Barge, Sound::Count,
+                                                        64, original_intro::soundFile),
+                       "Original intro", gain);
         } catch (const std::exception& error) {
             SDL_Log("Original intro audio unavailable: %s", error.what());
         }
@@ -67,12 +49,12 @@ StartupCreditsResult showOriginalIntro(SDL_Window* window,SDL_Renderer* renderer
         audio.pause(!clock.active());
         vortex::FixedFrameClock host;
         bool escape=false;
-        return introResult(clock.play({},
+        return extremis::cinematics::finishMovie(clock.play({},
             [&] {return intro.scene()==original_intro::Scene::Done;},
             [&](const SDL_Event& event) {return handle(event,escape);},
             [&](double elapsed) {
                 // Unpaced compositions use adapted 60 Hz host pulses.
-                if (const auto pulse=host.takePulse(elapsed,1.0/(intro.unpaced()?60:70))) {
+                if (const double pulse = host.takePulse(elapsed, 1.0 / (intro.unpaced() ? 60 : 70)); pulse > 0) {
                     intro.advance(pulse,std::exchange(escape,false),audio.voice0Active());
                     audio.cues(intro.takeCues());
                 }
@@ -94,12 +76,12 @@ StartupCreditsResult showOriginalPresentation(SDL_Window* window,SDL_Renderer* r
         platform::sdl::RenderState restore(renderer);
         vortex::presentation::FrameTarget output;
         if(!output.prepareLogical(renderer,320,200)) throw std::runtime_error(SDL_GetError());
-        vortex::input::WindowClock clock(SDL_GetWindowID(window),(SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)!=0,SDL_GetTicksNS());
-        const auto id=SDL_GetWindowID(window);
+        const auto id = SDL_GetWindowID(window);
+        vortex::input::WindowClock clock(id, (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0, SDL_GetTicksNS());
         bool key=false;
         vortex::input::ModalTiming timing;
         timing.advancePaused=true;
-        return introResult(clock.play(timing,
+        return extremis::cinematics::finishMovie(clock.play(timing,
             [&] {return presentation.screen()==original_presentation::Screen::Done;},
             [&](const SDL_Event& event) {
                 if (startupSkipRequested(event,id)) return false;

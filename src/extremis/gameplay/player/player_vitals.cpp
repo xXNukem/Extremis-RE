@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace player {
 int Vitals::health() const { return health_; }
@@ -25,8 +26,10 @@ void Vitals::startWith(int health, int oxygen)
 void Vitals::update(double seconds, bool simulationActive, bool increasedOxygenUse)
 {
     if (!alive() || !simulationActive || !std::isfinite(seconds) || seconds <= 0) return;
-    const int multiplier = increasedOxygenUse ? 2 : 1;
-    const int ticksToDeath = (oxygen_ + multiplier - 1) / multiplier;
+    // A partial tick can finish an odd reserve at double consumption.
+    // Keep both the ceiling division and the final subtraction in the wider type.
+    const std::int64_t multiplier = increasedOxygenUse ? 2 : 1;
+    const auto ticksToDeath = (oxygen_ + multiplier - 1) / multiplier;
     // Bound before multiplication, including unusually long suspended frames.
     if (seconds >= double(ticksToDeath) / ticksPerSecond) {
         oxygen_ = 0;
@@ -34,8 +37,8 @@ void Vitals::update(double seconds, bool simulationActive, bool increasedOxygenU
         oxygenClock_={};
         return;
     }
-    const auto ticks=int(oxygenClock_.take(seconds*ticksPerSecond,1,1e-9));
-    oxygen_ = std::max(0,oxygen_-ticks*multiplier);
+    const auto ticks = std::int64_t(oxygenClock_.take(seconds * ticksPerSecond, 1, 1e-9));
+    oxygen_ = int(std::max<std::int64_t>(0, oxygen_ - ticks * multiplier));
     if (!oxygen_) death_ = DeathCause::Oxygen;
 }
 

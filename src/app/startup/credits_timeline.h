@@ -5,10 +5,12 @@
 #include <cmath>
 #include <optional>
 #include <array>
+#include <cstddef>
 
 namespace startup_credits {
 inline constexpr float width=640.f, height=400.f;
 inline constexpr double duration=29.4, firstEnd=7.5, secondEnd=16.8, titleStart=23.0, crtOffStart=28.05;
+inline constexpr double titleHit = .25; // Audio stinger and first title frame, relative to titleStart.
 using vortex::math::pi;
 
 struct Sweep { double at, travel; float damage; unsigned seed; };

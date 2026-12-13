@@ -55,6 +55,8 @@ public:
              const continuation::Checkpoint* checkpoint = nullptr);
 
 private:
+    void loadInitialInterface(const std::filesystem::path& directory, unsigned paletteBank);
+
     struct EventBatch {
         bool running;
         bool restartRequested;
@@ -121,6 +123,13 @@ private:
         DoorControl& doorControl, std::optional<ItemSession::Travel>& shuttleTravel);
 
     void updateBomb(const std::filesystem::path& directory, GameAudio& audio, std::uint16_t ticks);
+    bool pollDisclosure(SDL_Window* window, GameAudio& audio, PlayerInput& input,
+                        DoorControl& doors, vortex::ActiveClock& clock);
+    void updateEnemies(enemies::System& active, PlayerInput& input, const DoorControl& doors,
+                       double seconds, bool simulationActive);
+    hud::State updateCombat(enemies::System* active, PlayerInput& input, const DoorControl& doors,
+                            GameAudio& audio, double seconds, bool simulationActive, bool modalBlocked,
+                            std::uint16_t gameplayTicks);
     player::PlacedBomb placedBomb;
     player::BombFrame bombFrame{};
     sprites::Scene bombScene;

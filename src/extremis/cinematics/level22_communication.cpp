@@ -1,21 +1,23 @@
-#include <vortex/core/graphics/channel_fade.h>
-#include <vortex/core/frame_sequence.h>
+#include "extremis/cinematics/level22_communication.h"
+#include "extremis/cinematics/detail/level22_door.h"
 #include "extremis/resources/executable_text.h"
+#include "extremis/ui/cinematic_text.h"
+#include "extremis/ui/localization.h"
+
+#include <vortex/core/frame_sequence.h>
+#include <vortex/core/graphics/channel_fade.h>
 #include <vortex/core/graphics/indexed_blit.h>
-#include <string_view>
+
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <string>
-#include <vector>
-#include "extremis/cinematics/level22_communication.h"
-#include "extremis/ui/localization.h"
-#include "extremis/ui/cinematic_text.h"
-#include <algorithm>
-#include <cmath>
 #include <fstream>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace communication {
 namespace {
@@ -27,19 +29,19 @@ void image(std::vector<std::uint8_t>& canvas,const spr_format::Image& s,int x,in
 void clearText(std::vector<std::uint8_t>& canvas) {
     vortex::fillIndexed(canvas.data(),320,200,320,{96,19,160,132},0);
 }
-int phaseWord(const game_lab::Level& level,unsigned sector) {
-    if(level.zoneIndex!=21 || sector!=16 || level.connectionStates.size()<=44) return 0;
-    const auto word=level.connectionStates[44];
-    return (word>>8)?static_cast<std::int8_t>(word&255):0;
+constexpr extremis::cinematics::detail::Level22Door recordingDoor{16, 44};
+} // namespace
+
+unsigned doorFade(const game_lab::Level& level, unsigned sector)
+{
+    return recordingDoor.fade(level, sector);
 }
+
+bool trigger(game_lab::Level& level, unsigned sector)
+{
+    return recordingDoor.trigger(level, sector);
 }
-unsigned doorFade(const game_lab::Level& level,unsigned sector) {
-    const int phase=phaseWord(level,sector);return phase>0 && phase<=60?unsigned(phase)*100/60:0;
-}
-bool trigger(game_lab::Level& level,unsigned sector) {
-    if(phaseWord(level,sector)<=60) return false;
-    level.connectionStates[44]=0;return true;
-}
+
 Resources loadResources(const std::filesystem::path& directory) {
     Resources r;
     r.prompt=anm_format::loadVga(directory/"CON_VUE.VGA");
@@ -52,18 +54,16 @@ Resources loadResources(const std::filesystem::path& directory) {
         return extremis::resources::readFixedText(exe,offset,length);
     };
     r.question={text(0x21e04,34),text(0x21e27,7),text(0x21e2b,3)};
-    constexpr unsigned offsets[]{0x21e4d,0x21f3f,0x22216,0x22407,0x22698,0x22942,0x22c76};
-    constexpr unsigned lengths[]{241,726,496,656,681,819,250};
-    for(unsigned i=0;i<7;++i) r.pages[i]=text(offsets[i],lengths[i]);
+    r.pages = {text(0x21e4d, 241), text(0x21f3f, 726), text(0x22216, 496), text(0x22407, 656),
+               text(0x22698, 681), text(0x22942, 819), text(0x22c76, 250)};
     return r;
 }
 Presentation::Presentation(Resources resources):resources_(std::move(resources)) {
     for(const auto* a:{&resources_.prompt,&resources_.first,&resources_.second})
-        if(a->frames.size()!=1 || a->frames[0].size()!=64000) throw std::runtime_error("Invalid communication canvas");
+        if(a->frames.size() != 1 || !a->hasCompleteFrames()) throw std::runtime_error("Invalid communication canvas");
     if(resources_.font.size()!=76 || resources_.sprites.size()!=78) throw std::runtime_error("Invalid communication sprites");
     for(const auto* bank:{&resources_.font,&resources_.sprites}) for(const auto& s:*bank)
-        if(s.width<=0 || s.height<=0 || s.width>320 || s.height>200 ||
-           s.indices.size()!=std::size_t(s.width*s.height)) throw std::runtime_error("Invalid communication sprite bounds");
+        if (!s.fits(320, 200)) throw std::runtime_error("Invalid communication sprite bounds");
     for(const auto& s:resources_.pages) if(s.empty() || s.size()>1024) throw std::runtime_error("Invalid communication page");
     for(const auto& s:resources_.question) if(s.empty() || s.size()>128) throw std::runtime_error("Invalid communication question");
     screens_={resources_.first.frames[0],resources_.second.frames[0]};
@@ -143,23 +143,14 @@ void Presentation::render() {
         const auto localizedYes=localization::cinematicById("comm.yes",language);
         const auto localizedNo=localization::cinematicById("comm.no",language);
         const auto promptLabel=[&](std::string_view localized,const std::string& original,int y,unsigned count) {
-            if(localized.empty()) {
-                const auto run=localization::nativeRun(resources_.font,original,localization::movieGlyph);
-                vortex::TextLayout box{run.centered(320),y};
-                box.prefix=count;
-                target.draw(run,box);
-                return;
-            }
-            const auto run=localization::movieRun(resources_.font,localized,localization::movieGlyph,false);
-            localization::drawIndexed(canvas,resources_.font,localized,count,unsigned(original.size()),
-                run.centered(320),y,320,y+11,11,localization::movieGlyph);
+            localization::drawPromptLabel(canvas, resources_.font, original, localized, y, count, true);
         };
         if(current!=Phase::PromptIn) promptLabel(localizedQuestion,resources_.question[0],20,current==Phase::Question?characters_:128);
         if(current==Phase::Choice || current==Phase::PromptOut) {
             if(!yes_ || blink_<80) promptLabel(localizedYes,resources_.question[1],30,128);
             if(yes_ || blink_<80) promptLabel(localizedNo,resources_.question[2],40,128);
         }
-    } else if(current==Phase::Typing || current==Phase::Acknowledge) {
+    } else if (reading) {
         clearText(canvas);
         const std::string key="comm.page.0"+std::to_string(page_+1);
         const auto localized=localization::cinematicById(key,localization::current());
@@ -182,9 +173,6 @@ void Presentation::render() {
     vortex::IndexedMaterial{canvas.data(),320,200,palette.data()}.writeChannels(
         pixels_.data(),320,vortex::ChannelTransfer::brightness(brightness()));
 }
-}
-
-namespace communication {
 Phase Presentation::phase() const
 {
     return playback_.stage();

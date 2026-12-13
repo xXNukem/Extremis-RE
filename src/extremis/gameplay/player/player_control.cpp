@@ -2,6 +2,8 @@
 #include <vortex/world/player_motion.h>
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <stdexcept>
 
 namespace player {
 namespace {
@@ -21,18 +23,29 @@ unsigned update(Camera& camera, const Input& input, double seconds, const Settin
                                        -input.mouseX,settings.mouseSensitivity};
     // Port movement speed. Native step 10 at 18 Hz supplies the ratio for
     // deceleration by two and the audio-dependent head-bob restart phase.
-    const vortex::WalkCycle cycle{1./18,1e-12,144,audioEnabled ? 28u : 7u};
-    return motion.advance(camera,walkState(camera),control,seconds,cycle,[&] {
-        if (camera.postureHeight>=150)
-            camera.movementStep=input.run ? 10*settings.runMultiplier : 10;
+    const vortex::WalkCycle cycle{1. / 18, 1e-12, Camera::bobCycle, audioEnabled ? 28u : 7u};
+    const auto sampleRate = [&] {
+        if (camera.postureHeight >= Camera::runHeight) {
+            camera.movementStep = input.run ? Camera::walkingStep * settings.runMultiplier : Camera::walkingStep;
+        }
         if (input.blockMovement) return vortex::WalkRate{};
-        return vortex::WalkRate{settings.moveSpeed*(camera.movementStep/10),
-                                unsigned(std::floor(16*camera.movementStep/10))};
-    },[&] {
-        camera.postureHeight=std::clamp(camera.postureHeight+(input.crouch ? -10 : 10),100.,165.);
-        if (camera.postureHeight<150)
-            camera.movementStep=std::max(10.,camera.movementStep-2);
-    },beforeWalls,constrain);
+
+        // Multiply before dividing to preserve rounding at gait boundaries.
+        const double phase = std::floor(16 * camera.movementStep / Camera::walkingStep);
+        if (!(phase >= 0 && phase <= std::numeric_limits<unsigned>::max())) {
+            throw std::invalid_argument("Invalid gait increment");
+        }
+        const double speed = settings.moveSpeed * (camera.movementStep / Camera::walkingStep);
+        return vortex::WalkRate{speed, static_cast<unsigned>(phase)};
+    };
+    const auto advancePosture = [&] {
+        const double next = camera.postureHeight + (input.crouch ? -10 : 10);
+        camera.postureHeight = std::clamp(next, 100., Camera::eyeHeight);
+        if (camera.postureHeight < Camera::runHeight)
+            camera.movementStep = std::max(Camera::walkingStep, camera.movementStep - 2);
+    };
+    return motion.advance(camera, walkState(camera), control, seconds, cycle, sampleRate, advancePosture,
+                          beforeWalls, constrain);
 }
 
 void recoil(Camera& camera, const collision::World& world, const collision::Settings& settings,

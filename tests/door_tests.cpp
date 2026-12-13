@@ -1,17 +1,16 @@
-#include <cstdint>
+#include "test_check.h"
 #include "extremis/render/first_person/presentation/first_person_view.h"
+#include "extremis/render/first_person/scene/ray_queries.h"
 
 #include <SDL3/SDL.h>
-#include <cmath>
+#include <vortex/platform/sdl_presentation.h>
+
+#include <cstdint>
+#include <exception>
 #include <iostream>
-#include <memory>
-#include <stdexcept>
 
 namespace {
-void check(bool value, const char* message)
-{
-    if (!value) throw std::runtime_error(message);
-}
+using extremis_test::check;
 
 game_lab::Level fixture()
 {
@@ -46,6 +45,13 @@ void testRecognition()
     level.connectionStates = {0};
     level.sectors[1].walls.clear();
     check(doors::closedDoors(level).empty(), "Unpaired passage created a door");
+    level = fixture();
+    level.sectors[1].vertices.pop_back();
+    check(doors::closedDoors(level).empty(), "A missing vertex created a paired door");
+    level = fixture();
+    level.sectors[0].walls[0].vertexB = 0;
+    level.sectors[1].walls[0].vertexA = 1;
+    check(doors::closedDoors(level).empty(), "Coincident endpoints created a paired door");
     level = fixture();
     level.sectors.push_back(level.sectors[1]);
     check(doors::closedDoors(level).empty(), "Ambiguous pair created a door");
@@ -174,23 +180,19 @@ void testDrawing()
     bank.textures.resize(34, {1, 1, {{0, 0, 0}}});
     bank.textures[23].pixels[0] = {255, 0, 0};
     bank.textures[33].pixels[0] = {0, 0, 255};
-    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface(
-        SDL_CreateSurface(101, 81, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
-    check(bool(surface), "Door test surface failed");
-    std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer(
-        SDL_CreateSoftwareRenderer(surface.get()), SDL_DestroyRenderer);
-    check(bool(renderer), "Door test renderer failed");
-    FirstPersonRenderer view(renderer.get());
-    for (const auto camera : {Camera{50, 50, 0}, Camera{150, 50, 3.141592653589793}}) {
+    vortex::presentation::Display display;
+    check(display.openSurface(101, 81, SDL_PIXELFORMAT_RGBA32), "Cannot create door test target");
+    FirstPersonRenderer view(display.renderer());
+    for (const auto& camera : {Camera{50, 50, 0}, Camera{150, 50, 3.141592653589793}}) {
         check(view.draw(level, camera, nullptr, &bank, &doors) &&
-              SDL_RenderPresent(renderer.get()), "Door rendering failed");
+              SDL_RenderPresent(display.renderer()), "Door rendering failed");
         Uint8 r, g, b, a;
-        check(SDL_ReadSurfacePixel(surface.get(), 50, 40, &r, &g, &b, &a) &&
+        check(SDL_ReadSurfacePixel(display.surface(), 50, 40, &r, &g, &b, &a) &&
               g == 0 && a == 255 && (camera.x < 100 ? r > 0 && b == 0 : b > 0 && r == 0),
               "Door DAL material was not rendered on the correct face");
         check(view.draw(level, camera, nullptr, nullptr, &doors), "Flat door fallback failed");
     }
-    testTextureRetraction(view, renderer.get(), surface.get(), level);
+    testTextureRetraction(view, display.renderer(), display.surface(), level);
 }
 } // namespace
 

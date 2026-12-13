@@ -1,29 +1,27 @@
 #pragma once
-#include <vortex/core/graphics/overlay_frame.h>
-#include <cstdint>
-#include <vector>
 #include "extremis/ui/ambient_effects.h"
-
 #include "extremis/resources/game_lab.h"
 #include "extremis/resources/texture_bank.h"
 #include "extremis/world/door.h"
-#include "extremis/render/first_person/camera/camera_start.h"
+#include "extremis/gameplay/player/camera.h"
 #include "extremis/render/first_person/sprites/sprite_scene.h"
-#include "vortex/effects/effect_system.h"
-#include "vortex/effects/particle_visuals.h"
 #include "extremis/ui/original_hud.h"
 #include "extremis/ui/original_interactions.h"
 #include "extremis/ui/original_map.h"
-#include "vortex/render/first_person/ray_world.h"
-#include "extremis/render/first_person/scene/ray_queries.h"
 #include "extremis/render/first_person/presentation/video_render_settings.h"
+
+#include <vortex/core/graphics/overlay_frame.h>
+#include <vortex/effects/decal.h>
+#include "vortex/effects/particle_visuals.h"
+#include <vortex/render/first_person/postprocess/fisheye_effect.h>
+#include <vortex/render/first_person/ray_world.h>
 #include <vortex/platform/sdl_presentation.h>
 
+#include <cstdint>
 #include <memory>
-#include <utility>
+#include <vector>
 
 struct SDL_Renderer;
-struct SDL_Texture;
 namespace extremis::render_detail { class GpuView; }
 namespace platform::sdl::video_profiling { class FrameProfiler; }
 namespace vortex::first_person { class RenderWorkers; }
@@ -55,6 +53,7 @@ public:
     // Import static walls and material IDs, repeating on level replacement
     // or static edits. Without an explicit binding draw reads live geometry.
     void setRaycastLevel(const game_lab::Level& level);
+    // Borrowed logical image. A draw, canvas replacement or destruction may invalidate its pixels.
     const std::vector<std::uint32_t>& frame() const;
     bool hasResidentFrame() const {
         return overlay_.ready() && overlay_.request().key==vortex::OverlayKey::zero;
@@ -95,6 +94,6 @@ private:
     vortex::OverlayFrame overlay_;
     vortex::OverlayComposer compositor_;
     vortex::first_person::RenderBuffers worldBuffers_;
-    vortex::FisheyeEffect fisheye_{{5.0 / 6.0, 0.20}};
+    vortex::FisheyeEffect fisheye_;
     std::unique_ptr<vortex::first_person::RenderWorkers> renderWorkers_;
 };

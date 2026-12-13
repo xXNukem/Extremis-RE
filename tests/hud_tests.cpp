@@ -1,13 +1,12 @@
-#include <cstddef>
-#include <cstdint>
-#include <filesystem>
-#include <string>
-#include <utility>
-#include <vector>
+#include "language_fixture.h"
+#include "test_check.h"
+#include "test_sdl.h"
 #include "extremis/render/first_person/camera/camera_start.h"
 #include "extremis/ui/original_hud.h"
+#include "extremis/ui/frame_composition.h"
 #include "extremis/ui/localization.h"
 #include "extremis/render/first_person/presentation/view_scale.h"
+#include "extremis/gameplay/player/weapon_definitions.h"
 #include "extremis/gameplay/player/weapon_fire.h"
 #include "extremis/gameplay/enemies/enemy_system.h"
 #include "extremis/render/first_person/presentation/first_person_view.h"
@@ -15,19 +14,24 @@
 #include "extremis/gameplay/player/player_vitals.h"
 
 #include <SDL3/SDL.h>
+#include <vortex/platform/sdl_presentation.h>
+
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <memory>
-#include <stdexcept>
+#include <iterator>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace {
-void check(bool ok, const char* message)
-{
-    if (!ok) throw std::runtime_error(message);
-}
+using extremis_test::check;
 
 hud::Resources fixture()
 {
@@ -139,6 +143,15 @@ void firingComposition()
 }
 void composition()
 {
+    check(extremis::helmetMargin(INT_MIN) == 0 && extremis::helmetMargin(INT_MAX) == 0 &&
+          extremis::helmetMargin(-1) == 0 && extremis::helmetMargin(150) == 0,
+          "Rows outside the helmet must have no margin");
+    constexpr int expected[] = {60, 48, 40, 32, 24, 20, 16, 12, 8, 4};
+    for (int y = 0; y < 150; ++y) {
+        const int row = std::min(y, 149 - y);
+        check(extremis::helmetMargin(y) == (row < 10 ? expected[row] : 0),
+              "Wide border and native corner rows disagree");
+    }
     auto resources = fixture();
     resources.casque[42].indices[1] = 0; // Transparent A pixel must preserve the scene.
     const hud::Renderer renderer(resources);
@@ -221,14 +234,11 @@ void validation()
         if (kind == 2) r.casque[42].indices.pop_back();
         if (kind == 3) r.weaponIcons[0].height = 31;
         if (kind == 4) r.casque[36].height = 37;
-        bool failed = false;
-        try { hud::Renderer invalid(std::move(r)); } catch (const std::runtime_error&) { failed = true; }
-        check(failed,"Malformed HUD assets accepted");
+        extremis_test::expectRejection([&] { hud::Renderer invalid(std::move(r)); },
+                                       "Malformed HUD assets accepted");
     }
-    bool failed = false;
-    try { hud::load("/nonexistent-inextremis-hud-data"); }
-    catch (const std::runtime_error&) { failed = true; }
-    check(failed,"Missing HUD assets accepted");
+    extremis_test::expectRejection([&] { hud::load("/nonexistent-inextremis-hud-data"); },
+                                   "Missing HUD assets accepted");
 }
 
 void realVitalsBars()
@@ -262,28 +272,24 @@ void presentation()
     check(hud::presentation(0,600).width == 0,"Zero-size output not handled");
 }
 
-using Surface = std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)>;
-using SdlRenderer = std::unique_ptr<SDL_Renderer,decltype(&SDL_DestroyRenderer)>;
-
 void integration()
 {
     const hud::Renderer hudRenderer(fixture());
     for (const auto size : {SDL_Point{320,240},SDL_Point{960,600},SDL_Point{300,500}}) {
-        Surface surface(SDL_CreateSurface(size.x,size.y,SDL_PIXELFORMAT_RGBA32),SDL_DestroySurface);
-        SdlRenderer renderer(SDL_CreateSoftwareRenderer(surface.get()),SDL_DestroyRenderer);
-        check(bool(surface) && bool(renderer),"Cannot create software HUD test target");
-        FirstPersonRenderer view(renderer.get());
+        vortex::presentation::Display display;
+        check(display.openSurface(size.x, size.y, SDL_PIXELFORMAT_RGBA32), "Cannot create software HUD test target");
+        FirstPersonRenderer view(display.renderer());
         game_lab::Level level{};
         const wall_textures::PlaneBank planes{{1,1,{{10,20,30}}},{1,1,{{40,50,60}}}};
         const sprites::Scene scene{};
-        SDL_SetRenderDrawColor(renderer.get(),0,0,0,255);
-        SDL_RenderClear(renderer.get());
+        SDL_SetRenderDrawColor(display.renderer(),0,0,0,255);
+        SDL_RenderClear(display.renderer());
         check(view.draw(level,{},nullptr,nullptr,nullptr,&planes,&scene,&hudRenderer) &&
-              SDL_RenderPresent(renderer.get()),"3D/HUD composition failed");
+              SDL_RenderPresent(display.renderer()),"3D/HUD composition failed");
         Uint8 r,g,b,a;
         const auto fit = hud::presentation(size.x,size.y);
         const int x = int(fit.x+fit.width*160/320), y = int(fit.y+fit.height*150.5/200);
-        check(SDL_ReadSurfacePixel(surface.get(),x,y,&r,&g,&b,&a) && r == 2 && g == 0,
+        check(SDL_ReadSurfacePixel(display.surface(),x,y,&r,&g,&b,&a) && r == 2 && g == 0,
               "HUD panel moved during SDL scaling");
         // Exercise texture and framebuffer replacement in both directions.
         check(view.draw(level,{},nullptr,nullptr,nullptr,&planes) &&
@@ -295,36 +301,34 @@ void integration()
 std::vector<std::uint8_t> bytes(const std::filesystem::path& path)
 {
     std::ifstream file(path,std::ios::binary);
+    check(bool(file), "Cannot read original HUD resource");
     return {std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
 }
 
 void pickupPresentation(const std::filesystem::path& directory)
 {
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");
-    check(SDL_InitSubSystem(SDL_INIT_VIDEO),"Pickup video initialization failed");
-    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
-        SDL_CreateWindow("Pickup presentation",640,480,SDL_WINDOW_HIDDEN),SDL_DestroyWindow);
-    check(bool(window),"Pickup window creation failed");
-    std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer(
-        SDL_CreateRenderer(window.get(),"software"),SDL_DestroyRenderer);
-    check(bool(renderer),"Pickup renderer creation failed");
+    const extremis_test::SdlSubsystem videoSession(SDL_INIT_VIDEO, "Pickup video initialization failed");
+    vortex::presentation::Display display;
+    check(display.open({"Pickup presentation", 640, 480, SDL_WINDOW_HIDDEN}, extremis_test::softwareRenderer),
+          "Cannot create pickup presentation target");
     const hud::Renderer visor(hud::load(directory));
     const auto resources=interaction::load(directory);
     const interaction::Renderer interfaces(resources);
     const auto keypadInk=resources.palette[102];
     VideoRenderSettings video;
     video.preferences.fisheyeEnabled=true;
-    FirstPersonRenderer view(renderer.get(),&video), reference(renderer.get());
+    FirstPersonRenderer view(display.renderer(),&video), reference(display.renderer());
     view.enableRenderWorkers();
     const game_lab::Level level{};
     const auto clear=[&] {
-        check(SDL_SetRenderDrawColor(renderer.get(),0,0,0,255) &&
-              SDL_RenderClear(renderer.get()),"Pickup clear failed");
+        check(SDL_SetRenderDrawColor(display.renderer(),0,0,0,255) &&
+              SDL_RenderClear(display.renderer()),"Pickup clear failed");
     };
     const auto capture=[&] {
-        auto* image=SDL_RenderReadPixels(renderer.get(),nullptr);
+        auto* image=SDL_RenderReadPixels(display.renderer(),nullptr);
         check(image!=nullptr,"Pickup capture failed");
-        return std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>(image,SDL_DestroySurface);
+        return vortex::presentation::FrameSurface(image);
     };
     const auto equal=[](const SDL_Surface& a,const SDL_Surface& b) {
         if(a.w!=b.w || a.h!=b.h || a.format!=b.format) return false;
@@ -354,7 +358,7 @@ void pickupPresentation(const std::filesystem::path& directory)
     std::filesystem::create_directories(captures);
     unsigned mismatches=0;
     for(const auto size:{SDL_Point{640,480},SDL_Point{960,540},SDL_Point{1260,540}}) {
-        check(SDL_SetWindowSize(window.get(),size.x,size.y),"Pickup window resize failed");
+        check(SDL_SetWindowSize(display.window(),size.x,size.y),"Pickup window resize failed");
         SDL_PumpEvents();
         for(unsigned aspect=0;aspect<4;++aspect) for(int scale:{1,2,3,4,5,6,0}) {
             video.preferences.aspectChoice=aspect;
@@ -362,12 +366,13 @@ void pickupPresentation(const std::filesystem::path& directory)
             auto normal=draw(nullptr);
             check(normal->w==size.x && normal->h==size.y,"Pickup drawable size did not change");
             // The keypad is centered in the original DOS canvas inside each world view.
-            auto language=localization::Language::Spanish;
-            localization::bind(&language);
-            interaction::State keypad;
-            keypad.selection=interaction::keypadExit;
-            const auto panel=draw(&keypad);
-            localization::bind(nullptr);
+            const auto panel = [&] {
+                const auto language = localization::Language::Spanish;
+                const localization::ScopedLanguage languageScope(language);
+                interaction::State keypad;
+                keypad.selection = interaction::keypadExit;
+                return draw(&keypad);
+            }();
             const auto baseWidth=extremis::dosViewWidth(extremis::selectedAspect(aspect,size.x,size.y));
             const double displayHeight=std::min(double(size.y),size.x*240./baseWidth);
             for (int glyph=0;glyph<5;++glyph) {
@@ -413,7 +418,7 @@ void pickupPresentation(const std::filesystem::path& directory)
     interaction::State playing;
     playing.phase=interaction::Phase::Movie;
     for(const auto size:{SDL_Point{960,540},SDL_Point{640,480},SDL_Point{1260,540}}) {
-        check(SDL_SetWindowSize(window.get(),size.x,size.y),"Resize during pickup failed");
+        check(SDL_SetWindowSize(display.window(),size.x,size.y),"Resize during pickup failed");
         SDL_PumpEvents();
         video.mode={2,size.x==1260,size.x,size.y,{}};
         auto actual=draw(&playing);
@@ -425,59 +430,67 @@ void pickupPresentation(const std::filesystem::path& directory)
     check(mismatches==0,"Pickup presentation differs from the opaque 4:3 reference");
 }
 
+void localizedHud(const hud::Renderer& hudRenderer)
+{
+    auto language = localization::Language::English;
+    const localization::ScopedLanguage languageScope(language);
+    hud::State state;
+    state.message = "ATTENTION: AN ALIEN IS NEAR!!";
+    extremis_test::drawTranslations(hudRenderer, state, language, "HUD rendering failed",
+                                    "Localized HUD did not change pixels");
+}
+
 void originals(const std::filesystem::path& directory)
 {
     const auto resources = hud::load(directory);
     const auto raw = bytes(directory/"CASQUE.SPR");
+    check(raw.size() >= 4 && resources.casque.size() <= (raw.size() - 4) / 4,
+          "Incomplete original HUD directory");
     for (std::size_t i = 0; i < resources.casque.size(); ++i) {
         const auto p = 4+4*i;
-        const std::size_t start = 4 + (unsigned(raw[p]) | (unsigned(raw[p+1])<<8) |
-                                      (unsigned(raw[p+2])<<16) | (unsigned(raw[p+3])<<24));
-        check(std::equal(resources.casque[i].indices.begin(), resources.casque[i].indices.end(),
-                         raw.begin()+start+8),"Original HUD decoded pixels changed");
+        const std::size_t offset = unsigned(raw[p]) | (unsigned(raw[p + 1]) << 8) |
+                                   (unsigned(raw[p + 2]) << 16) | (unsigned(raw[p + 3]) << 24);
+        const auto& pixels = resources.casque[i].indices;
+        // SPR offsets are relative to byte four and precede an eight-byte header.
+        check(raw.size() >= 12 && offset <= raw.size() - 12 && pixels.size() <= raw.size() - 12 - offset,
+              "Incomplete original HUD image");
+        check(std::equal(pixels.begin(), pixels.end(), raw.data() + 12 + offset),
+              "Original HUD decoded pixels changed");
     }
     const auto palette = bytes(directory/"PAL1.PAL");
+    check(palette.size() >= 3 * 256, "Incomplete original HUD palette");
     for (std::size_t i = 0; i < 256; ++i)
         check(resources.palette[i].r == (palette[3*i]*255+31)/63 &&
               resources.palette[i].g == (palette[3*i+1]*255+31)/63 &&
               resources.palette[i].b == (palette[3*i+2]*255+31)/63,"HUD palette differs from PAL1");
     const hud::Renderer hudRenderer(resources);
-    localization::Language language=localization::Language::English;
-    localization::bind(&language);
-    hud::State localizedState;localizedState.message="ATTENTION: AN ALIEN IS NEAR!!";
-    std::vector<std::uint32_t> english(64000),spanish(64000),french(64000);
-    check(hudRenderer.draw(english,localizedState),"English HUD rendering failed");
-    language=localization::Language::Spanish;
-    check(hudRenderer.draw(spanish,localizedState),"Spanish HUD rendering failed");
-    language=localization::Language::French;
-    check(hudRenderer.draw(french,localizedState),"French HUD rendering failed");
-    check(english!=spanish && english!=french && spanish!=french,"Localized HUD did not change pixels");
-    localization::bind(nullptr);
+    localizedHud(hudRenderer);
     const auto level = game_lab::loadLevel1(directory.parent_path()/"GAME.LAB").level;
     const auto materials = wall_textures::load(directory,1,1);
     const auto planes = wall_textures::loadPlanes(directory,1,1);
     const auto scene = sprites::loadScene(level,directory);
     const auto doors = doors::closedDoors(level);
-    Surface surface(SDL_CreateSurface(960,720,SDL_PIXELFORMAT_RGBA32),SDL_DestroySurface);
-    SdlRenderer renderer(SDL_CreateSoftwareRenderer(surface.get()),SDL_DestroyRenderer);
-    FirstPersonRenderer view(renderer.get());
+    const auto startCamera = initialCamera(level);
+    vortex::presentation::Display display;
+    check(display.openSurface(960, 720, SDL_PIXELFORMAT_RGBA32), "Cannot create original HUD test target");
+    FirstPersonRenderer view(display.renderer());
     hud::State preview; preview.weapon = 0;
-    check(view.draw(level,initialCamera(level),nullptr,&materials,&doors,&planes,&scene,&hudRenderer,preview)
-          && SDL_RenderPresent(renderer.get()),"Original level/HUD integration failed");
+    check(view.draw(level,startCamera,nullptr,&materials,&doors,&planes,&scene,&hudRenderer,preview)
+          && SDL_RenderPresent(display.renderer()),"Original level/HUD integration failed");
     std::filesystem::create_directories("build/hud-debug");
-    check(SDL_SaveBMP(surface.get(),"build/hud-debug/level1-hud.bmp"),"Cannot save diagnostic HUD frame");
+    check(SDL_SaveBMP(display.surface(),"build/hud-debug/level1-hud.bmp"),"Cannot save diagnostic HUD frame");
     for(unsigned id=0;id<6;++id) {
         preview.weapon=id;
-        check(view.draw(level,initialCamera(level),nullptr,&materials,&doors,&planes,&scene,&hudRenderer,preview)
-              && SDL_RenderPresent(renderer.get()),"Original idle weapon/3D composition failed");
-        check(SDL_SaveBMP(surface.get(),("build/hud-debug/step201-weapon-"+std::to_string(id)+".bmp").c_str()),
+        check(view.draw(level,startCamera,nullptr,&materials,&doors,&planes,&scene,&hudRenderer,preview)
+              && SDL_RenderPresent(display.renderer()),"Original idle weapon/3D composition failed");
+        check(SDL_SaveBMP(display.surface(),("build/hud-debug/step201-weapon-"+std::to_string(id)+".bmp").c_str()),
               "Cannot save original idle weapon composition");
     }
     for(unsigned id=0;id<6;++id) for(unsigned phase=0;phase<(id==2?4u:1u);++phase) {
         preview.weapon=id; preview.firing=true; preview.barrelPhase=phase;
-        check(view.draw(level,initialCamera(level),nullptr,&materials,&doors,&planes,&scene,&hudRenderer,preview)
-              && SDL_RenderPresent(renderer.get()),"Original firing layers/scene/HUD composition failed");
-        check(SDL_SaveBMP(surface.get(),("build/hud-debug/fire-"+std::to_string(id)+"-"+std::to_string(phase)+".bmp").c_str()),
+        check(view.draw(level,startCamera,nullptr,&materials,&doors,&planes,&scene,&hudRenderer,preview)
+              && SDL_RenderPresent(display.renderer()),"Original firing layers/scene/HUD composition failed");
+        check(SDL_SaveBMP(display.surface(),("build/hud-debug/fire-"+std::to_string(id)+"-"+std::to_string(phase)+".bmp").c_str()),
               "Cannot save original firing composition");
     }
     // Exercise the new projectile Scene through the existing depth/sprite renderer.
@@ -488,14 +501,14 @@ void originals(const std::filesystem::path& directory)
     const game_lab::Level empty{};
     const Camera lookingAside{0,0,0.25};
     check(view.draw(empty,lookingAside,nullptr,nullptr,nullptr,&planes,nullptr,&hudRenderer,preview)
-          && SDL_RenderPresent(renderer.get()),"Projectile reference render failed");
-    const auto* before=static_cast<const std::uint8_t*>(surface->pixels);
-    const std::vector<std::uint8_t> without(before,before+surface->pitch*surface->h);
+          && SDL_RenderPresent(display.renderer()),"Projectile reference render failed");
+    const auto* before=static_cast<const std::uint8_t*>(display.surface()->pixels);
+    const std::vector<std::uint8_t> without(before,before+display.surface()->pitch*display.surface()->h);
     check(view.draw(empty,lookingAside,nullptr,nullptr,nullptr,&planes,nullptr,&hudRenderer,preview,
-                    nullptr,nullptr,&fire.scene()) && SDL_RenderPresent(renderer.get()),"Projectile Scene render failed");
-    const auto* after=static_cast<const std::uint8_t*>(surface->pixels);
+                    nullptr,nullptr,&fire.scene()) && SDL_RenderPresent(display.renderer()),"Projectile Scene render failed");
+    const auto* after=static_cast<const std::uint8_t*>(display.surface()->pixels);
     check(!std::equal(without.begin(),without.end(),after),"Original projectile pixels were not composed");
-    check(SDL_SaveBMP(surface.get(),"build/hud-debug/fire-projectile.bmp"),"Cannot save projectile composition");
+    check(SDL_SaveBMP(display.surface(),"build/hud-debug/fire-projectile.bmp"),"Cannot save projectile composition");
     // Native MONS1 scenes pass through the same production compositor/depth buffer.
     enemies::System enemies; enemies.load(level,directory);
     player::Vitals vitals;
@@ -509,9 +522,9 @@ void originals(const std::filesystem::path& directory)
         if(stage==3) { enemies.hit(0,4,0); enemies.update(level,combatView,world,vitals,1./18,true); }
         if(stage==4) for(unsigned tick=0;tick<8;++tick) enemies.update(level,combatView,world,vitals,1./18,true);
         check(view.draw(level,combatView,nullptr,&materials,&doors,&planes,&scene,&hudRenderer,preview,
-                        nullptr,nullptr,nullptr,&enemies.scene()) && SDL_RenderPresent(renderer.get()),
+                        nullptr,nullptr,nullptr,&enemies.scene()) && SDL_RenderPresent(display.renderer()),
               "Native enemy state composition failed");
-        check(SDL_SaveBMP(surface.get(),("build/hud-debug/step203-enemy-"+std::to_string(stage)+".bmp").c_str()),
+        check(SDL_SaveBMP(display.surface(),("build/hud-debug/step203-enemy-"+std::to_string(stage)+".bmp").c_str()),
               "Cannot save native enemy state composition");
     }
     // Paso204: full original death/GOUTTE composition and detector through walls.
@@ -526,17 +539,17 @@ void originals(const std::filesystem::path& directory)
         preview.detector=detector::scan(level,enemies.records(),deathView,enemies.simulationTicks(),true);
         if(stage==0 || stage==1 || stage==2 || stage==9 || stage==10 || stage==14 || stage==25 || stage==42) {
             check(view.draw(level,deathView,nullptr,&materials,&doors,&planes,&scene,&hudRenderer,preview,
-                            nullptr,nullptr,nullptr,&enemies.scene(),&enemies.effects().objects()) && SDL_RenderPresent(renderer.get()),
+                            nullptr,nullptr,nullptr,&enemies.scene(),&enemies.effects().objects()) && SDL_RenderPresent(display.renderer()),
                   "Original explosion/slime/radar composition failed");
-            check(SDL_SaveBMP(surface.get(),("build/hud-debug/step204-death-"+std::to_string(stage)+".bmp").c_str()),
+            check(SDL_SaveBMP(display.surface(),("build/hud-debug/step204-death-"+std::to_string(stage)+".bmp").c_str()),
                   "Cannot save original204 effects");
         }
     }
     enemies.load(level,directory);
-    preview.slimePhase.reset(); preview.detector=detector::scan(level,enemies.records(),initialCamera(level),3,true);
-    check(view.draw(level,initialCamera(level),nullptr,&materials,&doors,&planes,&scene,&hudRenderer,preview,
-                    nullptr,nullptr,nullptr,&enemies.scene()) && SDL_RenderPresent(renderer.get()),"Native detector level view failed");
-    check(SDL_SaveBMP(surface.get(),"build/hud-debug/step204-radar.bmp"),"Cannot save native radar");
+    preview.slimePhase.reset(); preview.detector=detector::scan(level,enemies.records(),startCamera,3,true);
+    check(view.draw(level,startCamera,nullptr,&materials,&doors,&planes,&scene,&hudRenderer,preview,
+                    nullptr,nullptr,nullptr,&enemies.scene()) && SDL_RenderPresent(display.renderer()),"Native detector level view failed");
+    check(SDL_SaveBMP(display.surface(),"build/hud-debug/step204-radar.bmp"),"Cannot save native radar");
     preview.detector={}; preview.batteryCharge=-1; preview.batteryInUse=false;
     player::WeaponFire muzzle; muzzle.loadGraphics(directory,1); player::Inventory muzzleAmmo;
     const collision::World target{{{800,-1000},{800,1000}}};
@@ -545,19 +558,19 @@ void originals(const std::filesystem::path& directory)
         preview.firing=muzzle.firing(); preview.barrelPhase=muzzle.barrelPhase();
         preview.ammunition=muzzleAmmo.ammunition();
         check(view.draw(empty,{},nullptr,nullptr,nullptr,&planes,nullptr,&hudRenderer,preview,
-                        nullptr,nullptr,&muzzle.scene()) && SDL_RenderPresent(renderer.get()),
+                        nullptr,nullptr,&muzzle.scene()) && SDL_RenderPresent(display.renderer()),
               "Native muzzle flight composition failed");
-        check(SDL_SaveBMP(surface.get(),("build/hud-debug/step203-flight-"+std::to_string(stage)+".bmp").c_str()),
+        check(SDL_SaveBMP(display.surface(),("build/hud-debug/step203-flight-"+std::to_string(stage)+".bmp").c_str()),
               "Cannot save native muzzle flight composition");
     }
     preview.weapon=0; preview.firing=false;
     const interaction::Renderer interfaces(interaction::load(directory));
     interaction::State modal;
-    check(view.draw(level,initialCamera(level),nullptr,&materials,&doors,&planes,&scene,&hudRenderer,
-                    preview,&interfaces,&modal) && SDL_RenderPresent(renderer.get()),
+    check(view.draw(level,startCamera,nullptr,&materials,&doors,&planes,&scene,&hudRenderer,
+                    preview,&interfaces,&modal) && SDL_RenderPresent(display.renderer()),
           "Original modal/3D/HUD integration failed");
     std::filesystem::create_directories("build/panel-debug");
-    check(SDL_SaveBMP(surface.get(),"build/panel-debug/level1-code-interface.bmp"),
+    check(SDL_SaveBMP(display.surface(),"build/panel-debug/level1-code-interface.bmp"),
           "Cannot save original interaction integrated frame");
     std::cout << "Original CASQUE pixels/PAL1 and level 1 integration verified.\n";
 }
@@ -566,8 +579,21 @@ void originals(const std::filesystem::path& directory)
 int main(int argc, char* argv[])
 {
     try {
-        validation(); composition(); radarComposition(); slimeComposition(); weaponViews(); firingComposition(); realVitalsBars(); presentation(); integration();
-        if (argc == 2) { pickupPresentation(argv[1]); originals(argv[1]); }
+        validation();
+        composition();
+        radarComposition();
+        slimeComposition();
+        weaponViews();
+        firingComposition();
+        realVitalsBars();
+        presentation();
+        integration();
+        if (argc == 2) {
+            const auto before = SDL_WasInit(SDL_INIT_VIDEO);
+            pickupPresentation(argv[1]);
+            check(SDL_WasInit(SDL_INIT_VIDEO) == before, "Pickup test leaked the SDL video subsystem");
+            originals(argv[1]);
+        }
         std::cout << "Original HUD layout, limits, glyphs and software presentation passed.\n";
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

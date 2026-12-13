@@ -1,13 +1,15 @@
 #pragma once
-
-#include <vortex/core/geometry/opening_geometry.h>
-#include <cstdint>
-#include <optional>
-#include <vector>
 #include "extremis/gameplay/player/camera.h"
 #include "extremis/world/door.h"
 #include "extremis/world/door_clock.h"
 #include "extremis/world/player_collision.h"
+
+#include <vortex/core/geometry/opening_geometry.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <vector>
 
 namespace doors {
 // One native clearance query per candidate connection. Geometry traversal

@@ -1,29 +1,37 @@
-#include <cstddef>
-#include <cstdint>
-#include <filesystem>
-#include <utility>
-#include <vector>
+#include "resource_fixture.h"
+#include "test_check.h"
+#include "test_sdl.h"
+#include "extremis/gameplay/player/camera.h"
+#include "extremis/render/first_person/sprites/sprite_scene.h"
+#include "extremis/resources/game_lab.h"
+#include "extremis/resources/sprite_bank.h"
+#include "extremis/resources/texture_bank.h"
+#include "extremis/world/door.h"
 #include "extremis/render/first_person/presentation/first_person_view.h"
-#include "vortex/render/first_person/sprites/sprite_renderer.h"
 #include "extremis/render/first_person/sprites/sprite_animation.h"
 #include "extremis/render/first_person/sprites/decorative_animation.h"
 
+#include <vortex/platform/sdl_presentation.h>
+#include "vortex/render/first_person/sprites/sprite_renderer.h"
 #include <SDL3/SDL.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
-#include <fstream>
+#include <exception>
+#include <filesystem>
 #include <iostream>
 #include <limits>
-#include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace {
-void check(bool value, const char* message)
-{
-    if (!value) throw std::runtime_error(message);
-}
+using extremis_test::check;
 
 sprites::Image image(std::uint8_t index = 2)
 {
@@ -53,25 +61,23 @@ void decoding()
         if (kind == 3) bad[8] = 0;
         if (kind == 4) bad.pop_back();
         if (kind == 5) bad[7] = 255;
-        bool rejected = false;
-        try { sprites::decode(bad, palette); }
-        catch (const std::runtime_error&) { rejected = true; }
-        check(rejected, "Invalid SPR accepted");
+        extremis_test::expectRejection([&] { sprites::decode(bad, palette); },
+                                       "Invalid SPR accepted");
     }
-    sprites::Scene scene{bank, {{100,0,128,50,0}},0};
+    std::vector<sprites::Instance> objects{{100,0,128,50,0}};
     std::vector<std::uint32_t> pixels(200 * 100, 0x112233ff);
     std::vector<double> depth(pixels.size(), std::numeric_limits<double>::infinity());
-    vortex::sprites::render(pixels, depth, scene.bank, scene.objects, {}, {200,100,100,128});
+    vortex::sprites::render(pixels, depth, bank, objects, {}, {200,100,100,128});
     check(pixels[30 * 200 + 80] == 0x112233ff &&
           !std::isfinite(depth[30 * 200 + 80]), "Transparent index wrote color/depth");
     check(pixels[30 * 200 + 110] == 0x000000ff &&
           pixels[60 * 200 + 80] == 0xff0000ff &&
           pixels[60 * 200 + 110] == 0x00ff00ff, "Black/red opacity or axes incorrect");
-    scene.objects[0].flipX = true;
-    scene.objects[0].flipY = true;
+    objects[0].flipX = true;
+    objects[0].flipY = true;
     std::fill(pixels.begin(),pixels.end(),0x112233ff);
     std::fill(depth.begin(),depth.end(),std::numeric_limits<double>::infinity());
-    vortex::sprites::render(pixels, depth, scene.bank, scene.objects, {}, {200,100,100,128});
+    vortex::sprites::render(pixels, depth, bank, objects, {}, {200,100,100,128});
     check(pixels[30 * 200 + 80] == 0x00ff00ff &&
           pixels[60 * 200 + 110] == 0x112233ff, "Original flip flags not sampled correctly");
 }
@@ -84,7 +90,7 @@ void wallImpactDepth()
     scene.bank.images.push_back(image());
     scene.objects.push_back({100,0,128,50,0});
     constexpr int w=100,h=100;
-    const auto makeDepth=[w,h] {
+    const auto makeDepth = [] {
         std::vector<double> values(w*h);
         for (int y=0;y<h;++y) for (int x=0;x<w;++x)
             values[y*w+x]=1.0/(.01+.00004*(x-50));
@@ -178,7 +184,8 @@ void projection()
     check(r && r->left == 75 && r->top == 25 && r->width == 50 && r->height == 50,
           "Perspective size/anchor incorrect");
     object.x = 200;
-    check(vortex::sprites::project(object,img,{},p)->height == 25, "Inverse depth scale failed");
+    const auto distant = vortex::sprites::project(object, img, {}, p);
+    check(distant && distant->height == 25, "Inverse depth scale failed");
     object.x = -100;
     check(!vortex::sprites::project(object,img,{},p), "Sprite behind camera projected");
     object.x = 0;
@@ -189,18 +196,18 @@ void projection()
           "Billboard distorted after camera rotation");
     object = {100,0,0,50,0};
     const auto ground = vortex::sprites::project(object,img,{},p);
-    check(ground->top == 153, "Param1 did not place anchor at floor height");
+    check(ground && ground->top == 153, "Param1 did not place anchor at floor height");
     auto anchored = img;
     anchored.anchorX = anchored.anchorY = 0;
     const auto normal = vortex::sprites::project(object,anchored,{},p);
     object.flipX = true;
     object.flipY = true;
     const auto flipped = vortex::sprites::project(object,anchored,{},p);
-    check(flipped->left == normal->left - 50 && flipped->top == normal->top - 50,
+    check(normal && flipped && flipped->left == normal->left - 50 && flipped->top == normal->top - 50,
           "Flipped anchor incorrect");
     object = {100,0,128,50,0};
     const auto resized = vortex::sprites::project(object,img,{}, {400,200,200,128});
-    check(resized->width == 100 && resized->left == 150 && resized->top == 50,
+    check(resized && resized->width == 100 && resized->left == 150 && resized->top == 50,
           "Window resize changed projection proportions");
 }
 
@@ -209,19 +216,19 @@ void spriteDepth()
     auto front = image(), back = image();
     front.indices[0] = 0;
     for (auto& c : back.texture.pixels) c = {0,255,0};
-    sprites::Scene scene{{{front,back}}, {{100,0,128,50,0},
-                         {200,0,128,100,1}},0};
+    const sprites::Bank bank{{front, back}};
+    std::vector<sprites::Instance> objects{{100,0,128,50,0}, {200,0,128,100,1}};
     const auto draw = [&]() {
         std::vector<std::uint32_t> pixels(20000, 0);
         std::vector<double> depth(20000, std::numeric_limits<double>::infinity());
-        vortex::sprites::render(pixels,depth,scene.bank, scene.objects,{}, {200,100,100,128});
+        vortex::sprites::render(pixels,depth,bank, objects,{}, {200,100,100,128});
         return pixels;
     };
     const auto a = draw();
-    std::swap(scene.objects[0],scene.objects[1]);
+    std::swap(objects[0],objects[1]);
     check(a == draw() && a[30 * 200 + 80] == 0x00ff00ff &&
           a[60 * 200 + 110] == 0xff0000ff, "Sprite depth/transparency depends on order");
-    scene.objects[0].image = 999;
+    objects[0].image = 999;
     draw(); // Invalid image is safely omitted.
 }
 
@@ -234,41 +241,41 @@ void sceneOcclusion()
     b.vertices = {{100,0},{100,200}};
     b.walls = {{0,1,0x1001,0}};
     level.sectors = {a,b}; level.connectionStates = {0x0400};
-    auto doors = doors::closedDoors(level);
-    check(doors.size() == 1, "Invalid occlusion fixture");
-    sprites::Scene scene{{{image()}}, {{150,100,128,60,0}},0};
-    SDL_Surface* surface = SDL_CreateSurface(160,100,SDL_PIXELFORMAT_RGBA32);
-    check(surface != nullptr, "Cannot create sprite test surface");
-    SDL_Renderer* renderer = SDL_CreateSoftwareRenderer(surface);
-    check(renderer != nullptr, "Cannot create sprite test renderer");
-    {
-        FirstPersonRenderer view(renderer);
-        const auto red = [&](const std::vector<doors::Door>* list, Camera camera) {
-            camera.postureHeight = 128;
-            check(view.draw(level,camera,nullptr,nullptr,list,nullptr,&scene) &&
-                  SDL_RenderPresent(renderer), "Sprite integration rendering failed");
-            Uint8 r,g,b,alpha;
-            check(SDL_ReadSurfacePixel(surface,80,50,&r,&g,&b,&alpha), "Cannot read sprite pixel");
-            return r == 255 && g == 0 && b == 0;
-        };
-        check(red(nullptr,{50,100,0}), "Free portal hid sprite");
-        check(!red(&doors,{50,100,0}), "Closed door did not occlude sprite");
-        scene.objects[0].x = 50;
-        check(!red(&doors,{150,100,3.141592653589793}), "Door reverse face leaked sprite");
-        scene.objects[0].x = 150;
-        level.connectionStates[doors[0].stateIndex]=30;
-        scene.objects[0].y = 50;
-        check(!red(&doors,{50,50,0}), "Partial door surface leaked sprite");
-        scene.objects[0].y = 150;
-        check(red(&doors,{50,150,0}), "Partial door gap hid sprite");
-        scene.objects[0].y = 100;
-        level.connectionStates[doors[0].stateIndex]=60;
-        check(red(&doors,{50,100,0}), "Open door still occluded sprite");
-        level.sectors[0].walls[0].type = 1;
-        check(!red(nullptr,{50,100,0}), "Solid wall did not occlude sprite");
-    }
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroySurface(surface);
+    const auto doors = doors::closedDoors(level);
+    check(doors.size() == 1 && doors.front().stateIndex < level.connectionStates.size(),
+          "Invalid occlusion fixture");
+    auto& phase = level.connectionStates[doors.front().stateIndex];
+    sprites::Scene scene;
+    scene.bank.images.push_back(image());
+    scene.objects.push_back({150,100,128,60,0});
+    vortex::presentation::Display display;
+    extremis_test::checkSdl(display.openSurface(160, 100, SDL_PIXELFORMAT_RGBA32));
+    auto* surface = display.surface();
+    auto* renderer = display.renderer();
+    FirstPersonRenderer view(renderer);
+    const auto red = [&](const std::vector<doors::Door>* list, Camera camera) {
+        camera.postureHeight = 128;
+        check(view.draw(level,camera,nullptr,nullptr,list,nullptr,&scene) &&
+              SDL_RenderPresent(renderer), "Sprite integration rendering failed");
+        Uint8 r,g,b,alpha;
+        check(SDL_ReadSurfacePixel(surface,80,50,&r,&g,&b,&alpha), "Cannot read sprite pixel");
+        return r == 255 && g == 0 && b == 0;
+    };
+    check(red(nullptr,{50,100,0}), "Free portal hid sprite");
+    check(!red(&doors,{50,100,0}), "Closed door did not occlude sprite");
+    scene.objects[0].x = 50;
+    check(!red(&doors,{150,100,3.141592653589793}), "Door reverse face leaked sprite");
+    scene.objects[0].x = 150;
+    phase = 30;
+    scene.objects[0].y = 50;
+    check(!red(&doors,{50,50,0}), "Partial door surface leaked sprite");
+    scene.objects[0].y = 150;
+    check(red(&doors,{50,150,0}), "Partial door gap hid sprite");
+    scene.objects[0].y = 100;
+    phase = 60;
+    check(red(&doors,{50,100,0}), "Open door still occluded sprite");
+    level.sectors[0].walls[0].type = 1;
+    check(!red(nullptr,{50,100,0}), "Solid wall did not occlude sprite");
 }
 
 void captureOriginal(const game_lab::Level& level, const sprites::Scene& scene,
@@ -279,24 +286,20 @@ void captureOriginal(const game_lab::Level& level, const sprites::Scene& scene,
     const auto doors = doors::closedDoors(level);
     const std::filesystem::path output = "build/texture-debug/sprites";
     std::filesystem::create_directories(output);
-    SDL_Surface* surface = SDL_CreateSurface(640,400,SDL_PIXELFORMAT_RGBA32);
-    check(surface != nullptr,"Cannot create original-scene surface");
-    SDL_Renderer* renderer = SDL_CreateSoftwareRenderer(surface);
-    check(renderer != nullptr,"Cannot create original-scene renderer");
-    {
-        FirstPersonRenderer view(renderer);
-        const std::array<Camera,3> cameras{{{3500,900,1.5707963267948966},
-                                          {3700,1200,-2.498091544796509},
-                                          {1500,1900,-2.356194490192345}}};
-        for (std::size_t i = 0; i < cameras.size(); ++i) {
-            check(view.draw(level,cameras[i],nullptr,&materials,&doors,&planes,&scene) &&
-                  SDL_RenderPresent(renderer),"Cannot render original sprite scene");
-            const auto path = output / ("scene-" + std::to_string(i) + ".bmp");
-            check(SDL_SaveBMP(surface,path.string().c_str()),"Cannot save diagnostic scene");
-        }
+    vortex::presentation::Display display;
+    extremis_test::checkSdl(display.openSurface(640, 400, SDL_PIXELFORMAT_RGBA32));
+    auto* surface = display.surface();
+    auto* renderer = display.renderer();
+    FirstPersonRenderer view(renderer);
+    const std::array<Camera,3> cameras{{{3500,900,1.5707963267948966},
+                                      {3700,1200,-2.498091544796509},
+                                      {1500,1900,-2.356194490192345}}};
+    for (std::size_t i = 0; i < cameras.size(); ++i) {
+        check(view.draw(level,cameras[i],nullptr,&materials,&doors,&planes,&scene) &&
+              SDL_RenderPresent(renderer),"Cannot render original sprite scene");
+        const auto path = output / ("scene-" + std::to_string(i) + ".bmp");
+        check(SDL_SaveBMP(surface,path.string().c_str()),"Cannot save diagnostic scene");
     }
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroySurface(surface);
 }
 
 void fallingDrops()
@@ -344,25 +347,22 @@ void fallingDropSelection()
         for (std::size_t image = 0; image < 44; ++image)
             scene.objects.push_back({1200,1600,20,35,image,false,true});
         const auto before = scene.objects;
+        const auto falls = [&](std::size_t image) {
+            if (bank == 0 || bank > falling.size()) return false;
+            const auto& images = falling[bank - 1];
+            return std::find(images.begin(), images.end(), image) != images.end();
+        };
         sprites::Animation animation;
         animation.update(scene,0.1);
         for (std::size_t image = 0; image < scene.objects.size(); ++image) {
-            bool selected = false;
-            if (bank >= 1 && bank <= falling.size())
-                for (const auto candidate : falling[bank-1])
-                    if (candidate == image) selected = true;
-            check(scene.objects[image].z == (selected ? 0 : 20),
+            check(scene.objects[image].z == (falls(image) ? 0 : 20),
                   "Wrong falling sprite selection or ground transition");
         }
         animation.update(scene,0.1);
         for (std::size_t image = 0; image < scene.objects.size(); ++image) {
             const auto& object = scene.objects[image];
             const auto& original = before[image];
-            bool selected = false;
-            if (bank >= 1 && bank <= falling.size())
-                for (const auto candidate : falling[bank-1])
-                    if (candidate == image) selected = true;
-            check(object.z == (selected ? 236 : 20),
+            check(object.z == (falls(image) ? 236 : 20),
                   "Wrong falling sprite wrap or unrelated sprite moved");
             check(object.x == original.x && object.y == original.y &&
                   object.height == original.height && object.image == original.image &&
@@ -372,28 +372,64 @@ void fallingDropSelection()
     }
 }
 
+sprites::Scene decorativeScene(unsigned bank, std::size_t count, double height)
+{
+    sprites::Scene scene;
+    scene.objetBank = bank;
+    for (std::size_t i = 0; i < count; ++i)
+        scene.objects.push_back({1200,1600,128,height,i,true,true});
+    return scene;
+}
+
+template<class ExpectedImage>
+void checkFrame(const sprites::Scene& initial, const sprites::Scene& scene, unsigned tick,
+                ExpectedImage expected, const char* message)
+{
+    check(scene.objects.size() == initial.objects.size(), "Animation changed object count");
+    for (std::size_t i = 0; i < scene.objects.size(); ++i) {
+        const auto& object = scene.objects[i];
+        const auto& before = initial.objects[i];
+        check(object.image == expected(i, tick), message);
+        check(object.x == before.x && object.y == before.y && object.z == before.z &&
+              object.height == before.height && object.flipX == before.flipX &&
+              object.flipY == before.flipY, "Decorative animation changed instance properties");
+    }
+}
+
+template<class ExpectedImage>
+void checkSteps(const sprites::Scene& initial, unsigned count, ExpectedImage expected, const char* message)
+{
+    auto scene = initial;
+    sprites::DecorativeAnimation clock;
+    check(clock.tick() == 0, "Decorative counter did not start at zero");
+    for (unsigned step = 1; step <= count; ++step) {
+        clock.step(scene);
+        check(clock.tick() == step, "Decorative counter missed a step");
+        checkFrame(initial, scene, step, expected, message);
+    }
+}
+
+std::pair<sprites::Scene, sprites::Scene> compareFrameRates(const sprites::Scene& initial, unsigned seconds)
+{
+    std::pair<sprites::Scene, sprites::Scene> frames{initial, initial};
+    auto& [batch, partitioned] = frames;
+    sprites::DecorativeAnimation batchClock, frameClock;
+    batchClock.update(batch, seconds);
+    for (unsigned frame = 0; frame < 60 * seconds; ++frame)
+        frameClock.update(partitioned, 1.0 / 60);
+    check(batchClock.tick() == 18 * seconds && frameClock.tick() == 18 * seconds,
+          "Decorative animation lost fixed steps");
+    return frames;
+}
+
+constexpr double lastTickTime = 65535 * sprites::DecorativeAnimation::stepSeconds;
+
 void decorativeFrames()
 {
-    sprites::Scene initial;
-    initial.objetBank = 2;
-    for (std::size_t image = 0; image < 22; ++image)
-        initial.objects.push_back({1200,1600,128,150,image,true,true});
-    auto scene = initial;
-    sprites::DecorativeAnimation animation;
-    check(animation.tick() == 0, "Decorative counter did not start at zero");
-    for (unsigned step = 1; step <= 6; ++step) {
-        animation.step(scene);
-        check(animation.tick() == step, "Decorative counter missed a step");
-        for (std::size_t i = 0; i < scene.objects.size(); ++i) {
-            const auto& object = scene.objects[i];
-            const auto& before = initial.objects[i];
-            const auto expected = i >= 9 && i <= 11 ? 9 + (i-9+step/2)%3 : i;
-            check(object.image == expected, "OBJET2 sequence/parity or selection failed");
-            check(object.x == before.x && object.y == before.y && object.z == before.z &&
-                  object.height == before.height && object.flipX == before.flipX &&
-                  object.flipY == before.flipY, "OBJET2 changed instance properties");
-        }
-    }
+    const auto initial = decorativeScene(2, 22, 150);
+    checkSteps(initial, 6, [](std::size_t i, unsigned step) {
+        return i >= 9 && i <= 11 ? 9 + (i - 9 + step / 2) % 3 : i;
+    }, "OBJET2 sequence/parity or selection failed");
     for (unsigned bank = 1; bank <= 10; ++bank) {
         if (bank == 2 || bank == 3 || bank == 4 || bank == 9) continue;
         auto other = initial;
@@ -403,17 +439,14 @@ void decorativeFrames()
         for (std::size_t i = 0; i < other.objects.size(); ++i)
             check(other.objects[i].image == i, "Another OBJET bank was animated");
     }
-    auto batch = initial, partitioned = initial;
-    sprites::DecorativeAnimation batchClock, frameClock;
-    batchClock.update(batch,1);
-    for (unsigned frame = 0; frame < 60; ++frame) frameClock.update(partitioned,1.0/60);
-    check(batchClock.tick() == 18 && frameClock.tick() == 18, "18 Hz accumulation failed");
+    const auto [batch, partitioned] = compareFrameRates(initial, 1);
     for (std::size_t i = 0; i < batch.objects.size(); ++i)
         check(batch.objects[i].image == partitioned.objects[i].image,
               "OBJET2 animation depends on render FPS");
+
     auto wrapped = initial;
     sprites::DecorativeAnimation wrapClock;
-    wrapClock.update(wrapped,65535 * sprites::DecorativeAnimation::stepSeconds);
+    wrapClock.update(wrapped, lastTickTime);
     check(wrapClock.tick() == 65535 && wrapped.objects[9].image == 10,
           "Accumulated steps lost OBJET2 advances");
     wrapClock.update(wrapped,sprites::DecorativeAnimation::stepSeconds);
@@ -433,39 +466,22 @@ void objet3Frames()
     const std::array<std::size_t,32> pulseSequence{
         22,22,22,22,22,22,22,22,22,22,22,22,22,22,22,22,
         22,23,24,25,26,27,28,27,26,25,24,23,22,22,22,22};
-    sprites::Scene initial;
-    initial.objetBank = 3;
-    for (std::size_t i = 0; i < 34; ++i)
-        initial.objects.push_back({1200,1600,128,270,i,true,true});
-    auto scene = initial;
-    sprites::DecorativeAnimation clock;
-    for (unsigned step = 1; step <= 66; ++step) {
-        clock.step(scene);
-        for (std::size_t i = 0; i < scene.objects.size(); ++i) {
-            const auto& object = scene.objects[i];
-            const auto& before = initial.objects[i];
-            const auto expected = i >= 15 && i <= 18 ? sequence[step%16]
-                : i >= 22 && i <= 28 ? pulseSequence[step%32] : i;
-            check(object.image == expected,
-                  "OBJET3 sequence, endpoints or selection failed");
-            check(object.x == before.x && object.y == before.y && object.z == before.z &&
-                  object.height == before.height && object.flipX == before.flipX &&
-                  object.flipY == before.flipY, "OBJET3 changed instance properties");
-        }
-    }
-    auto batch = initial, partitioned = initial;
-    sprites::DecorativeAnimation batchClock, frameClock;
-    batchClock.update(batch,2);
-    for (unsigned frame = 0; frame < 120; ++frame) frameClock.update(partitioned,1.0/60);
-    check(batchClock.tick() == 36 && frameClock.tick() == 36, "OBJET3 lost fixed steps");
+    const auto initial = decorativeScene(3, 34, 270);
+    checkSteps(initial, 66, [&](std::size_t i, unsigned step) {
+        if (i >= 15 && i <= 18) return sequence[step % sequence.size()];
+        if (i >= 22 && i <= 28) return pulseSequence[step % pulseSequence.size()];
+        return i;
+    }, "OBJET3 sequence, endpoints or selection failed");
+    const auto [batch, partitioned] = compareFrameRates(initial, 2);
     for (std::size_t i = 0; i < batch.objects.size(); ++i)
         check(batch.objects[i].image == partitioned.objects[i].image &&
               batch.objects[i].image == (i >= 15 && i <= 18 ? 17
                   : i >= 22 && i <= 28 ? 22 : i),
               "OBJET3 animation depends on render FPS");
+
     auto wrapped = initial;
     sprites::DecorativeAnimation wrapClock;
-    wrapClock.update(wrapped,65535 * sprites::DecorativeAnimation::stepSeconds);
+    wrapClock.update(wrapped, lastTickTime);
     for (unsigned step = 0; step < 34; ++step) {
         check(wrapped.objects[15].image == sequence[wrapClock.tick()%16],
               "OBJET3 sequence broke at counter wrap");
@@ -479,36 +495,19 @@ void objet3Frames()
 void objet4Frames()
 {
     const std::array<std::size_t,8> sequence{26,27,28,29,29,28,27,26};
-    sprites::Scene initial;
-    initial.objetBank = 4;
-    for (std::size_t i = 0; i < 34; ++i)
-        initial.objects.push_back({1200,1600,128,150,i,true,true});
-    auto scene = initial;
-    sprites::DecorativeAnimation clock;
-    for (unsigned step = 1; step <= 18; ++step) {
-        clock.step(scene);
-        for (std::size_t i = 0; i < scene.objects.size(); ++i) {
-            const auto& object = scene.objects[i];
-            const auto& before = initial.objects[i];
-            check(object.image == (i >= 26 && i <= 29 ? sequence[step%8] : i),
-                  "OBJET4 cycle, repeated endpoints or selection failed");
-            check(object.x == before.x && object.y == before.y && object.z == before.z &&
-                  object.height == before.height && object.flipX == before.flipX &&
-                  object.flipY == before.flipY, "OBJET4 changed instance properties");
-        }
-    }
-    auto batch = initial, partitioned = initial;
-    sprites::DecorativeAnimation batchClock, frameClock;
-    batchClock.update(batch,1);
-    for (unsigned frame = 0; frame < 60; ++frame) frameClock.update(partitioned,1.0/60);
-    check(batchClock.tick() == 18 && frameClock.tick() == 18, "OBJET4 lost fixed steps");
+    const auto initial = decorativeScene(4, 34, 150);
+    checkSteps(initial, 18, [&](std::size_t i, unsigned step) {
+        return i >= 26 && i <= 29 ? sequence[step % sequence.size()] : i;
+    }, "OBJET4 cycle, repeated endpoints or selection failed");
+    const auto [batch, partitioned] = compareFrameRates(initial, 1);
     for (std::size_t i = 0; i < batch.objects.size(); ++i)
         check(batch.objects[i].image == partitioned.objects[i].image &&
               batch.objects[i].image == (i >= 26 && i <= 29 ? 28 : i),
               "OBJET4 animation depends on render FPS");
+
     auto wrapped = initial;
     sprites::DecorativeAnimation wrapClock;
-    wrapClock.update(wrapped,65535 * sprites::DecorativeAnimation::stepSeconds);
+    wrapClock.update(wrapped, lastTickTime);
     for (unsigned step = 0; step < 10; ++step) {
         check(wrapClock.tick() == std::uint16_t(65535u + step), "OBJET4 counter wrap failed");
         for (std::size_t i = 26; i <= 29; ++i)
@@ -525,47 +524,30 @@ void objet9Frames()
         {{19,20,21,22,22,21,20,19}},
         {{23,24,25,26,26,25,24,23}}
     }};
-    sprites::Scene initial;
-    initial.objetBank = 9;
-    for (std::size_t i = 0; i < 38; ++i)
-        initial.objects.push_back({1200,1600,128,180,i,true,true});
-    const auto verify = [&](const sprites::Scene& scene, unsigned tick) {
-        for (std::size_t i = 0; i < scene.objects.size(); ++i) {
-            const auto& object = scene.objects[i];
-            const auto& before = initial.objects[i];
-            std::size_t expected = i;
-            for (const auto& sequence : sequences)
-                if (i >= sequence[0] && i <= sequence[3]) expected = sequence[tick%8];
-            check(object.image == expected, "OBJET9 sequence, endpoints or selection failed");
-            check(object.x == before.x && object.y == before.y && object.z == before.z &&
-                  object.height == before.height && object.flipX == before.flipX &&
-                  object.flipY == before.flipY, "OBJET9 changed instance properties");
+    const auto initial = decorativeScene(9, 38, 180);
+    const auto expected = [&](std::size_t i, unsigned tick) {
+        for (const auto& sequence : sequences) {
+            if (i >= sequence[0] && i <= sequence[3]) return sequence[tick % sequence.size()];
         }
+        return i;
     };
-    auto scene = initial;
-    sprites::DecorativeAnimation clock;
-    for (unsigned step = 1; step <= 18; ++step) {
-        clock.step(scene);
-        verify(scene,step);
-    }
-    auto batch = initial, partitioned = initial;
-    sprites::DecorativeAnimation batchClock, frameClock;
-    batchClock.update(batch,1);
-    for (unsigned frame = 0; frame < 60; ++frame) frameClock.update(partitioned,1.0/60);
-    check(batchClock.tick() == 18 && frameClock.tick() == 18, "OBJET9 lost fixed steps");
-    verify(batch,18);
-    verify(partitioned,18);
+    constexpr auto message = "OBJET9 sequence, endpoints or selection failed";
+    checkSteps(initial, 18, expected, message);
+    const auto [batch, partitioned] = compareFrameRates(initial, 1);
+    checkFrame(initial, batch, 18, expected, message);
+    checkFrame(initial, partitioned, 18, expected, message);
+
     auto wrapped = initial;
     sprites::DecorativeAnimation wrapClock;
-    wrapClock.update(wrapped,65535 * sprites::DecorativeAnimation::stepSeconds);
+    wrapClock.update(wrapped, lastTickTime);
     for (unsigned step = 0; step < 10; ++step) {
         check(wrapClock.tick() == std::uint16_t(65535u + step), "OBJET9 counter wrap failed");
-        verify(wrapped,wrapClock.tick());
+        checkFrame(initial, wrapped, wrapClock.tick(), expected, message);
         wrapClock.step(wrapped);
     }
 }
 
-void composedAnimations()
+sprites::Scene compositionFixture()
 {
     sprites::Scene scene;
     scene.objetBank = 1;
@@ -588,55 +570,63 @@ void composedAnimations()
     // A transparent source must erase the previous patch, including RGB storage.
     scene.bank.images[24].indices[0] = 0;
     scene.bank.images[24].texture.pixels[0] = {0,0,0};
-    const auto raw = scene;
+    return scene;
+}
+
+void checkComposition(const sprites::Scene& current, unsigned steps)
+{
+    const auto tick = std::uint16_t(steps);
+    const unsigned source = 22 + 2*(tick&3);
+    const auto& patch = current.bank.images[15];
+    check(patch.indices[27*128+3] == (source == 24 ? 0 : source) &&
+          patch.texture.pixels[27*128+3].r == (source == 24 ? 0 : source),
+          "Patch phase or transparent overwrite failed");
+    const auto& flow = current.bank.images[4];
+    // Column x=3: even ticks, rows 11..45. x=4: odd ticks, rows 10..46.
+    for (unsigned row = 0; row < 35; ++row) {
+        const auto expected = 11 + (row + steps/2)%35;
+        check(flow.indices[(11+row)*128+3] == expected &&
+              flow.texture.pixels[(11+row)*128+3].r == expected,
+              "Even column lost cumulative rotation");
+    }
+    for (unsigned row = 0; row < 37; ++row)
+        check(flow.indices[(10+row)*128+4] == 10+(row+(steps+1)/2)%37,
+              "Odd column parity or wrap failed");
+    check(flow.indices[10*128+3] == 10 && flow.indices[46*128+3] == 46,
+          "Rotation changed pixels outside its span");
+}
+
+void composedAnimations()
+{
+    auto scene = compositionFixture();
+    const auto unscrolled = scene.bank.images[4].indices;
     const auto initialIdentity = scene.bank.version.identity;
     const auto unloadedRevision = scene.bank.version.value;
     sprites::composeImages(scene,0,false);
     check(scene.bank.version.identity == initialIdentity && scene.bank.version.value != unloadedRevision,
           "OBJET patch failed to invalidate the existing bank");
     check(scene.bank.images[15].indices[27*128+3] == 22 &&
-          scene.bank.images[4].indices == raw.bank.images[4].indices,
+          scene.bank.images[4].indices == unscrolled,
           "Initial composition scrolled columns or selected wrong patch");
     const auto initial = scene;
     sprites::DecorativeAnimation clock;
-    const auto verify = [&](const sprites::Scene& current, unsigned steps) {
-        const auto tick = std::uint16_t(steps);
-        const unsigned source = 22 + 2*(tick&3);
-        const auto& patch = current.bank.images[15];
-        check(patch.indices[27*128+3] == (source == 24 ? 0 : source) &&
-              patch.texture.pixels[27*128+3].r == (source == 24 ? 0 : source),
-              "Patch phase or transparent overwrite failed");
-        const auto& flow = current.bank.images[4];
-        // Column x=3: even ticks, rows 11..45. x=4: odd ticks, rows 10..46.
-        for (unsigned row = 0; row < 35; ++row) {
-            const auto expected = 11 + (row + steps/2)%35;
-            check(flow.indices[(11+row)*128+3] == expected &&
-                  flow.texture.pixels[(11+row)*128+3].r == expected,
-                  "Even column lost cumulative rotation");
-        }
-        for (unsigned row = 0; row < 37; ++row)
-            check(flow.indices[(10+row)*128+4] == 10+(row+(steps+1)/2)%37,
-                  "Odd column parity or wrap failed");
-        check(flow.indices[10*128+3] == 10 && flow.indices[46*128+3] == 46,
-              "Rotation changed pixels outside its span");
-    };
     for (unsigned step = 1; step <= 4; ++step) {
         const auto revision = scene.bank.version.value;
         clock.step(scene);
-        verify(scene,step);
+        checkComposition(scene, step);
         check(scene.bank.version.value != revision && scene.bank.version.identity == initialIdentity,
               "OBJET texel changes failed to invalidate the existing bank");
     }
-    auto batch = initial, partitioned = initial;
-    sprites::DecorativeAnimation batchClock, frameClock;
-    batchClock.update(batch,1);
-    for (unsigned frame = 0; frame < 60; ++frame) frameClock.update(partitioned,1.0/60);
-    verify(batch,18); verify(partitioned,18);
+    const auto [batch, partitioned] = compareFrameRates(initial, 1);
+    checkComposition(batch, 18);
+    checkComposition(partitioned, 18);
+
     auto wrapped = initial;
     sprites::DecorativeAnimation wrapClock;
-    wrapClock.update(wrapped,65535 * sprites::DecorativeAnimation::stepSeconds);
-    verify(wrapped,65535);
-    wrapClock.step(wrapped); verify(wrapped,65536);
+    wrapClock.update(wrapped, lastTickTime);
+    checkComposition(wrapped, 65535);
+    wrapClock.step(wrapped);
+    checkComposition(wrapped, 65536);
     check(wrapClock.tick() == 0, "Composition counter did not wrap");
     scene.objects = {{100,0,128,50,15},{100,50,128,50,15}};
     const auto beforeRender = scene.bank;
@@ -659,10 +649,8 @@ void composedAnimations()
     }
     auto invalid = initial;
     invalid.bank.images[24].texture.width = 128;
-    bool rejected = false;
-    try { sprites::composeImages(invalid,1); }
-    catch (const std::runtime_error&) { rejected = true; }
-    check(rejected,"Oversized patch source accepted");
+    extremis_test::expectRejection([&] { sprites::composeImages(invalid,1); },
+                                   "Oversized patch source accepted");
 }
 
 void originalCompositions(const std::filesystem::path& directory)
@@ -703,16 +691,15 @@ void originalPlacement(const std::filesystem::path& lab)
                   object.y == double(sector.gy) + vertex.y && object.z == entity.param1 &&
                   placement.param2 == entity.param2, "Original placement record changed");
             // Exercise each real image through the existing renderer, without walls.
-            auto isolated = scene;
-            isolated.objects = {object};
-            isolated.placements = {placement};
             std::vector<std::uint32_t> pixels(160 * 100, 0);
             std::vector<double> depth(pixels.size(), std::numeric_limits<double>::infinity());
-            vortex::sprites::render(pixels, depth, isolated.bank, isolated.objects, {object.x - 300, object.y, 0},
+            vortex::sprites::render(pixels, depth, scene.bank, {object}, {object.x - 300, object.y, 0},
                             {160,100,100,object.z});
             check(std::any_of(depth.begin(), depth.end(), [](double d) { return std::isfinite(d); }),
                   "Original decorative image produced no pixels");
         }
+        check(index == scene.objects.size() && index == scene.placements.size(),
+              "More placements than original decorations");
         std::cout << "Level " << zone + 1 << ": OBJET" << level.objetBank << ", "
                   << scene.objects.size() << " decorations placed/rendered, 0 skipped.\n";
     }
@@ -732,7 +719,8 @@ void originalPlacement(const std::filesystem::path& lab)
 void original(const std::filesystem::path& lab)
 {
     const auto data = game_lab::loadLevel1(lab);
-    const auto scene = sprites::loadScene(data.level, lab.parent_path() / "DATA");
+    const auto directory = lab.parent_path() / "DATA";
+    const auto scene = sprites::loadScene(data.level, directory);
     check(scene.bank.images.size() == 44 && scene.objects.size() == 27 && scene.skipped == 0,
           "Original bank/entity count incorrect");
     const auto& lamp = scene.bank.images[7];
@@ -741,37 +729,53 @@ void original(const std::filesystem::path& lab)
     const auto& drop = scene.bank.images[14];
     check(drop.texture.width == 7 && drop.texture.height == 13 && drop.anchorY == 0,
           "Original drop dimensions/anchor wrong");
-    const auto raw = sprites::load(lab.parent_path() / "DATA",1,1);
-    for (const auto& patch : std::vector<std::array<int,4>>{
-            {15,22,3,27},{15,23,3,51},{16,30,2,21},
-            {17,33,15,65},{17,38,15,88},{17,40,15,104}}) {
-        const auto& dst = scene.bank.images[patch[0]];
-        const auto& src = raw.images[patch[1]];
-        for (int y = 0; y < src.texture.height; ++y)
-            for (int x = 0; x < src.texture.width; ++x)
-                check(dst.indices[(y + patch[3]) * dst.texture.width + x + patch[2]] ==
-                      src.indices[y * src.texture.width + x], "Original initial patch differs");
+    const auto raw = sprites::load(directory, 1, 1);
+    struct Patch { std::size_t target, source; int x, y; };
+    constexpr std::array<Patch, 6> patches{{
+        {15,22,3,27}, {15,23,3,51}, {16,30,2,21},
+        {17,33,15,65}, {17,38,15,88}, {17,40,15,104}
+    }};
+    for (const auto& patch : patches) {
+        const auto& dst = scene.bank.images.at(patch.target);
+        const auto& src = raw.images.at(patch.source);
+        check(src.texture.width > 0 && src.texture.height > 0 &&
+              src.texture.width <= dst.texture.width - patch.x &&
+              src.texture.height <= dst.texture.height - patch.y, "Original patch exceeds target");
+        for (int y = 0; y < src.texture.height; ++y) {
+            for (int x = 0; x < src.texture.width; ++x) {
+                const auto target = extremis_test::pixelOffset(dst.texture.width, patch.x + x, patch.y + y);
+                const auto source = extremis_test::pixelOffset(src.texture.width, x, y);
+                check(dst.indices.at(target) == src.indices.at(source), "Original initial patch differs");
+            }
+        }
     }
     std::cout << "Original OBJET1: 44 images, 27 instances, 0 skipped.\n";
-    captureOriginal(data.level,scene,lab.parent_path() / "DATA");
+    captureOriginal(data.level, scene, directory);
 }
 } // namespace
 
 int main(int argc, char* argv[])
 {
     try {
-        if (argc == 3 && std::string(argv[2]) == "--composition-only") {
+        if (argc == 3 && std::string_view(argv[2]) == "--composition-only") {
             originalCompositions(argv[1]);
             std::cout << "Available OBJET composition bounds passed.\n";
             return 0;
         }
-        if (argc == 2 && std::string(argv[1]) == "--falling-only") {
-            fallingDrops(); fallingDropSelection();
+        if (argc == 2 && std::string_view(argv[1]) == "--falling-only") {
+            fallingDrops();
+            fallingDropSelection();
             std::cout << "OBJET falling selection, displacement and wrap passed.\n";
             return 0;
         }
-        decoding(); placement(); projection(); spriteDepth(); wallImpactDepth(); wallColumnOcclusion();
-        sceneOcclusion(); fallingDrops();
+        decoding();
+        placement();
+        projection();
+        spriteDepth();
+        wallImpactDepth();
+        wallColumnOcclusion();
+        sceneOcclusion();
+        fallingDrops();
         fallingDropSelection();
         decorativeFrames();
         objet3Frames();
@@ -779,7 +783,7 @@ int main(int argc, char* argv[])
         objet9Frames();
         composedAnimations();
         if (argc == 2) original(argv[1]);
-        if (argc == 3 && std::string(argv[2]) == "--placement-only") originalPlacement(argv[1]);
+        if (argc == 3 && std::string_view(argv[2]) == "--placement-only") originalPlacement(argv[1]);
         std::cout << "SPR decoding, anchors, projection, transparency and scene depth passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n'; return 1;

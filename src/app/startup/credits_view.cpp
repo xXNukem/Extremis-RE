@@ -1,20 +1,20 @@
+#include "credits_view.h"
+
+#include "credits_timeline.h"
+#include "extremis/ui/original_font.h"
+
 #include <vortex/core/math/random.h>
 #include <vortex/core/graphics/color.h>
 #include <vortex/core/graphics/indexed_text.h>
 #include <vortex/platform/sdl_presentation.h>
-#include <string_view>
-#include <cstddef>
+
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include "credits_view.h"
-#include "credits_timeline.h"
-#include "extremis/ui/original_font.h"
-
-#include <cmath>
-#include <string>
-#include <vector>
+#include <string_view>
 
 namespace startup_credits {
 namespace {
@@ -110,15 +110,12 @@ bool textAt(SDL_Renderer* r, const CreditsFont* font, const char* str, float x, 
     });
 }
 
-bool digitalText(SDL_Renderer* r, const CreditsFont* font, const std::string& text, float x, float y, float scale,
-                 Uint8 red, Uint8 green, Uint8 blue, float alpha,
-                 float tracking=0.f)
+bool drawCharacter(SDL_Renderer* r, const CreditsFont* font, unsigned char code, float x, float y, float scale,
+                   Uint8 red, Uint8 green, Uint8 blue, float alpha)
 {
-    return creditRun(font,text).visit(x,y,scale,10,[&](const Character& c,float left,float top) {
-        if (font) return font->glyph(r,c.code,left,top,scale,red,green,blue,alpha);
-        const char symbol[]{char(c.code),0};
-        return textAt(r,font,symbol,left,top,scale,red,green,blue,alpha);
-    },tracking);
+    if (font) return font->glyph(r, code, x, y, scale, red, green, blue, alpha);
+    const char symbol[]{char(code), 0};
+    return vortex::presentation::drawDebugText(r, symbol, x, y, scale, {red, green, blue, opacity(alpha)});
 }
 
 struct TextFault {
@@ -142,18 +139,24 @@ TextFault textFault(double time, float severity)
     return {fault,blackout,dx,dy,skew,intensity,tick};
 }
 
-bool unstableText(SDL_Renderer* r, const CreditsFont* font, std::string_view text, float x, float y, float scale,
-                  Uint8 red, Uint8 green, Uint8 blue, float alpha, double time,
-                  float severity=1.f, bool digital=false)
+bool unstableCentered(SDL_Renderer* r, const CreditsFont* font, const char* text, float y, float scale,
+                      Uint8 red, Uint8 green, Uint8 blue, float alpha, double time,
+                      float severity, bool digital)
 {
-    if (text.empty() || alpha<=0.f) return true;
-    const auto fault=textFault(time,severity);
-    const std::string copy(text);
-    bool ok=true;
+    if (!*text || alpha <= 0.f) return true;
+    // Keep the multiplication inside the centering expression. Rounding
+    // the scaled width first can move SDL fallback glyphs by one pixel.
+    const float extent = textExtent(font, text);
+    const float x = (width - extent * scale) * .5f;
+    const auto fault = textFault(time, severity);
+    bool ok = true;
 
-    auto renderLayer=[&](float dx,float dy, Uint8 rr, Uint8 gg, Uint8 bb, float a, float tracking=0.f) {
-        return digital ? digitalText(r,font,copy,x+dx,y+dy,scale,rr,gg,bb,a,tracking)
-                       : textAt(r,font,copy.c_str(),x+dx,y+dy,scale,rr,gg,bb,a);
+    const auto renderLayer = [&](float dx, float dy, Uint8 rr, Uint8 gg, Uint8 bb, float a, float tracking) {
+        if (!digital) return textAt(r, font, text, x + dx, y + dy, scale, rr, gg, bb, a);
+        // Digital lines keep per-character tracking even with the SDL fallback.
+        return creditRun(font, text).visit(x + dx, y + dy, scale, 10, [&](const Character& c, float left, float top) {
+            return drawCharacter(r, font, c.code, left, top, scale, rr, gg, bb, a);
+        }, tracking);
     };
 
     if (fault.active) {
@@ -165,7 +168,7 @@ bool unstableText(SDL_Renderer* r, const CreditsFont* font, std::string_view tex
     if (!ok) return false;
 
     if (fault.active) {
-        const float span=textExtent(font,copy)*scale;
+        const float span = extent * scale;
         for (unsigned i=0;i<5;++i) {
             const float fx=x+float((fault.phase*29u+i*41u)%unsigned(std::max(2.f,span*.58f)));
             const float fy=y+float(int((fault.phase*17u+i*13u)%31u)-15);
@@ -183,23 +186,6 @@ bool unstableText(SDL_Renderer* r, const CreditsFont* font, std::string_view tex
         }
     }
     return true;
-}
-
-bool unstableCentered(SDL_Renderer* r, const CreditsFont* font, const std::string& text, float y, float scale,
-                      Uint8 red, Uint8 green, Uint8 blue, float alpha, double time,
-                      float severity=1.f, bool digital=false)
-{
-    const float x=(width-textExtent(font,text)*scale)*.5f;
-    return unstableText(r,font,text,x,y,scale,red,green,blue,alpha,time,severity,digital);
-}
-
-bool accentOnPerez(SDL_Renderer* r, const CreditsFont* font, float y, float scale, float alpha)
-{
-    constexpr std::string_view name="Carlos (xXNukem) de la Barrera Perez";
-    const auto e=name.find("Perez")+1;
-    const float x=(width-textExtent(font,name)*scale)*.5f+
-                  textExtent(font,name.substr(0,e))*scale+4.f*scale;
-    return color(r,220,255,167,alpha) && SDL_RenderLine(r,x-2,y-3,x+1,y-7);
 }
 
 float triangle(float x, float center, float halfWidth)
@@ -302,28 +288,36 @@ bool phosphorSweep(SDL_Renderer* r, const Sweep& beat, double age, std::uint32_t
     const auto tint=ecgTint(beat.damage);
     const auto shape=makeWaveShape(beat,launchSeed);
 
-    std::array<SDL_FPoint,65> points{};
-    for (int chunk=0; chunk<10; ++chunk) {
-        const int begin=chunk*64, end=std::min(640,int(head));
-        if (end<=begin) break;
-        const int stop=std::min(begin+64,end);
+    struct Stroke { float offset, strength, bleed; };
+    constexpr Stroke layers[]{
+        {-7.f, .08f, .52f}, {7.f, .08f, .52f}, {-2.5f, .21f, .84f}, {2.5f, .21f, .84f}, {0.f, 1.f, 1.f}};
+    constexpr int chunkWidth = 64;
+    std::array<SDL_FPoint, chunkWidth + 1> points{};
+    std::array<float, chunkWidth + 1> waveY{};
+    const int end = int(head);
+    for (int begin = 0; begin < end; begin += chunkWidth) {
+        const int chunk = begin / chunkWidth;
+        const int stop = std::min(begin + chunkWidth, end);
         if (beat.damage>.8f && (unsigned(chunk)+beat.seed*3)%17==0) continue;
         const float midpoint=float(begin+stop)*.5f;
         const float distance=std::max(0.f,(head-midpoint)/width);
         const float afterglow=.18f+.82f*std::exp(-3.8f*distance);
         const float brightness=gain*afterglow;
         if (brightness<.02f) continue;
-        for (int pass=0; pass<5; ++pass) {
-            const float offset=pass==0?-7.f:pass==1?7.f:pass==2?-2.5f:pass==3?2.5f:0.f;
-            const float strength=pass<2?.08f:pass<4?.21f:1.f;
-            const float bleed=pass<2?.52f:pass<4?.84f:1.f;
-            if (!color(r,Uint8(tint.r*bleed),Uint8(tint.g*bleed),Uint8(tint.b*bleed),brightness*strength)) return false;
-            const int n=stop-begin+1;
-            for (int j=0; j<n; ++j) {
-                const float x=float(begin+j);
-                points[std::size_t(j)]={x,206.f-amplitude*waveform(x,beat,shape)+offset};
-            }
-            if (!SDL_RenderLines(r,points.data(),n)) return false;
+        // Adjacent polylines share their endpoint. Only the vertical offset
+        // changes between the five strokes of the same wave.
+        const auto count = std::size_t(stop) - std::size_t(begin) + 1;
+        for (std::size_t j = 0; j < count; ++j) {
+            const float x = float(std::size_t(begin) + j);
+            points[j].x = x;
+            waveY[j] = 206.f - amplitude * waveform(x, beat, shape);
+        }
+        for (const auto& layer : layers) {
+            const float bleed = layer.bleed;
+            if (!color(r, Uint8(tint.r * bleed), Uint8(tint.g * bleed), Uint8(tint.b * bleed),
+                       brightness * layer.strength)) return false;
+            for (std::size_t j = 0; j < count; ++j) points[j].y = waveY[j] + layer.offset;
+            if (!SDL_RenderLines(r, points.data(), int(count))) return false;
         }
     }
     return true;
@@ -355,8 +349,14 @@ bool drawCrtOff(SDL_Renderer* r, double time)
         !SDL_RenderLine(r,0.f,centerY+half,width,centerY+half)) return false;
     if (!color(r,255,255,255,.95f*glow)) return false;
     if (half>1.5f) {
-        for (float y=centerY-half;y<=centerY+half;y+=1.f)
-            if (!SDL_RenderLine(r,width*.5f-1.f,y,width*.5f+1.f,y)) return false;
+        // Include both edges. Accumulate from the fractional first row to
+        // preserve the original rounding as the vertical beam collapses.
+        float y = centerY - half;
+        for (int row = 0; row <= int(height); ++row) {
+            if (y > centerY + half) break;
+            if (!SDL_RenderLine(r, width * .5f - 1.f, y, width * .5f + 1.f, y)) return false;
+            y += 1.f;
+        }
     } else {
         const float radius=(1.f-vanish)*10.f;
         if (!SDL_RenderLine(r,width*.5f-radius,centerY,width*.5f+radius,centerY) ||
@@ -461,9 +461,7 @@ bool corruptedWord(SDL_Renderer* r, const CreditsFont* font, std::string_view wo
     return creditRun(font,word).visit(x,y,scale,10,[&](const Character& c,float gx,float gy) {
         const auto i=index++;
         const auto draw=[&](float left,float top,Uint8 rr,Uint8 gg,Uint8 bb,float a) {
-            if (font) return font->glyph(r,c.code,left,top,scale,rr,gg,bb,a);
-            const char symbol[]{char(c.code),0};
-            return textAt(r,nullptr,symbol,left,top,scale,rr,gg,bb,a);
+            return drawCharacter(r, font, c.code, left, top, scale, rr, gg, bb, a);
         };
         const float step=c.advance*scale;
         const auto warp=glyphWarp(local,channel,i);
@@ -524,12 +522,14 @@ bool drawVortexEngine(SDL_Renderer* r, const CreditsFont* font, double local)
         return {cx+std::cos(a)*distance, cy+std::sin(a)*distance};
     };
 
-    for (int pass=0; pass<3; ++pass) {
-        const float shift=pass==0?2.0f:pass==1?-.8f:0.f;
-        const float alpha=visibility*(pass==0?.14f:pass==1?.34f:.96f);
-        const Uint8 red=pass==0?102:pass==1?165:213;
-        const Uint8 green=255, blue=pass==0?48:pass==1?73:135;
-        if (!color(r,red,green,blue,alpha)) return false;
+    const auto apex = rotated(0.f, -52.f);
+    const auto left = rotated(-44.f, 27.f);
+    const auto right = rotated(44.f, 27.f);
+    struct Layer { float shift, dx, alpha; Uint8 red, blue; };
+    constexpr Layer layers[]{
+        {2.f, 2.f, .14f, 102, 48}, {-.8f, -1.f, .34f, 165, 73}, {0.f, 0.f, .96f, 213, 135}};
+    for (const auto& [shift, dx, alpha, red, blue] : layers) {
+        if (!color(r, red, 255, blue, visibility * alpha)) return false;
 
         std::array<SDL_FPoint,circlePieces+1> ring{};
         for (int i=0;i<=circlePieces;++i) {
@@ -548,10 +548,6 @@ bool drawVortexEngine(SDL_Renderer* r, const CreditsFont* font, double local)
             if (!SDL_RenderLines(r,stroke.data(),int(stroke.size()))) return false;
         }
 
-        const auto apex=rotated(0.f,-52.f);
-        const auto left=rotated(-44.f,27.f);
-        const auto right=rotated(44.f,27.f);
-        const float dx=pass==0?2.f:pass==1?-1.f:0.f;
         // Give the inner V more body without changing the overall silhouette.
         for (const float ox : {-1.4f,0.f,1.4f}) {
             for (const float oy : {-0.5f,0.f,0.5f}) {
@@ -564,6 +560,125 @@ bool drawVortexEngine(SDL_Renderer* r, const CreditsFont* font, double local)
     const float letters=visibility*vortex::smoothStep(local-.92,.54);
     return unstableCentered(r,font,"VORTEX ENGINE",295.f,2.7f,
                             183,255,90,letters,secondEnd+local,.40f,false);
+}
+
+bool drawTitleBars(SDL_Renderer* r, float flash, float visibility, float upper, float lower, float extent,
+                   float top, float bottom)
+{
+    // A single green shock-front lights the monitor at the impact.
+    if (flash>.001f) {
+        const SDL_FRect shock{0.f,0.f,width,height};
+        if (!color(r,71,154,11,flash*.105f*visibility) ||
+            !SDL_RenderFillRect(r,&shock) ||
+            !color(r,217,255,129,flash*.62f*visibility) ||
+            !SDL_RenderLine(r,0.f,200.f,width,200.f)) return false;
+    }
+
+    // The two bars grow outwards from the exact horizontal centre.
+    // Glow is the same distance above and below the title.
+    if (!color(r,77,165,25,top*.18f) ||
+        !SDL_RenderLine(r,320.f-extent,upper-2.f,320.f+extent,upper-2.f) ||
+        !color(r,77,165,25,bottom*.18f) ||
+        !SDL_RenderLine(r,320.f-extent,lower+2.f,320.f+extent,lower+2.f) ||
+        !color(r,183,255,90,top*.92f) ||
+        !SDL_RenderLine(r,320.f-extent,upper,320.f+extent,upper) ||
+        !color(r,183,255,90,bottom*.92f) ||
+        !SDL_RenderLine(r,320.f-extent,lower,320.f+extent,lower)) return false;
+    return true;
+}
+
+bool drawTitle(SDL_Renderer* r, const CreditsFont* font, double time)
+{
+    const double local = time - titleStart;
+    const double impact = local - titleHit;
+    if (impact < 0.0) {
+        const float charge = vortex::smoothStep(local - .05, .13);
+        const float flicker = (int(local * 90.0) % 5 == 0) ? .25f : 1.f;
+        return color(r, 138, 240, 47, charge * .25f * flicker) && SDL_RenderLine(r, 270.f, 200.f, 370.f, 200.f);
+    }
+
+    const float recoil=1.f-vortex::smoothStep(impact,.33);
+    const float flash=1.f-vortex::smoothStep(impact,.42);
+    const float visibility=1.f-vortex::smoothStep(time-(crtOffStart-.65),.55);
+    const float titleWidth = textExtent(font, "EXTREMIS RE");
+    const float scale = std::min(5.20f + .50f * recoil, (width - 50.f) / titleWidth);
+    const float span = titleWidth * scale;
+    const float left=(width-span)*.5f;
+    const float y=(height-10.f*scale)*.5f;
+    const float upper=y-16.f;
+    const float lower=y+10.f*scale+16.f; // Identical spacing above/below glyphs.
+    const float radius=span*.5f+23.f;
+    const float reveal=vortex::smoothStep(impact,.29);
+    const float extent=radius*reveal;
+    const float dx=4.f*std::sin(float(impact)*84.f)*recoil;
+    const float dy=2.f*std::sin(float(impact)*63.f)*recoil;
+    const auto fault=textFault(time,1.25f);
+    const float wordX=left+dx+fault.dx*.22f;
+    const float reX=left+(textExtent(font,"EXTREMIS ")+1.f)*scale+dx-fault.dx*.16f;
+    const float wordY=y+dy+fault.dy*.15f;
+    const float reY=y-dy-fault.dy*.12f;
+    const float mainAlpha = visibility * logoBrightness(local, 0);
+    const float suffixAlpha = visibility * logoBrightness(local, 1);
+    const float top = visibility * logoBrightness(local, 2);
+    const float bottom = visibility * logoBrightness(local, 3);
+
+    if (!drawTitleBars(r, flash, visibility, upper, lower, extent, top, bottom)) return false;
+
+    // The two words have asymmetric shadows and recoil in opposite directions.
+    const auto drawWord = [&](const char* text, float x, float baseline, float alpha, unsigned channel) {
+        const bool suffix = channel == 1;
+        const float ghostOffset = 12.f * recoil;
+        const float ghostX = suffix ? x + ghostOffset : x - ghostOffset;
+        const float ghostY = suffix ? baseline - 2.f * recoil : baseline + 2.f * recoil;
+        return textAt(r, font, text, x - (suffix ? 2.f : 3.f), baseline + 1.f, scale, 75, 128, 23, alpha * .25f) &&
+               textAt(r, font, text, x + (suffix ? 3.f : 2.f), baseline - 1.f, scale, 161, 223, 63, alpha * .20f) &&
+               textAt(r, font, text, ghostX, ghostY, scale, 229, 255, 158, alpha * .33f * recoil) &&
+               corruptedWord(r, font, text, x, baseline, scale, 183, 255, 90, alpha, local, channel);
+    };
+    if (!drawWord("EXTREMIS", wordX, wordY, mainAlpha, 0) || !drawWord("RE", reX, reY, suffixAlpha, 1))
+        return false;
+
+    const float decay=vortex::smoothStep(impact-.65,1.25);
+    if (decay>.001f && visibility>.001f) {
+        const float drift=1.6f*std::sin(float(local)*2.7f);
+        if (!textAt(r,font,"EXTREMIS",wordX+3.f+drift,wordY+3.f,scale,
+                    61,114,16,mainAlpha*.16f*decay) ||
+            !textAt(r,font,"RE",reX-3.f-drift,reY+3.f,scale,
+                    61,114,16,suffixAlpha*.16f*decay)) return false;
+    }
+
+    // The first three interruptions displace the strokes.
+    // The last one darkens the title during the fade.
+    if (impact>.95) {
+        const auto rupture=titleRupture(local);
+        if (!drawTitleRupture(r,font,left,y,scale,wordX,reX,wordY,reY,
+                              visibility,rupture)) return false;
+        if (rupture.strength>.015f) {
+            // Tiny missing sections in each green bar, with no change
+            // to their position or symmetrical spacing.
+            for (unsigned i=0;i<3;++i) {
+                const float x=left+float((rupture.phase*59u+i*97u)%360u);
+                const float len=(4.f+11.f*rupture.strength);
+                if (!color(r,0,0,0,rupture.strength*.95f) ||
+                    !SDL_RenderLine(r,x,upper,x+len,upper) ||
+                    !SDL_RenderLine(r,width-x-len,lower,width-x,lower)) return false;
+            }
+        }
+    }
+
+    // Preserve V8's short horizontal video-memory tears, with a
+    // burst of extra corruption only during the initial impact.
+    if (fault.active || flash>.25f) {
+        for (unsigned i=0;i<8;++i) {
+            const float x=left+float((fault.phase*19u+i*37u)%270u);
+            const float row=y+float(int((fault.phase*7u+i*9u)%43u)-5);
+            const float len=35.f+float((fault.phase*11u+i*13u)%125u);
+            if (!color(r,170,255,74,visibility*(fault.active?.46f:.28f)*
+                       (i%3==0?1.f:.60f)) ||
+                !SDL_RenderLine(r,x,row,std::min(width-50.f,x+len),row)) return false;
+        }
+    }
+    return true;
 }
 
 bool recordCredit(SDL_Renderer* r, const CreditsFont* font, double time, std::uint32_t launchSeed)
@@ -595,124 +710,8 @@ bool recordCredit(SDL_Renderer* r, const CreditsFont* font, double time, std::ui
                               215,255,163,second,time,1.20f,false)) return false;
     } else if (time<titleStart) {
         if (!drawVortexEngine(r,font,time-secondEnd)) return false;
-    } else if (time>=titleStart) {
-        const double local=time-titleStart;
-        constexpr double hitAt=.25; // Same instant as the existing audio stinger.
-        const double impact=local-hitAt;
-
-        // A nervous pistachio charging line announces the strike in the silence.
-        if (impact<0.0) {
-            const float charge=vortex::smoothStep(local-.05,.13);
-            const float flicker=(int(local*90.0)%5==0)?.25f:1.f;
-            if (!color(r,138,240,47,charge*.25f*flicker) ||
-                !SDL_RenderLine(r,270.f,200.f,370.f,200.f)) return false;
-        } else {
-            // The entire title hits in one blow, oversized at first, then
-            // settles into the centre. Neither word strobes continuously.
-            const float recoil=1.f-vortex::smoothStep(impact,.33);
-            const float flash=1.f-vortex::smoothStep(impact,.42);
-            const float visibility=1.f-vortex::smoothStep(time-(crtOffStart-.65),.55);
-            const float scale=std::min(5.20f+.50f*recoil,
-                                       (width-50.f)/textExtent(font,"EXTREMIS RE"));
-            const float span=textExtent(font,"EXTREMIS RE")*scale;
-            const float left=(width-span)*.5f;
-            const float y=(height-10.f*scale)*.5f;
-            const float upper=y-16.f;
-            const float lower=y+10.f*scale+16.f; // Identical spacing above/below glyphs.
-            const float radius=span*.5f+23.f;
-            const float reveal=vortex::smoothStep(impact,.29);
-            const float extent=radius*reveal;
-            const float dx=4.f*std::sin(float(impact)*84.f)*recoil;
-            const float dy=2.f*std::sin(float(impact)*63.f)*recoil;
-            const auto fault=textFault(time,1.25f);
-            const float wordX=left+dx+fault.dx*.22f;
-            const float reX=left+(textExtent(font,"EXTREMIS ")+1.f)*scale+dx-fault.dx*.16f;
-            const float wordY=y+dy+fault.dy*.15f;
-            const float reY=y-dy-fault.dy*.12f;
-            const float a=visibility*logoBrightness(local,0);
-            const float b=visibility*logoBrightness(local,1);
-            const float top=visibility*logoBrightness(local,2);
-            const float bottom=visibility*logoBrightness(local,3);
-
-            // A single green shock-front lights the monitor at the impact.
-            if (flash>.001f) {
-                const SDL_FRect shock{0.f,0.f,width,height};
-                if (!color(r,71,154,11,flash*.105f*visibility) ||
-                    !SDL_RenderFillRect(r,&shock) ||
-                    !color(r,217,255,129,flash*.62f*visibility) ||
-                    !SDL_RenderLine(r,0.f,200.f,width,200.f)) return false;
-            }
-
-            // The two bars grow outwards from the exact horizontal centre.
-            // Glow is the same distance above and below the title.
-            if (!color(r,77,165,25,top*.18f) ||
-                !SDL_RenderLine(r,320.f-extent,upper-2.f,320.f+extent,upper-2.f) ||
-                !color(r,77,165,25,bottom*.18f) ||
-                !SDL_RenderLine(r,320.f-extent,lower+2.f,320.f+extent,lower+2.f) ||
-                !color(r,183,255,90,top*.92f) ||
-                !SDL_RenderLine(r,320.f-extent,upper,320.f+extent,upper) ||
-                !color(r,183,255,90,bottom*.92f) ||
-                !SDL_RenderLine(r,320.f-extent,lower,320.f+extent,lower)) return false;
-
-            // Deep green phosphor bleed, plus a brief, offset after-image that
-            // snaps into place with the impact sound.
-            const float ghostOffset=12.f*recoil;
-            if (!textAt(r,font,"EXTREMIS",wordX-3.f,wordY+1.f,scale,75,128,23,a*.25f) ||
-                !textAt(r,font,"EXTREMIS",wordX+2.f,wordY-1.f,scale,161,223,63,a*.20f) ||
-                !textAt(r,font,"EXTREMIS",wordX-ghostOffset,wordY+2.f*recoil,scale,
-                        229,255,158,a*.33f*recoil) ||
-                !corruptedWord(r,font,"EXTREMIS",wordX,wordY,scale,183,255,90,a,
-                               local,0) ||
-                !textAt(r,font,"RE",reX-2.f,reY+1.f,scale,75,128,23,b*.25f) ||
-                !textAt(r,font,"RE",reX+3.f,reY-1.f,scale,161,223,63,b*.20f) ||
-                !textAt(r,font,"RE",reX+ghostOffset,reY-2.f*recoil,scale,
-                        229,255,158,b*.33f*recoil) ||
-                !corruptedWord(r,font,"RE",reX,reY,scale,183,255,90,b,
-                               local,1)) return false;
-
-            // An ominous, slowly crawling green phosphor after-image persists
-            // under the complete logo. Nothing strobes or removes the main text.
-            const float decay=vortex::smoothStep(impact-.65,1.25);
-            if (decay>.001f && visibility>.001f) {
-                const float drift=1.6f*std::sin(float(local)*2.7f);
-                if (!textAt(r,font,"EXTREMIS",wordX+3.f+drift,wordY+3.f,scale,
-                            61,114,16,a*.16f*decay) ||
-                    !textAt(r,font,"RE",reX-3.f-drift,reY+3.f,scale,
-                            61,114,16,b*.16f*decay)) return false;
-            }
-
-            // The first three interruptions displace the strokes.
-            // The last one darkens the title during the fade.
-            if (impact>.95) {
-                const auto rupture=titleRupture(local);
-                if (!drawTitleRupture(r,font,left,y,scale,wordX,reX,wordY,reY,
-                                      visibility,rupture)) return false;
-                if (rupture.strength>.015f) {
-                    // Tiny missing sections in each green bar, with no change
-                    // to their position or symmetrical spacing.
-                    for (unsigned i=0;i<3;++i) {
-                        const float x=left+float((rupture.phase*59u+i*97u)%360u);
-                        const float len=(4.f+11.f*rupture.strength);
-                        if (!color(r,0,0,0,rupture.strength*.95f) ||
-                            !SDL_RenderLine(r,x,upper,x+len,upper) ||
-                            !SDL_RenderLine(r,width-x-len,lower,width-x,lower)) return false;
-                    }
-                }
-            }
-
-            // Preserve V8's short horizontal video-memory tears, with a
-            // burst of extra corruption only during the initial impact.
-            if (fault.active || flash>.25f) {
-                for (unsigned i=0;i<8;++i) {
-                    const float x=left+float((fault.phase*19u+i*37u)%270u);
-                    const float row=y+float(int((fault.phase*7u+i*9u)%43u)-5);
-                    const float len=35.f+float((fault.phase*11u+i*13u)%125u);
-                    if (!color(r,170,255,74,visibility*(fault.active?.46f:.28f)*
-                               (i%3==0?1.f:.60f)) ||
-                        !SDL_RenderLine(r,x,row,std::min(width-50.f,x+len),row)) return false;
-                }
-            }
-        }
+    } else if (time >= titleStart && !drawTitle(r, font, time)) {
+        return false;
     }
     return drawCrtOff(r,time);
 }

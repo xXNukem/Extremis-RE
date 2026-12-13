@@ -4,11 +4,14 @@
 #endif
 #include <SDL3/SDL.h>
 
+#include <cstdint>
+#include <vector>
+
 bool FirstPersonRenderer::presentFrame(int outputWidth,int outputHeight,const hud::Renderer* hud,
                                        extremis::PaletteTint tint)
 {
     const auto& request=overlay_.request();
-    const auto extent=request.layout.output(hud!=nullptr,false,4.f/3);
+    const auto extent=request.layout.output(hud!=nullptr,false,hud::displayAspect);
     const auto* upload=[&] {
 #ifdef EXTREMIS_DEBUG_MENU
         using namespace platform::sdl::video_profiling;
@@ -41,5 +44,5 @@ bool FirstPersonRenderer::drawFrame(const std::vector<std::uint32_t>& pixels)
     auto& image=overlay_.canvas(hud::width,hud::height);
     image=pixels;
     int width,height;
-    return SDL_GetRenderOutputSize(renderer_,&width,&height) && pickupTexture_.queue(&image,width,height,4.f/3);
+    return SDL_GetRenderOutputSize(renderer_,&width,&height) && pickupTexture_.queue(&image,width,height,hud::displayAspect);
 }

@@ -8,9 +8,12 @@ const vortex::CanvasProfile displayProfile{hud::width,hud::viewHeight,hud::heigh
 
 double selectedAspect(unsigned choice, int automaticWidth, int automaticHeight)
 {
-    return choice == 0 ? 4.0 / 3.0 :
-           choice == 1 ? 16.0 / 9.0 :
-           choice == 2 ? 21.0 / 9.0 : double(automaticWidth) / automaticHeight;
+    switch (choice) {
+    case 0: return displayProfile.displayAspect;
+    case 1: return 16.0 / 9.0;
+    case 2: return 21.0 / 9.0;
+    default: return double(automaticWidth) / automaticHeight;
+    }
 }
 
 int dosViewWidth(double aspect)

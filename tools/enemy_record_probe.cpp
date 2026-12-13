@@ -1,21 +1,49 @@
 // Deterministic per-record comparison using the production parser, AI and CPU rasterizer.
 #include "extremis/gameplay/enemies/enemy_system.h"
+#include "extremis/render/first_person/camera/camera_start.h"
+#include "extremis/render/first_person/sprites/sprite_scene.h"
+#include "extremis/resources/game_lab.h"
 #include "extremis/world/door_control.h"
 #include "extremis/world/original_travel.h"
-#include "extremis/render/first_person/camera/camera_start.h"
 #include "ray_scene.h"
-#include "vortex/render/first_person/sprites/sprite_renderer.h"
 
 #include <SDL3/SDL_main.h> // Match the game's UTF-8 argument handling on Windows.
+#include <vortex/render/first_person/scene_renderer.h>
+#include <vortex/render/first_person/sprites/sprite_renderer.h>
+
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
 #include <iostream>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 namespace cpu = vortex::first_person;
+
+struct Visibility {
+    const char* reason;
+    std::size_t changed = 0;
+};
+
+void useFirstLiftIfMissing(game_lab::Level& level)
+{
+    if (level.playerStart) return;
+    for (const auto& lift : interaction::original::lifts) {
+        for (const auto& route : lift.routes) {
+            if (route.exists && route.zone == level.zoneIndex) {
+                level.playerStart = game_lab::PlayerStart{route.sector, lift.x, lift.y, lift.angle};
+                return;
+            }
+        }
+    }
+}
 
 void snapshot(const game_lab::Level& level, const enemies::System& actors,
               const sprites::Scene& objects, const std::vector<doors::Door>& doors,
@@ -28,17 +56,48 @@ void snapshot(const game_lab::Level& level, const enemies::System& actors,
     const cpu::View view{camera.renderPose(), {width,height,std::cos(camera.angle),
         std::sin(camera.angle),plane,focal,camera.viewHeight()},256,focal,scene};
     const auto& mons = actors.scene();
-    cpu::SpriteLayer layers[]{{&objects.bank,&objects.objects},{&mons.bank,&mons.objects}};
-    cpu::SceneStyle style;
-    style.layers = layers;
-    style.layerCount = 2;
     cpu::RenderBuffers buffers;
     std::vector<std::uint32_t> full, without;
-    if (!cpu::render(view,style,full,buffers)) throw std::runtime_error("World render failed");
-    style.layerCount = 1;
-    if (!cpu::render(view,style,without,buffers)) throw std::runtime_error("Background render failed");
+    const auto render = [&](const std::vector<sprites::Instance>* instances,
+                            std::vector<std::uint32_t>& pixels) {
+        const cpu::SpriteLayer layers[]{{&objects.bank, &objects.objects}, {&mons.bank, instances}};
+        cpu::SceneStyle style;
+        style.layers = layers;
+        style.layerCount = instances ? 2 : 1;
+        return cpu::render(view, style, pixels, buffers);
+    };
+    if (!render(&mons.objects, full)) throw std::runtime_error("World render failed");
+    if (!render(nullptr, without)) throw std::runtime_error("Background render failed");
     const auto backgroundDepth = buffers.depth; // Walls, doors and OBJET layer.
-    style.layerCount = 2;
+
+    const vortex::sprites::Projection projection{width, height, focal, camera.viewHeight()};
+    const auto visibility = [&](std::ptrdiff_t index) -> Visibility {
+        const auto& object = mons.objects.at(static_cast<std::size_t>(index));
+        const auto rect = vortex::sprites::project(object, mons.bank.images.at(object.image),
+                                                   view.camera, projection);
+        if (!rect) return {"projection-rejected"};
+        if (rect->left >= width || rect->top >= height ||
+            rect->left + rect->width <= 0 || rect->top + rect->height <= 0)
+            return {"outside-view"};
+
+        auto others = mons.objects;
+        others.erase(others.begin() + index);
+        if (!render(&others, without)) throw std::runtime_error("Comparison render failed");
+        const auto changed = cpu::LayerCapture::differences(full, without);
+        if (changed) return {"visible", changed};
+
+        // Use depth writes to distinguish actual coverage from identical colors.
+        const auto draws = [&](const std::vector<double>& before) {
+            auto depth = before;
+            vortex::sprites::render(without, depth, mons.bank, {object}, view.camera, projection);
+            return depth != before;
+        };
+        if (draws(backgroundDepth)) return {"enemy-overlap-or-identical-color"};
+        if (draws(std::vector<double>(full.size(), std::numeric_limits<double>::infinity())))
+            return {"occluded-by-world-or-objet"};
+        return {"no-opaque-sample"};
+    };
+
     const auto& ids = actors.sceneRecordIds();
     if (ids.size()!=mons.objects.size() || actors.records().size()!=level.enemies.size() ||
         !std::is_sorted(ids.begin(),ids.end()))
@@ -48,47 +107,14 @@ void snapshot(const game_lab::Level& level, const enemies::System& actors,
         const auto& e = actors.records()[i];
         const auto pos = std::lower_bound(ids.begin(),ids.end(),i);
         const bool present = pos!=ids.end() && *pos==i;
-        std::string reason;
-        unsigned changed = 0;
-        if (!present) reason = e.health==0xffff ? "removed-sentinel" : "missing-scene-entry";
-        else {
-            const auto index = pos-ids.begin();
-            const auto& obj = mons.objects[index];
-            const auto rect = vortex::sprites::project(obj,mons.bank.images.at(obj.image),
-                view.camera,{width,height,focal,camera.viewHeight()});
-            if (!rect) reason = "projection-rejected";
-            else if (rect->left>=width || rect->top>=height ||
-                     rect->left+rect->width<=0 || rect->top+rect->height<=0)
-                reason = "outside-view";
-            else {
-                auto others = mons.objects;
-                others.erase(others.begin()+index);
-                layers[1].objects = &others;
-                if (!cpu::render(view,style,without,buffers)) throw std::runtime_error("Comparison render failed");
-                layers[1].objects = &mons.objects;
-                for (std::size_t p=0; p<full.size(); ++p) changed += full[p]!=without[p];
-                reason = "visible";
-                if (!changed) {
-                    // Use depth writes to distinguish actual coverage from identical colors.
-                    const auto draws = [&](std::vector<double> depth) {
-                        const auto before = depth;
-                        vortex::sprites::render(without,depth,mons.bank,{obj},view.camera,
-                                                {width,height,focal,camera.viewHeight()});
-                        return depth!=before;
-                    };
-                    if (draws(backgroundDepth)) reason = "enemy-overlap-or-identical-color";
-                    else if (draws(std::vector<double>(full.size(),std::numeric_limits<double>::infinity())))
-                        reason = "occluded-by-world-or-objet";
-                    else reason = "no-opaque-sample";
-                }
-            }
-        }
+        const auto result = present ? visibility(pos - ids.begin())
+                                    : Visibility{e.health == 0xffff ? "removed-sentinel" : "missing-scene-entry"};
         std::cout << level.zoneIndex+1 << ',' << i << ',' << actors.simulationTicks() << ','
                   << level.monsBank << ',' << e.sector << ',' << e.x << ',' << e.y << ','
                   << e.health << ',' << e.behavior << ',' << e.state << ',' << e.phase << ','
                   << e.sprite << ',' << e.polygon << ',' << e.elevation << ',' << e.angle << ','
                   << e.reserved << ',' << e.homeX << ',' << e.homeY << ',' << connected.at(e.sector) << ',' << present << ','
-                  << reason << ',' << changed << '\n';
+                  << result.reason << ',' << result.changed << '\n';
         if (present!=(e.health!=0xffff)) throw std::runtime_error("Health/scene membership mismatch");
     }
 }
@@ -112,8 +138,8 @@ int main(int argc, char** argv)
         for (std::size_t z=first; z<(oneLevel ? first+1 : levels.size()); ++z) {
             auto level = game_lab::loadLevel(lab,static_cast<unsigned>(z)).level;
             if (argc==7) {
-                auto word = [&](int arg, unsigned max) {
-                    auto n = std::stoul(argv[arg]);
+                const auto word = [argv](int arg, unsigned max) {
+                    const auto n = std::stoul(argv[arg]);
                     if (n>max) throw std::runtime_error("Camera argument out of range");
                     return static_cast<std::uint16_t>(n);
                 };
@@ -125,10 +151,7 @@ int main(int argc, char** argv)
                 level.playerStart = game_lab::PlayerStart{e.sector,std::uint16_t(x),e.y,
                     std::uint16_t(e.x ? 0 : 360)};
             } else {
-                for (const auto& lift : interaction::original::lifts)
-                    for (const auto& r : lift.routes)
-                        if (!level.playerStart && r.exists && r.zone==z)
-                            level.playerStart = game_lab::PlayerStart{r.sector,lift.x,lift.y,lift.angle};
+                useFirstLiftIfMissing(level);
             }
             const auto camera = initialCamera(level);
             enemies::System actors;

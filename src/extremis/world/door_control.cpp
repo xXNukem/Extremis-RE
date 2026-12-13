@@ -5,11 +5,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <vector>
 
 namespace {
 // 0x3ee8 and 0x1117a use 720 headings, the recovered first-octant table
 // and Q14 rotation. 0x107db..0x10a4a select the connection clearances.
-constexpr vortex::TabulatedPassages<16384,720,257> passages{
+constexpr vortex::TabulatedPassages<16384, detector::cosine.size(), detector::arctangent.size()> passages{
     doors::dos::phases,{300,180,200,80,10,2,80,30},detector::cosine,detector::arctangent};
 
 // Unpaired and unknown records remain ordinary open connections.
@@ -25,10 +29,10 @@ std::optional<vortex::OpeningPortal> portal(const game_lab::Level& level,
 {
     if (edge>=sector.walls.size()) return {};
     const auto& wall=sector.walls[edge];
-    if (wall.vertexA>=sector.vertices.size() || wall.vertexB>=sector.vertices.size()) return {};
+    if (!wall.verticesInRange(sector.vertices.size())) return {};
     const auto a=sector.vertices[wall.vertexA],b=sector.vertices[wall.vertexB];
     vortex::OpeningPortal face{{double(sector.gx),double(sector.gy)},a.x,a.y,b.x,b.y};
-    if ((wall.type&0xf000)==0x1000 && wall.extra<level.connectionStates.size()) {
+    if (game_lab::isConnectionWall(wall.type) && wall.extra < level.connectionStates.size()) {
         face.stateIndex=wall.extra;
         face.automatic=!(wall.type&0x0800);
         face.permitted=!(level.connectionStates[wall.extra]&doors::dos::locked);
@@ -51,7 +55,7 @@ collision::Point doors::moveEnemy(const game_lab::Level& level, const std::vecto
 std::size_t doors::EnemyClearance::count() const {
     if (doors.empty() || sectorIndex>=level.sectors.size()) return 0;
     const auto& sector=level.sectors[sectorIndex];
-    return std::min(sector.neighbors.size(),sector.walls.size());
+    return sector.neighborWallCount();
 }
 
 void doors::EnemyClearance::operator()(std::size_t i,collision::Point& candidate) const {
@@ -85,23 +89,25 @@ void DoorControl::requestEnemyDoors(const std::vector<doors::EnemyDoorAttempt>& 
     const auto playerLocation=collision::locate(level_,{player.x,player.y},player.sector);
     if (!playerLocation) return;
     struct Approach { std::size_t connections; vortex::Point start,target; };
-    vortex::requestApproachedOpenings(attempts,[&](const auto& attempt)->std::optional<Approach> {
+    const auto approach = [&](const auto& attempt) -> std::optional<Approach> {
         const auto& enemy=attempt.enemy;
         if (!std::isfinite(attempt.distance) || attempt.distance<=0 ||
             enemy.health==0xffff || enemy.state==5 || enemy.behavior<3 ||
             enemy.sector>=level_.sectors.size() || enemy.sector==playerLocation->sector) return {};
         const auto& sector=level_.sectors[enemy.sector];
         const auto delta=vortex::headingDisplacement(enemy.angle,720,attempt.distance);
-        return Approach{std::min(sector.neighbors.size(),sector.walls.size()),
+        return Approach{sector.neighborWallCount(),
                         {double(enemy.x),double(enemy.y)},{enemy.x+delta.x,enemy.y+delta.y}};
-    },[&](const auto& attempt,const Approach& proposal,std::size_t i) {
+    };
+    const auto request = [&](const auto& attempt, const Approach& proposal, std::size_t i) {
         const auto& sector=level_.sectors[attempt.enemy.sector];
         if (sector.neighbors[i]>=level_.sectors.size()) return;
         if (auto face=portal(level_,sector,i)) {
             face->origin={}; // Movement attempts are recorded in sector-local coordinates.
             passages.approach(*face,proposal.start,proposal.target,level_.connectionStates,Paired{doors_});
         }
-    });
+    };
+    vortex::requestApproachedOpenings(attempts, approach, request);
 }
 
 void DoorControl::resetCounter(Time now)
@@ -115,7 +121,7 @@ void DoorControl::rebuildWorld(std::optional<std::uint8_t> delta)
 DoorControl::CardResult DoorControl::useCardReader(std::uint16_t parameter,
                                                   std::optional<std::uint16_t> card)
 {
-    const auto index=parameter&0xff;
+    const std::size_t index = parameter & 0xff;
     if (index>=level_.connectionStates.size()) return CardResult::InvalidTarget;
     auto& state=level_.connectionStates[index];
     if (!(state&doors::dos::locked)) return CardResult::AlreadyDisabled;

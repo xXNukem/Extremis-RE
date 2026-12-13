@@ -1,21 +1,29 @@
-#include <chrono>
-#include <cstdint>
-#include <filesystem>
-#include <string>
-#include <utility>
-#include <vector>
+#include "test_check.h"
 #include "extremis/cinematics/level22_communication.h"
 #include "extremis/world/door_control.h"
 #include "app/session/item_session.h"
 #include "extremis/gameplay/player/survival_session.h"
-#include <cmath>
+
+#include <chrono>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
 #include <iostream>
 #include <limits>
-#include <stdexcept>
-using namespace communication;
+#include <string>
+#include <utility>
+#include <vector>
+
 namespace {
+using communication::Input;
+using communication::Phase;
+using communication::Presentation;
+using communication::Resources;
+using communication::doorFade;
+using communication::loadResources;
+using communication::trigger;
 constexpr double pulse=1.0/70,tick=7457.0/1193182;
-void check(bool ok,const char* message) {if(!ok) throw std::runtime_error(message);}
+using extremis_test::check;
 Resources fixture() {
     Resources r;
     for(auto* a:{&r.prompt,&r.first,&r.second}) {
@@ -77,7 +85,8 @@ void timingAndPixels() {
     p.advance(4*tick);check(p.characters()==1,"Page must wait >4 ticks");
     p.advance(tick+1e-9);check(p.characters()==2,"Page character timing");
     check(p.pixels()[19*320+96]==0x8090a0ff && p.pixels()[19*320+100]==255,"Text position / cleared rectangle");
-    auto pixels=p.pixels();auto chars=p.characters();
+    const auto pixels = p.pixels();
+    const auto chars = p.characters();
     p.advance(-1);p.advance(std::numeric_limits<double>::infinity());p.advance(0);
     check(p.characters()==chars && p.pixels()==pixels,"Invalid or paused time advanced presentation");
 }
@@ -132,9 +141,11 @@ void actualDoor(const std::filesystem::path& directory) {
 }
 int main(int argc,char** argv) {
     try {
-        triggerAndCampaign();timingAndPixels();
+        triggerAndCampaign();
+        timingAndPixels();
         auto broken=fixture();broken.sprites.pop_back();
-        try {Presentation p(std::move(broken));throw std::logic_error("Malformed resource accepted");} catch(const std::runtime_error&) {}
+        extremis_test::expectRejection([&] { Presentation invalid(std::move(broken)); },
+                                       "Malformed resource accepted");
         if(argc>1) {actualDoor(argv[1]);full(loadResources(argv[1]));}
         std::cout<<"Communication trigger, YES/NO, seven pages, Escape, repeat, timing and campaign preservation passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

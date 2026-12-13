@@ -2,7 +2,10 @@
 #include "extremis/resources/spr_format.h"
 #include "extremis/ui/utf8_glyph.h"
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <string_view>
 #include <vector>
 
@@ -10,12 +13,10 @@ namespace localization {
 
 // DOS font order shared by the cockpit, communication and boarding screens.
 inline int movieGlyph(unsigned char c) {
-    if(c>='0' && c<='9') return c-'0';
-    if(c>='A' && c<='Z') return c-'A'+10;
-    if(c>='a' && c<='z') return c-'a'+36;
-    constexpr std::string_view punctuation=":-?!',.\x85\x82\x8a\x88\x93\x96\x97";
-    const auto p=punctuation.find(char(c));
-    return p==std::string_view::npos ? -1 : int(p)+62;
+    if (c < 128) return basicGlyph(c);
+    constexpr std::string_view accents = "\x85\x82\x8a\x88\x93\x96\x97";
+    const auto index = accents.find(char(c));
+    return index == accents.npos ? -1 : 69 + int(index);
 }
 
 inline vortex::GlyphImage bitmap(const spr_format::Image& s,bool inverted=false) {
@@ -94,5 +95,25 @@ bool drawIndexed(std::vector<std::uint8_t>& canvas,const std::vector<spr_format:
     return target.draw(movieRun(font,text,map,true,slashes),
         {left-first,top,lineHeight,right-first,bottom,vortex::TextWrap::words},
         {sourceProgress,sourceLength}).fits;
+}
+
+// The radio message reveals its question one character at a time and
+// clamps the native origin. Boarding centers the entire native line, even
+// when it extends past the left edge. Translations always use clamped text.
+inline void drawPromptLabel(std::vector<std::uint8_t>& canvas, const std::vector<spr_format::Image>& font,
+                            std::string_view original, std::string_view translation, int y,
+                            unsigned visible, bool clampNativeLeft)
+{
+    if (canvas.size() != 320 * 200) return;
+    if (translation.empty()) {
+        const auto run = nativeRun(font, original, movieGlyph);
+        vortex::TextLayout box{run.centered(320, clampNativeLeft), y};
+        box.prefix = visible;
+        vortex::TextCanvas<std::uint8_t>{canvas.data(), 320, 200, 320}.draw(run, box);
+        return;
+    }
+    const auto run = movieRun(font, translation, movieGlyph, false);
+    drawIndexed(canvas, font, translation, visible, unsigned(original.size()),
+                run.centered(320), y, 320, y + 11, 11, movieGlyph);
 }
 }

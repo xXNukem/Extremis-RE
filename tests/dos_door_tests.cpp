@@ -1,14 +1,12 @@
-#include <cstdint>
+#include "test_check.h"
 #include "extremis/world/door.h"
 
+#include <cstdint>
+#include <exception>
 #include <iostream>
-#include <stdexcept>
 
 namespace {
-void check(bool value, const char* message)
-{
-    if (!value) throw std::runtime_error(message);
-}
+using extremis_test::check;
 
 void testBoundaries()
 {

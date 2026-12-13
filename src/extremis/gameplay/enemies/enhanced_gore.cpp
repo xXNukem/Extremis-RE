@@ -1,12 +1,24 @@
 #include "extremis/gameplay/enemies/enhanced_gore.h"
-#include "vortex/effects/impact_response.h"
+
+#include <vortex/effects/impact_response.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace enemies::gore {
+namespace {
+std::uint32_t emissionSeed(collision::Point origin, unsigned bank, unsigned tick, std::size_t enemyIndex)
+{
+    return 0x9e3779b9u * std::uint32_t(enemyIndex + 1) ^ 0x85ebca6bu * std::uint32_t(tick + 1) ^
+           (std::uint32_t(std::lround(origin.x)) << 13) ^ std::uint32_t(std::lround(origin.y)) ^
+           std::uint32_t(bank * 97);
+}
+} // namespace
+
 std::optional<vortex::effects::Impact> trace(void* context,
     vortex::effects::Vec3 from, vortex::effects::Vec3 to)
 {
@@ -30,10 +42,7 @@ void emit(vortex::effects::System& system, collision::Point origin,
     // One world-space emission point: the geometric centre of the dying actor.
     // All trajectories originate here, and marks appear ONLY after a collision.
     const double z=std::clamp(elevation+height*.50,14.0,242.0);
-    const std::uint32_t seed=0x9e3779b9u*std::uint32_t(enemyIndex+1) ^
-        0x85ebca6bu*std::uint32_t(tick+1) ^
-        (std::uint32_t(std::lround(origin.x))<<13) ^
-        std::uint32_t(std::lround(origin.y)) ^ std::uint32_t(bank*97);
+    const auto seed = emissionSeed(origin, bank, tick, enemyIndex);
 
     std::array<vortex::effects::Burst,3> jets;
     auto& slime=jets[0];
@@ -67,8 +76,7 @@ void emit(vortex::effects::System& system, collision::Point origin,
                     enemyAngle,1e-5,jets.data(),jets.size());
 }
 
-// Outpost 33-style nonfatal blood spray: one burst per confirmed enemy hit,
-// with directional jets, damage-weighted intensity and genuine impact stains.
+// The impact burst also runs on the hit that starts the death animation.
 void emitHit(vortex::effects::System& system, vortex::effects::Vec3 point,
     double shotAngle, unsigned damage, unsigned healthBefore,
     unsigned maxHealth, unsigned bank, unsigned tick, std::size_t enemyIndex)
@@ -80,11 +88,7 @@ void emitHit(vortex::effects::System& system, vortex::effects::Vec3 point,
     event.maximumHealth=std::max(1u,maxHealth);
     event.impulse=double(damage)*.65;
     event.radiality=.09;event.intensity=damage>=healthBefore?1.40:1.0;
-    event.seed=(0x9e3779b9u*std::uint32_t(enemyIndex+1)) ^
-        (0x85ebca6bu*std::uint32_t(tick+1)) ^
-        (std::uint32_t(std::lround(point.x))<<13) ^
-        std::uint32_t(std::lround(point.y)) ^
-        (std::uint32_t(healthBefore)*41u) ^ std::uint32_t(bank*97);
+    event.seed = emissionSeed({point.x, point.y}, bank, tick, enemyIndex) ^ (std::uint32_t(healthBefore) * 41u);
     vortex::effects::ImpactPreset preset;
     preset.minParticles=22;preset.maxParticles=48;preset.hardCap=56;
     preset.backSprayFraction=.45;preset.originJitter=8;preset.maxProjectedPixels=5;

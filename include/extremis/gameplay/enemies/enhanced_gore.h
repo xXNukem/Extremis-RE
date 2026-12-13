@@ -1,12 +1,15 @@
 #pragma once
 
-#include "extremis/world/player_collision.h"
 #include "extremis/world/door.h"
-#include "vortex/effects/effect_system.h"
+#include "extremis/world/player_collision.h"
+
+#include <vortex/effects/effect_system.h>
 #include <vortex/effects/surface_query.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace enemies::gore {
 

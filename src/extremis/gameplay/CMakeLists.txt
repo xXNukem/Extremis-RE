@@ -1,5 +1,6 @@
 add_library(player_vitals STATIC player/placed_bomb.cpp player/player_vitals.cpp player/self_destruction.cpp)
-target_compile_definitions(player_vitals PRIVATE $<$<CONFIG:Debug>:EXTREMIS_DEBUG_MENU=1>)
+# SelfDestruction declares its diagnostic member conditionally in the public header.
+target_compile_definitions(player_vitals PUBLIC $<$<CONFIG:Debug>:EXTREMIS_DEBUG_MENU=1>)
 target_include_directories(player_vitals PUBLIC "${PROJECT_SOURCE_DIR}/include")
 target_compile_features(player_vitals PUBLIC cxx_std_17)
 target_link_libraries(player_vitals PUBLIC Vortex::Core)
@@ -13,7 +14,6 @@ set_target_properties(player_inventory PROPERTIES CXX_EXTENSIONS NO)
 add_library(survival_session STATIC
     survival_session.cpp
     ../ui/game_messages.cpp)
-target_compile_definitions(survival_session PRIVATE $<$<CONFIG:Debug>:EXTREMIS_DEBUG_MENU=1>)
 target_link_libraries(survival_session PUBLIC Vortex::Core player_inventory game_audio PRIVATE SDL3::SDL3)
 target_compile_features(survival_session PUBLIC cxx_std_17)
 set_target_properties(survival_session PROPERTIES CXX_EXTENSIONS NO)

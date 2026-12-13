@@ -1,24 +1,29 @@
-#include <cstddef>
-#include <algorithm>
-#include <cstdint>
-#include <limits>
-#include <memory>
-#include <utility>
-#include <vector>
 #include "extremis/render/first_person/camera/camera_start.h"
 #include "extremis/render/first_person/presentation/first_person_view.h"
+#include "extremis/render/first_person/scene/ray_queries.h"
+#include "extremis/resources/game_lab.h"
 #include "ray_scene.h"
+#include "../src/platform/sdl/diagnostic_session.h"
 
 #include <SDL3/SDL.h>
 #include <vortex/platform/sdl_presentation.h>
+
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <exception>
 #include <iomanip>
 #include <iostream>
+#include <limits>
+#include <ratio>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 using extremis::render_detail::CameraProjection;
@@ -28,6 +33,7 @@ using extremis::render_detail::columnRay;
 using extremis::render_detail::fov;
 using extremis::render_detail::pi;
 using extremis::render_detail::prepareRayScene;
+using platform::sdl::diagnostics::checkSdl;
 using vortex::PreparedRayScene;
 using vortex::castPreparedSceneRay;
 using Clock = std::chrono::steady_clock;
@@ -62,7 +68,7 @@ void checkRay(StaticRayGrid& grid, const PreparedRayScene& scene, const Camera& 
     }
 }
 
-void checkEdges()
+void checkUnsupportedGeometry()
 {
     const Point origin{0,0};
     const Point nearStart{512,-512}, nearEnd{512,512};
@@ -89,11 +95,11 @@ void checkEdges()
         require(tested == 2 && sameHit(fallback,castPreparedSceneRay(prepared,{1,0})),
                 "Unsupported static geometry must retain the prepared scan");
     }
+}
 
-    game_lab::Level level;
-    auto& sector = level.sectors.emplace_back();
-    sector.vertices = {{512, 512}, {768, 768}, {512, 1024}, {1024, 512},
-                       {1024, 1024}, {1536, 1024}, {512, 0}, {512, 1025}};
+void checkDoorRays(game_lab::Level& level)
+{
+    auto& sector = level.sectors.front();
     sector.walls = {{0, 1, 4, 0}, {1, 0, 5, 0}, {0, 1, 6, 0}, {0, 2, 7, 0},
                     {0, 3, 8, 0}, {4, 5, 0x2001, 0}, {6, 0, 9, 0}, {0, 7, 0x1000, 0}};
     const std::vector<doors::Door> doors{{0, {
@@ -112,8 +118,9 @@ void checkEdges()
         level.connectionStates[0] = static_cast<std::uint16_t>(state);
         for (const auto& camera : cameras) {
             const auto scene = prepareRayScene(level, camera, &doors);
+            const auto backtrack = grid.backtrack(camera);
             for (const auto direction : rays)
-                checkRay(grid, scene, camera, direction, grid.backtrack(camera));
+                checkRay(grid, scene, camera, direction, backtrack);
         }
     }
     const Camera corner{0, 0, 0};
@@ -123,7 +130,11 @@ void checkEdges()
     const auto hit = grid.cast(scene, corner, {1, 1}, grid.backtrack(corner), &cells, &candidates);
     require(cells > 1 && candidates > 0 && candidates <= scene.walls.size() &&
             hit.distance == 512, "Corner must exercise indexed endpoint hit");
+}
 
+void checkTieBreaks(game_lab::Level& level)
+{
+    auto& sector = level.sectors.front();
     // Put coincident surfaces in distinct mask blocks. The second is the first
     // front face in source order, while the third reverses the texture direction.
     sector.walls.assign(130, {4, 4, 0, 0});
@@ -159,7 +170,11 @@ void checkEdges()
     checkRay(chain, chained, chainCamera, {1, 0}, chain.backtrack(chainCamera));
     chained.walls.erase(chained.walls.begin());
     require(castPreparedSceneRay(chained, {1, 0}).type == 2, "Dropping far tie changes winner");
+}
 
+void checkEarlyExit(game_lab::Level& level)
+{
+    auto& sector = level.sectors.front();
     // The long diagonal is encountered by its AABB well before its hit.
     // The nearer wall allows traversal to stop before the distant wall.
     sector.vertices = {{512, 0}, {4096, 1536}, {1024, 0}, {1024, 1500},
@@ -168,19 +183,32 @@ void checkEdges()
     StaticRayGrid longWall(level, true);
     const Camera nearCamera{100, 1000, 0};
     const auto longScene = prepareRayScene(level, nearCamera, nullptr);
-    cells = 0;
-    candidates = 0;
-    const auto near = longWall.cast(longScene, nearCamera, {1, 0}, longWall.backtrack(nearCamera),
+    unsigned cells = 0;
+    std::size_t candidates = 0;
+    const auto nearBacktrack = longWall.backtrack(nearCamera);
+    const auto near = longWall.cast(longScene, nearCamera, {1, 0}, nearBacktrack,
                                     &cells, &candidates);
     require(near.type == 2 && cells < 8 && candidates == 2, "Long diagonal with early exit");
-    checkRay(longWall, longScene, nearCamera, {1, 0}, longWall.backtrack(nearCamera));
+    checkRay(longWall, longScene, nearCamera, {1, 0}, nearBacktrack);
     const Camera missCamera{100, 1600, 0};
     const auto missScene = prepareRayScene(level, missCamera, nullptr);
     cells = 0;
-    const auto miss = longWall.cast(missScene, missCamera, {1, 0}, longWall.backtrack(missCamera),
-                                    &cells);
+    const auto missBacktrack = longWall.backtrack(missCamera);
+    const auto miss = longWall.cast(missScene, missCamera, {1, 0}, missBacktrack, &cells);
     require(!std::isfinite(miss.distance) && cells >= 30, "Miss reaches the far edge of the grid");
-    checkRay(longWall, missScene, missCamera, {1, 0}, longWall.backtrack(missCamera));
+    checkRay(longWall, missScene, missCamera, {1, 0}, missBacktrack);
+}
+
+void checkEdges()
+{
+    checkUnsupportedGeometry();
+    game_lab::Level level;
+    auto& sector = level.sectors.emplace_back();
+    sector.vertices = {{512, 512}, {768, 768}, {512, 1024}, {1024, 512},
+                       {1024, 1024}, {1536, 1024}, {512, 0}, {512, 1025}};
+    checkDoorRays(level);
+    checkTieBreaks(level);
+    checkEarlyExit(level);
 }
 
 void checkFramebuffer()
@@ -203,7 +231,7 @@ void checkFramebuffer()
     sprites.objects.push_back({700, 580, 128, 90, 0});
     for (const auto size : {SDL_Point{320, 240}, SDL_Point{853, 480}}) {
         vortex::presentation::Display display;
-        require(display.openSurface(size.x,size.y,SDL_PIXELFORMAT_RGBA32),SDL_GetError());
+        checkSdl(display.openSurface(size.x, size.y, SDL_PIXELFORMAT_RGBA32));
         auto* surface=display.surface();
         auto* renderer=display.renderer();
         VideoRenderSettings video;
@@ -218,8 +246,8 @@ void checkFramebuffer()
             for (const bool fisheye : {false, true}) {
                 video.preferences.fisheyeEnabled = fisheye;
                 const auto draw = [&](FirstPersonRenderer& view) {
-                    require(view.draw(level, camera, &wall, nullptr, &doors, &planes, &sprites) &&
-                            SDL_RenderPresent(renderer), SDL_GetError());
+                    checkSdl(view.draw(level, camera, &wall, nullptr, &doors, &planes, &sprites) &&
+                             SDL_RenderPresent(renderer));
                 };
                 draw(scan);
                 const auto* pixels = static_cast<const std::uint8_t*>(surface->pixels);
@@ -235,8 +263,9 @@ void checkFramebuffer()
 std::vector<Camera> viewpoints(const game_lab::Level& level)
 {
     std::vector<Camera> result{initialCamera(level)};
-    for (const auto index : {std::size_t{0}, level.sectors.size() / 2, level.sectors.size() - 1}) {
-        const auto& sector = level.sectors[index];
+    const auto& sectors = level.sectors; // initialCamera has already required a valid sector.
+    for (const auto* selected : {&sectors.front(), &sectors[sectors.size() / 2], &sectors.back()}) {
+        const auto& sector = *selected;
         if (sector.vertices.empty()) continue;
         double x = 0, y = 0;
         for (const auto& vertex : sector.vertices) { x += vertex.x; y += vertex.y; }
@@ -249,7 +278,7 @@ std::vector<Camera> viewpoints(const game_lab::Level& level)
 void setPhase(game_lab::Level& level, const std::vector<doors::Door>& doors, unsigned phase)
 {
     for (const auto& door : doors)
-        level.connectionStates[door.stateIndex] = static_cast<std::uint16_t>(phase);
+        level.connectionStates.at(door.stateIndex) = static_cast<std::uint16_t>(phase);
 }
 
 std::size_t checkLevel(game_lab::Level& level)
@@ -314,7 +343,7 @@ void benchmark(game_lab::Level& level, unsigned levelNumber)
 {
     constexpr int width = 1920;
     constexpr int frames = 21;
-    auto doors = doors::closedDoors(level);
+    const auto doors = doors::closedDoors(level);
     std::vector<double> construction;
     for (int trial = 0; trial < frames; ++trial) {
         const auto start = Clock::now();
@@ -322,6 +351,7 @@ void benchmark(game_lab::Level& level, unsigned levelNumber)
         construction.push_back(std::chrono::duration<double, std::milli>(Clock::now() - start).count());
         require(trialGrid.valid(), "Benchmark grid is invalid");
     }
+    const double constructionMs = median(construction);
     StaticRayGrid grid(level, true);
     const auto cameras = viewpoints(level);
     std::vector<WallHit> hits(width);
@@ -353,7 +383,7 @@ void benchmark(game_lab::Level& level, unsigned levelNumber)
             if (frame >= 0) { scan.push_back(before); dda.push_back(after); }
         }
         const auto doorTests = scene.dynamicSurfaces.size() * width;
-        std::cout << levelNumber << ',' << phase << ',' << width << ',' << median(construction)
+        std::cout << levelNumber << ',' << phase << ',' << width << ',' << constructionMs
                   << ',' << grid.bytes() << ',' << double(cells) / width << ','
                   << double(candidates) / width << ',' << scene.walls.size() * width + doorTests
                   << ',' << candidates + doorTests << ',' << scene.walls.size() * width - candidates
@@ -366,7 +396,10 @@ int main(int argc, char* argv[])
 {
     try {
         checkEdges();
-        if (argc == 1) { checkFramebuffer(); return 0; }
+        if (argc == 1) {
+            checkFramebuffer();
+            return 0;
+        }
         require(argc == 3, "Usage: raycast_benchmark GAME.LAB check|measure");
         const std::string mode = argv[2];
         if (mode == "check") {

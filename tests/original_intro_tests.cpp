@@ -1,20 +1,32 @@
+#include "language_fixture.h"
+#include "test_check.h"
+#include "extremis/cinematics/original_intro.h"
+#include "extremis/ui/localization.h"
+
+#include <algorithm>
 #include <cstdint>
+#include <exception>
+#include <iostream>
+#include <limits>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
-#include "extremis/cinematics/original_intro.h"
-#include "extremis/ui/localization.h"
-#include <algorithm>
-#include <cmath>
-#include <iostream>
-#include <limits>
-#include <stdexcept>
 
-using namespace original_intro;
 namespace {
+using original_intro::Bank;
+using original_intro::Cue;
+using original_intro::Presentation;
+using original_intro::Resources;
+using original_intro::Scene;
+using original_intro::Sound;
+using original_intro::Visual;
+using original_intro::loadResources;
+using original_intro::soundFile;
 constexpr double tick=7457.0/1193182.0;
 template<class E> unsigned ix(E e) {return static_cast<unsigned>(e);}
-void check(bool value,const char* message) {if(!value) throw std::runtime_error(message);}
+using extremis_test::check;
 Resources fixture() {
     Resources r;
     for(auto& v:r.visuals) {v.palette.fill(0x8090a0ff);v.palette[0]=255;v.frames.assign(1,std::vector<std::uint8_t>(64000,1));}
@@ -34,7 +46,8 @@ void sequence(Resources r) {
     Presentation p(std::move(r));
     std::vector<Scene> scenes{p.scene()};
     unsigned cabinStarts=0,radarStarts=0,radarPasses=0,touchStarts=0,explosions=0,messageTail=0;
-    unsigned panelRecords=0,transferRecords=0,lastRecord=999;
+    unsigned panelRecords = 0, transferRecords = 0;
+    std::optional<std::pair<Scene, unsigned>> lastRecord;
     for(unsigned i=0;i<20000 && p.scene()!=Scene::AudioWait;++i) {
         for(const auto& c:p.takeCues()) {
             check(c.voice<2 && c.volume<=64,"Invalid voice cue");
@@ -46,8 +59,12 @@ void sequence(Resources r) {
         if(p.scene()==Scene::Radar) radarPasses=std::max(radarPasses,p.moviePass());
         if(p.scene()==Scene::Message && p.frame()==21) messageTail=std::max(messageTail,p.textPosition());
         if(p.scene()==Scene::Panel || p.scene()==Scene::Transfer) {
-            const unsigned key=ix(p.scene())*100+p.record();
-            if(key!=lastRecord) {lastRecord=key;if(p.scene()==Scene::Panel) ++panelRecords;else ++transferRecords;}
+            const auto key = std::make_pair(p.scene(), p.record());
+            if (lastRecord != key) {
+                lastRecord = key;
+                if (p.scene() == Scene::Panel) ++panelRecords;
+                else ++transferRecords;
+            }
         }
         const auto before=p.scene();p.advance(1.0/70);
         if(p.scene()!=before) scenes.push_back(p.scene());
@@ -103,7 +120,8 @@ void escapeBoundaries() {
         q.advance(tick);check(q.scene()==Scene::Done,"Escape not consumed at record boundary");
     }
     Presentation q(fixture());reach(q,Scene::Message);
-    while(q.frame()<21) q.advance(.1);
+    for (unsigned step = 0; step < 100 && q.frame() < 21; ++step) q.advance(.1);
+    check(q.scene() == Scene::Message && q.frame() == 21, "PSEQ6 never reached its text-only tail");
     q.advance(0,true);check(q.scene()==Scene::Message,"Escape interrupted PSEQ6 busy wait");
     q.advance(14*tick);check(q.scene()==Scene::Message,"PSEQ6 >=15 wait too short");
     q.advance(tick);check(q.scene()==Scene::Done,"PSEQ6 wait Escape lost");
@@ -158,28 +176,35 @@ void invalidResources() {
         case 6:r.text[0].push_back('x');break;
         case 7:r.text[0][0]=0;break;
         }
-        bool rejected=false;try {Presentation p(std::move(r));} catch(const std::exception&) {rejected=true;}
-        check(rejected,"Invalid resource accepted");
+        extremis_test::expectRejection<std::exception>([&] { Presentation invalid(std::move(r)); },
+                                                       "Invalid resource accepted");
     }
 }
 void localizedRadar() {
     localization::Language language=localization::Language::English;
-    localization::bind(&language);
+    const localization::ScopedLanguage languageScope(language);
     Presentation english(fixture());reach(english,Scene::Radar);
     english.advance(9*tick);
     const auto source=english.indices();
     const auto position=english.textPosition(),frame=english.frame();
-    language=localization::Language::Spanish;
+    extremis_test::selectLanguage(language, localization::Language::Spanish);
     Presentation spanish(fixture());reach(spanish,Scene::Radar);
     spanish.advance(9*tick);
     check(spanish.frame()==frame && spanish.textPosition()==position,"Intro localization changed source clock");
     check(spanish.indices()!=source,"Spanish radar text was not rendered");
-    localization::bind(nullptr);
 }
 }
 int main(int argc,char** argv) {
     try {
-        sequence(fixture());textAndTiming();escapeBoundaries();graphics();invalidResources();localizedRadar();
+        check(std::string(soundFile(Sound::None)).empty(), "Stop cue must have no file");
+        extremis_test::expectRejection<std::out_of_range>([&] { soundFile(Sound::Count); },
+                                       "Sound count is not a file index");
+        sequence(fixture());
+        textAndTiming();
+        escapeBoundaries();
+        graphics();
+        invalidResources();
+        localizedRadar();
         if(argc==2) sequence(loadResources(argv[1]));
         std::cout<<"Original intro sequence/text/input/graphics tests passed"<<(argc==2?" (including local original resources)":"")<<"\n";
         return 0;

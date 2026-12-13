@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <optional>
 #include <string>
 #include <string_view>
 namespace localization {
@@ -190,13 +191,50 @@ inline std::string_view cinematicById(std::string_view id,Language language) {
     if(id=="comm.no") return language==Language::Spanish?"NO":"NON";
     return {};
 }
+// Borrow the application's language setting so changes take effect immediately.
+// Restore the previous binding before destroying the setting.
 inline const Language* activeLanguage=nullptr;
 inline void bind(const Language* language) { activeLanguage=language; }
 inline Language current() { return activeLanguage?*activeLanguage:Language::English; }
+
+class ScopedLanguage {
+public:
+    explicit ScopedLanguage(const Language& language) noexcept : previous_(activeLanguage)
+    {
+        bind(&language);
+    }
+    ScopedLanguage(const Language&&) = delete;
+    ScopedLanguage(const ScopedLanguage&) = delete;
+    ScopedLanguage& operator=(const ScopedLanguage&) = delete;
+    ~ScopedLanguage() { bind(previous_); }
+
+private:
+    const Language* previous_;
+};
+
 inline constexpr std::string_view byId(std::string_view id,Language language) {
     for (const auto& e:entries) if(e.id==id) return language==Language::Spanish?e.es:language==Language::French?e.fr:e.en;
     return {};
 }
+namespace detail {
+// The first placeholder captures a single run. Any further braces in the
+// template are part of the literal suffix, matching the existing catalogue.
+inline std::optional<std::string_view> fieldValue(std::string_view pattern, std::string_view source)
+{
+    const auto start = pattern.find('{');
+    if (start == pattern.npos) return {};
+    const auto end = pattern.find('}', start);
+    if (end == pattern.npos) return {};
+    const auto prefix = pattern.substr(0, start);
+    const auto suffix = pattern.substr(end + 1);
+    if (source.size() < prefix.size() + suffix.size() ||
+        source.substr(0, prefix.size()) != prefix ||
+        source.substr(source.size() - suffix.size()) != suffix)
+        return {};
+    return source.substr(prefix.size(), source.size() - prefix.size() - suffix.size());
+}
+} // namespace detail
+
 inline std::string translate(std::string_view source,Language language=current()) {
     if(language==Language::English) return std::string(source);
     if(source.rfind("ATTENTION:\r\n",0)==0) {
@@ -207,22 +245,19 @@ inline std::string translate(std::string_view source,Language language=current()
                 : "ATTENTION :\r\nEXPLOSION DANS "+std::string(time)+" !";
         }
     }
-    auto trimmed=source;
-    while(!trimmed.empty() && trimmed.back()==' ') trimmed.remove_suffix(1);
-    for(const auto& e:entries) {
-        if(e.en==source || e.en==trimmed) return std::string(language==Language::Spanish?e.es:e.fr);
-        const auto mark=e.en.find('{');
-        if(mark==std::string_view::npos) continue;
-        const auto end=e.en.find('}',mark);
-        if(end==std::string_view::npos) continue;
-        const auto before=e.en.substr(0,mark),after=e.en.substr(end+1);
-        if(source.size()<before.size()+after.size() || source.substr(0,before.size())!=before ||
-           source.substr(source.size()-after.size())!=after) continue;
-        const auto value=source.substr(before.size(),source.size()-before.size()-after.size());
-        std::string output(language==Language::Spanish?e.es:e.fr);
-        const auto start=output.find('{'),finish=output.find('}',start);
-        if(start!=std::string::npos && finish!=std::string::npos)
-            output.replace(start,finish-start+1,value);
+    auto trimmed = source;
+    while (!trimmed.empty() && trimmed.back() == ' ') trimmed.remove_suffix(1);
+    for (const auto& entry : entries) {
+        const auto translated = language == Language::Spanish ? entry.es : entry.fr;
+        if (entry.en == source || entry.en == trimmed) return std::string(translated);
+        const auto value = detail::fieldValue(entry.en, source);
+        if (!value) continue;
+
+        std::string output(translated);
+        const auto start = output.find('{');
+        const auto finish = output.find('}', start);
+        if (start != output.npos && finish != output.npos)
+            output.replace(start, finish - start + 1, *value);
         return output;
     }
     return std::string(source);

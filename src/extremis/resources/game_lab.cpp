@@ -1,23 +1,30 @@
+#include "extremis/resources/game_lab.h"
+
+#include "resource_io.h"
+
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <optional>
-#include <vector>
-#include "extremis/resources/game_lab.h"
-
-#include <algorithm>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace game_lab {
 namespace {
 
+using Bytes = std::vector<std::uint8_t>;
+constexpr std::size_t sectorCountOffset = 0x12;
+constexpr std::size_t levelHeaderSize = sectorCountOffset + 2;
+constexpr std::size_t sectorEntrySize = 6;
+
 class Reader {
 public:
-    Reader(const std::vector<std::uint8_t>& bytes, std::size_t begin,
+    Reader(const Bytes& bytes, std::size_t begin,
            std::size_t end, std::string context)
         : bytes_(bytes), position_(begin), end_(end), context_(std::move(context))
     {
@@ -49,21 +56,40 @@ public:
         return low | (std::uint32_t(u16()) << 16);
     }
 
+    // Check the whole fixed-width table before allocating or decoding records.
+    std::uint16_t recordCount(std::size_t stride)
+    {
+        const auto count = u16();
+        require(std::size_t(count) * stride);
+        return count;
+    }
+
+    std::vector<std::uint16_t> countedWords()
+    {
+        const auto count = recordCount(2);
+        std::vector<std::uint16_t> words;
+        words.reserve(count);
+        for (unsigned i = 0; i < count; ++i) words.push_back(u16());
+        return words;
+    }
+
     std::size_t position() const { return position_; }
+    std::size_t end() const { return end_; }
+    const std::string& context() const { return context_; }
 
 private:
-    const std::vector<std::uint8_t>& bytes_;
+    const Bytes& bytes_;
     std::size_t position_, end_;
     std::string context_;
 };
 
-std::vector<std::uint16_t> readConnectionStates(const std::vector<std::uint8_t>& bytes,
+std::vector<std::uint16_t> readConnectionStates(const Bytes& bytes,
                                               std::size_t begin, std::size_t end)
 {
     Reader header(bytes, begin + 0x0a, end, "Connection state offset");
     const auto offset = header.u16();
     if (offset == 0) return {}; // Absent in older synthetic fixtures; infer no doors.
-    if (offset < 0x14 || offset > end - begin) {
+    if (offset < levelHeaderSize || offset > end - begin) {
         throw std::runtime_error("Invalid connection state table offset");
     }
     const auto nextOffset = header.u16(); // Following section at header +0x0c.
@@ -72,18 +98,10 @@ std::vector<std::uint16_t> readConnectionStates(const std::vector<std::uint8_t>&
     }
     Reader table(bytes, begin + offset, nextOffset ? begin + nextOffset : end,
                  "Connection states");
-    const auto count = table.u16();
-    table.require(std::size_t(count) * 2);
-    std::vector<std::uint16_t> states;
-    for (unsigned i = 0; i < count; ++i) states.push_back(table.u16());
-    return states;
+    return table.countedWords();
 }
 
-} // namespace
-
-Level1 loadLevel1(const std::filesystem::path& path) { return loadLevel(path,0); }
-
-static std::vector<std::uint8_t> readLab(const std::filesystem::path& path)
+Bytes readLab(const std::filesystem::path& path)
 {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file) {
@@ -94,26 +112,123 @@ static std::vector<std::uint8_t> readLab(const std::filesystem::path& path)
                         std::numeric_limits<std::uint32_t>::max()) {
         throw std::runtime_error("Invalid GAME.LAB file size");
     }
-    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
-    file.seekg(0);
-    if (!file.read(reinterpret_cast<char*>(bytes.data()),
-                   static_cast<std::streamsize>(bytes.size()))) {
-        throw std::runtime_error("Cannot read GAME.LAB");
-    }
-
-    return bytes;
+    return extremis::resources::readContents(file, static_cast<std::size_t>(size), path,
+                                               "Cannot read GAME.LAB");
 }
 
-static std::size_t readSectors(const std::vector<std::uint8_t>& bytes,
-                               std::size_t begin, std::size_t end, Level& level)
+// Offsets are relative to the table base. Bound the record by the next
+// distinct offset without changing the order of the original indices.
+std::size_t recordEnd(const std::vector<std::size_t>& sortedOffsets, std::size_t offset,
+                      std::size_t base, std::size_t end)
 {
-    const auto zoneIndex = level.zoneIndex;
-    Reader table(bytes, begin + 0x12, end, "Level 1 sector table");
-    const auto sectorCount = table.u16();
-    table.require(std::size_t(sectorCount) * 6);
-    const std::size_t tableEnd = 0x14 + std::size_t(sectorCount) * 6;
+    const auto next = std::upper_bound(sortedOffsets.begin(), sortedOffsets.end(), offset);
+    return next == sortedOffsets.end() ? end : base + *next;
+}
+
+void readSectorGeometry(Reader& reader, Sector& sector, std::size_t sectorCount)
+{
+    const auto neighborCount = reader.recordCount(2);
+    sector.neighbors.reserve(neighborCount);
+    for (unsigned n = 0; n < neighborCount; ++n) {
+        const auto neighbor = reader.u16();
+        if (neighbor >= sectorCount) {
+            throw std::runtime_error(reader.context() + ": invalid neighbor index");
+        }
+        sector.neighbors.push_back(neighbor);
+    }
+    const auto vertexCount = reader.recordCount(4);
+    sector.vertices.reserve(vertexCount);
+    for (unsigned n = 0; n < vertexCount; ++n) {
+        sector.vertices.push_back({reader.u16(), reader.u16()});
+    }
+    const auto wallCount = reader.recordCount(8);
+    sector.walls.reserve(wallCount);
+    for (unsigned n = 0; n < wallCount; ++n) {
+        Wall wall{reader.u16(), reader.u16(), reader.u16(), reader.u16()};
+        if (!wall.verticesInRange(vertexCount)) {
+            throw std::runtime_error(reader.context() + ": invalid wall vertex index");
+        }
+        sector.walls.push_back(wall);
+    }
+    const auto entityCount = reader.recordCount(8);
+    sector.entitiesA.reserve(entityCount);
+    for (unsigned n = 0; n < entityCount; ++n) {
+        EntityA entity{reader.u16(), reader.u16(), reader.u16(), reader.u16()};
+        if (entity.vertex >= vertexCount) {
+            throw std::runtime_error(reader.context() + ": invalid entity vertex index");
+        }
+        sector.entitiesA.push_back(entity);
+    }
+}
+
+void readPolygons(const Bytes& bytes, Reader& reader, Level& level, std::size_t sectorIndex)
+{
+    auto& sector = level.sectors[sectorIndex];
+    const auto& context = reader.context();
+    const auto polygonBase = reader.position();
+    const auto polygonCount = reader.recordCount(2);
+    const auto polygonTableSize = 2 + std::size_t(polygonCount) * 2;
+    std::vector<std::size_t> offsets;
+    offsets.reserve(polygonCount);
+    for (unsigned n = 0; n < polygonCount; ++n) {
+        const auto offset = reader.u16();
+        if (offset < polygonTableSize || offset >= reader.end() - polygonBase) {
+            throw std::runtime_error(context + ": invalid polygon offset at index " +
+                                     std::to_string(n));
+        }
+        offsets.push_back(offset);
+    }
+    auto sortedOffsets = offsets;
+    std::sort(sortedOffsets.begin(), sortedOffsets.end());
+    // Original level 3 sector 18 aliases polygon indices 2/3 (LAB 0x5420).
+    // EXE 0xf502..0xf50f indexes offsets directly: preserve both indices.
+    sector.polygons.reserve(polygonCount);
+    for (std::size_t n = 0; n < offsets.size(); ++n) {
+        const auto polygonEnd = recordEnd(sortedOffsets, offsets[n], polygonBase, reader.end());
+        Reader polygonReader(bytes, polygonBase + offsets[n], polygonEnd,
+                             context + " polygon " + std::to_string(n));
+        Polygon polygon{};
+        const auto count = polygonReader.u16();
+        polygonReader.require(std::size_t(count) * 2 + 4);
+        polygon.vertices.reserve(count);
+        for (unsigned v = 0; v < count; ++v) {
+            const auto index = polygonReader.u16();
+            if (index >= sector.vertices.size()) {
+                // Shipped LAB 0x3be74: level 28, sector 14, polygon 3 has
+                // [0,1,2,19] despite having only 17 vertices. Keep the table
+                // index and connections, without inventing a fourth vertex.
+                const bool originalException = level.zoneIndex == 27 && sectorIndex == 14 && n == 3 &&
+                    sector.vertices.size() == 17 && count == 4 && v == 3 && index == 19 &&
+                    polygon.vertices == std::vector<std::uint16_t>{0, 1, 2};
+                if (!originalException) throw std::runtime_error(polygonReader.context() + ": invalid vertex index");
+                polygon.vertices.clear();
+                break;
+            }
+            polygon.vertices.push_back(index);
+        }
+        polygon.extra = polygonReader.u16();
+        const auto connectionCount = polygonReader.recordCount(6);
+        polygon.connections.reserve(connectionCount);
+        for (unsigned c = 0; c < connectionCount; ++c) {
+            PolygonConnection connection{polygonReader.u16(), polygonReader.u16(),
+                                         polygonReader.u16()};
+            if (connection.polygon >= polygonCount) {
+                throw std::runtime_error(polygonReader.context() + ": invalid destination polygon");
+            }
+            polygon.connections.push_back(connection);
+        }
+        sector.polygons.push_back(std::move(polygon));
+    }
+}
+
+std::size_t readSectors(const Bytes& bytes, std::size_t begin, std::size_t end, Level& level)
+{
+    Reader table(bytes, begin + sectorCountOffset, end, "Level 1 sector table");
+    const auto sectorCount = table.recordCount(sectorEntrySize);
+    const std::size_t tableEnd = levelHeaderSize + std::size_t(sectorCount) * sectorEntrySize;
     level.sectors.resize(sectorCount);
     std::vector<std::size_t> sectorOffsets;
+    sectorOffsets.reserve(sectorCount);
     for (auto& sector : level.sectors) {
         sector.localOffset = table.u16();
         sector.gx = table.u16();
@@ -130,246 +245,204 @@ static std::size_t readSectors(const std::vector<std::uint8_t>& bytes,
 
     for (std::size_t i = 0; i < level.sectors.size(); ++i) {
         auto& sector = level.sectors[i];
-        const auto next = std::upper_bound(sectorOffsets.begin(), sectorOffsets.end(),
-                                           sector.localOffset);
-        const auto sectorEnd = next == sectorOffsets.end() ? end : begin + *next;
-        const auto context = "Level " + std::to_string(zoneIndex+1) + " sector " + std::to_string(i);
-        Reader reader(bytes, begin + sector.localOffset, sectorEnd, context);
-        const auto neighborCount = reader.u16();
-        reader.require(std::size_t(neighborCount) * 2);
-        for (unsigned n = 0; n < neighborCount; ++n) {
-            const auto neighbor = reader.u16();
-            if (neighbor >= sectorCount) {
-                throw std::runtime_error(context + ": invalid neighbor index");
-            }
-            sector.neighbors.push_back(neighbor);
-        }
-        const auto vertexCount = reader.u16();
-        reader.require(std::size_t(vertexCount) * 4);
-        for (unsigned n = 0; n < vertexCount; ++n) {
-            sector.vertices.push_back({reader.u16(), reader.u16()});
-        }
-        const auto wallCount = reader.u16();
-        reader.require(std::size_t(wallCount) * 8);
-        for (unsigned n = 0; n < wallCount; ++n) {
-            Wall wall{reader.u16(), reader.u16(), reader.u16(), reader.u16()};
-            if (wall.vertexA >= vertexCount || wall.vertexB >= vertexCount) {
-                throw std::runtime_error(context + ": invalid wall vertex index");
-            }
-            sector.walls.push_back(wall);
-        }
-        const auto entityCount = reader.u16();
-        reader.require(std::size_t(entityCount) * 8);
-        for (unsigned n = 0; n < entityCount; ++n) {
-            EntityA entity{reader.u16(), reader.u16(), reader.u16(), reader.u16()};
-            if (entity.vertex >= vertexCount) {
-                throw std::runtime_error(context + ": invalid entity vertex index");
-            }
-            sector.entitiesA.push_back(entity);
-        }
-        const auto polygonBase = reader.position();
-        const auto polygonCount = reader.u16();
-        reader.require(std::size_t(polygonCount) * 2);
-        const auto polygonTableSize = 2 + std::size_t(polygonCount) * 2;
-        std::vector<std::size_t> offsets;
-        for (unsigned n = 0; n < polygonCount; ++n) {
-            const auto offset = reader.u16();
-            if (offset < polygonTableSize || offset >= sectorEnd - polygonBase) {
-                throw std::runtime_error(context + ": invalid polygon offset at index " +
-                                         std::to_string(n));
-            }
-            offsets.push_back(offset);
-        }
-        auto sortedOffsets = offsets;
-        std::sort(sortedOffsets.begin(), sortedOffsets.end());
-        // Original level 3 sector 18 aliases polygon indices 2/3 (LAB 0x5420).
-        // EXE 0xf502..0xf50f indexes offsets directly: preserve both indices.
-        // upper_bound below still bounds each record by the next distinct offset.
-        for (std::size_t n = 0; n < offsets.size(); ++n) {
-            const auto nextPolygon = std::upper_bound(sortedOffsets.begin(),
-                                                      sortedOffsets.end(), offsets[n]);
-            const auto polygonEnd = nextPolygon == sortedOffsets.end()
-                ? sectorEnd : polygonBase + *nextPolygon;
-            const auto polygonContext = context + " polygon " + std::to_string(n);
-            Reader polygonReader(bytes, polygonBase + offsets[n], polygonEnd,
-                                 polygonContext);
-            Polygon polygon{};
-            const auto count = polygonReader.u16();
-            polygonReader.require(std::size_t(count) * 2 + 4);
-            bool invalidOriginalPolygon=false;
-            for (unsigned v = 0; v < count; ++v) {
-                const auto index = polygonReader.u16();
-                if (index >= vertexCount) {
-                    // Shipped LAB 0x3be74: level 28, sector 14, polygon 3
-                    // is [0,1,2,19] although the sector has only 17 vertices.
-                    // Keep its table index/connections, but do not fabricate geometry.
-                    if (zoneIndex==27 && i==14 && n==3 && vertexCount==17 &&
-                        count==4 && v==3 && index==19 &&
-                        polygon.vertices==std::vector<std::uint16_t>{0,1,2}) invalidOriginalPolygon=true;
-                    else throw std::runtime_error(polygonContext + ": invalid vertex index");
-                }
-                polygon.vertices.push_back(index);
-            }
-            if (invalidOriginalPolygon) polygon.vertices.clear();
-            polygon.extra = polygonReader.u16();
-            const auto connectionCount = polygonReader.u16();
-            polygonReader.require(std::size_t(connectionCount) * 6);
-            for (unsigned c = 0; c < connectionCount; ++c) {
-                PolygonConnection connection{polygonReader.u16(), polygonReader.u16(),
-                                             polygonReader.u16()};
-                if (connection.polygon >= polygonCount) {
-                    throw std::runtime_error(polygonContext + ": invalid destination polygon");
-                }
-                polygon.connections.push_back(connection);
-            }
-            sector.polygons.push_back(std::move(polygon));
-        }
+        const auto sectorEnd = recordEnd(sectorOffsets, sector.localOffset, begin, end);
+        Reader reader(bytes, begin + sector.localOffset, sectorEnd,
+                      "Level " + std::to_string(level.zoneIndex + 1) + " sector " + std::to_string(i));
+        readSectorGeometry(reader, sector, sectorCount);
+        readPolygons(bytes, reader, level, i);
     }
     return tableEnd;
 }
 
-static Level1 decodeLevel(const std::vector<std::uint8_t>& bytes, unsigned zoneIndex, bool banksOnly = false)
+Header readDirectory(const Bytes& bytes)
 {
-    Level1 result{};
+    Header result{};
     Reader header(bytes, 0, bytes.size(), "Header");
-    result.header.levelCount = header.u16();
-    if (result.header.levelCount != 30) {
+    result.levelCount = header.u16();
+    if (result.levelCount != 30) {
         throw std::runtime_error("GAME.LAB must contain 30 levels");
     }
-    const std::size_t offsetCount = std::size_t(result.header.levelCount) + 1;
+    const std::size_t offsetCount = std::size_t(result.levelCount) + 1;
     header.require(offsetCount * 4);
     const std::size_t headerEnd = 2 + offsetCount * 4;
+    result.offsets.reserve(offsetCount);
     for (std::size_t i = 0; i < offsetCount; ++i) {
         const auto offset = header.u32();
         if (offset < headerEnd || offset > bytes.size() ||
-            (i > 0 && offset <= result.header.offsets.back())) {
+            (i > 0 && offset <= result.offsets.back())) {
             throw std::runtime_error("Invalid level offset at index " + std::to_string(i));
         }
-        result.header.offsets.push_back(offset);
+        result.offsets.push_back(offset);
     }
+    return result;
+}
 
-    if (zoneIndex>=result.header.levelCount) throw std::runtime_error("Invalid level index");
-    const std::size_t begin = result.header.offsets[zoneIndex];
-    const std::size_t end = result.header.offsets[zoneIndex+1];
-    Reader banks(bytes, begin, end, "Level 1 banks");
-    auto& level = result.level;
+Level readBanks(const Bytes& bytes, const Header& header, unsigned zoneIndex)
+{
+    if (zoneIndex >= header.levelCount) throw std::runtime_error("Invalid level index");
+    Reader banks(bytes, header.offsets[zoneIndex], header.offsets[zoneIndex + 1], "Level 1 banks");
+    Level level{};
     level.palBank = banks.u16();
     level.dalleBank = banks.u16();
     level.objetBank = banks.u16();
     level.monsBank = banks.u16();
     level.zoneIndex = zoneIndex;
-    if (banksOnly) return result;
-    if (end - begin < 0x14) {
-        throw std::runtime_error("Truncated level 1 header");
-    }
-    // EXTREMIS.EXE new-game template, file 0x1d8a0; loaded at 0x1de72.
-    level.zoneIndex=zoneIndex;
-    if (zoneIndex==0) level.playerStart = PlayerStart{0,300,320,180};
-    level.connectionStates = readConnectionStates(bytes, begin, end);
-    Reader codeHeader(bytes,begin+0x0e,end,"Zone access code offset");
-    const auto codeOffset=codeHeader.u16();
-    if (codeOffset) {
-        if (codeOffset<0x14 || codeOffset>end-begin-2)
-            throw std::runtime_error("Invalid zone access code offset");
-        Reader code(bytes,begin+codeOffset,end,"Zone access code");
-        level.accessCode=code.u16();
-        const auto count=code.u16();
-        code.require(std::size_t(count)*2);
-        for (unsigned i=0;i<count;++i) level.codeTargets.push_back(code.u16());
-    }
-    const auto tableEnd = readSectors(bytes, begin, end, level);
-    const auto generatorOffset = codeHeader.u16();
-    if (generatorOffset) {
-        std::size_t firstSector = end - begin;
-        for (const auto& sector : level.sectors)
-            firstSector = std::min<std::size_t>(firstSector, sector.localOffset);
-        if (generatorOffset < tableEnd || generatorOffset >= firstSector)
-            throw std::runtime_error("Invalid generator table offset");
-        Reader generators(bytes, begin + generatorOffset, begin + firstSector, "Generator table");
-        const auto count = generators.u16();
-        if (count) {
-            level.generatorHealth = generators.u16();
-            generators.require(2u * count);
-            for (unsigned i = 0; i < count; ++i) {
-                const auto sector = generators.u16();
-                if (sector >= level.sectors.size()) throw std::runtime_error("Invalid generator sector");
-                level.generatorSectors.push_back(sector);
-            }
+    return level;
+}
+
+void readAccessCode(const Bytes& bytes, std::size_t begin, std::size_t end,
+                    std::size_t offset, Level& level)
+{
+    if (!offset) return;
+    if (offset < levelHeaderSize || offset > end - begin - 2)
+        throw std::runtime_error("Invalid zone access code offset");
+    Reader code(bytes, begin + offset, end, "Zone access code");
+    level.accessCode = code.u16();
+    level.codeTargets = code.countedWords();
+}
+
+void readGenerators(const Bytes& bytes, std::size_t begin, std::size_t end,
+                    std::size_t tableEnd, std::size_t generatorOffset, Level& level)
+{
+    if (!generatorOffset) return;
+    std::size_t firstSector = end - begin;
+    for (const auto& sector : level.sectors)
+        firstSector = std::min<std::size_t>(firstSector, sector.localOffset);
+    if (generatorOffset < tableEnd || generatorOffset >= firstSector)
+        throw std::runtime_error("Invalid generator table offset");
+    Reader generators(bytes, begin + generatorOffset, begin + firstSector, "Generator table");
+    const auto count = generators.u16();
+    if (count) {
+        level.generatorHealth = generators.u16();
+        generators.require(2u * count);
+        level.generatorSectors.reserve(count);
+        for (unsigned i = 0; i < count; ++i) {
+            const auto sector = generators.u16();
+            if (sector >= level.sectors.size()) throw std::runtime_error("Invalid generator sector");
+            level.generatorSectors.push_back(sector);
         }
     }
+}
 
+void readTrailingOrigins(const Bytes& bytes, const Header& header, std::size_t tableEnd, Level& level)
+{
+    const auto begin = header.offsets[level.zoneIndex];
+    const auto end = header.offsets[level.zoneIndex + 1];
     // The DOS bomb retains the source sector number after travel. Keep only
     // the pseudo-origin words reachable from a valid sector in this LAB.
     std::size_t maxSectors = level.sectors.size();
-    for (unsigned zone = 0; zone < result.header.levelCount; ++zone) {
-        const auto start = result.header.offsets[zone];
-        const auto stop = result.header.offsets[zone + 1];
-        if (stop - start >= 0x14) {
-            const auto n = bytes[start+0x12] | (unsigned(bytes[start+0x13]) << 8);
-            maxSectors = std::max<std::size_t>(maxSectors,n);
+    for (unsigned zone = 0; zone < header.levelCount; ++zone) {
+        const auto start = header.offsets[zone];
+        const auto stop = header.offsets[zone + 1];
+        if (stop - start >= levelHeaderSize) {
+            const auto n = extremis::resources::littleEndian<2>(bytes, start + sectorCountOffset,
+                                                                  "Truncated sector count");
+            maxSectors = std::max<std::size_t>(maxSectors, n);
         }
     }
     Reader trailing(bytes, begin + tableEnd, end, "Cross-level bomb coordinates");
-    for (auto i = level.sectors.size(); i < maxSectors && end - trailing.position() >= 6; ++i) {
+    for (auto i = level.sectors.size(); i < maxSectors && end - trailing.position() >= sectorEntrySize; ++i) {
         trailing.u16();
-        level.trailingOrigins.push_back({trailing.u16(),trailing.u16()});
+        level.trailingOrigins.push_back({trailing.u16(), trailing.u16()});
     }
-    Reader routeHeader(bytes, begin + 8, end, "Sector route offsets");
-    const auto routeOffset = routeHeader.u16();
-    const auto routeEnd = routeHeader.u16();
-    if (routeOffset) {
-        if (routeOffset < tableEnd || routeEnd <= routeOffset || routeEnd > end-begin)
-            throw std::runtime_error("Invalid sector route table bounds");
-        Reader offsets(bytes, begin+routeOffset, begin+routeEnd, "Sector routes");
-        offsets.require(level.sectors.size()*2);
-        for (auto& sector : level.sectors) {
-            const auto offset = offsets.u16();
-            if (offset < level.sectors.size()*2 || offset >= routeEnd-routeOffset)
-                throw std::runtime_error("Invalid sector route offset");
-            Reader links(bytes, begin+routeOffset+offset, begin+routeEnd, "Sector route links");
-            const auto count = links.u16(); links.require(std::size_t(count)*6);
-            for (unsigned i=0;i<count;++i) {
-                SectorRoute route{links.u16(),links.u16(),links.u16()};
-                if (route.sector >= level.sectors.size()) throw std::runtime_error("Invalid sector route target");
-                sector.routes.push_back(route);
-            }
-        }
-    }
-    Reader enemyHeader(bytes, begin + 0x0c, end, "Enemy table offset");
-    const auto enemyOffset = enemyHeader.u16();
-    const auto enemyEnd = enemyHeader.u16();
-    if (enemyOffset) {
-        if (enemyOffset < tableEnd || enemyEnd <= enemyOffset || enemyEnd > end - begin)
-            throw std::runtime_error("Invalid enemy table bounds");
-        Reader enemies(bytes, begin + enemyOffset, begin + enemyEnd, "Enemies");
-        const auto count = enemies.u16();
-        enemies.require(std::size_t(count) * 28);
-        for (unsigned i = 0; i < count; ++i) {
-            EnemyRecord record{enemies.u16(), enemies.u16(), enemies.u16(), enemies.u16(),
-                enemies.u16(), enemies.u16(), enemies.u16(), enemies.u16(),
-                enemies.u16(), enemies.u16(), enemies.u16(), enemies.u16(),
-                enemies.u16(), enemies.u16()};
-            if (record.sector >= level.sectors.size())
-                throw std::runtime_error("Invalid enemy sector");
-            level.enemies.push_back(record);
-        }
-    }
-    return result;
 }
+
+struct TableRange {
+    std::size_t begin, end;
+};
+
+// For routes and enemies, the next header word is the exclusive end
+// of the table. Both offsets are relative to the start of the level.
+std::optional<TableRange> readTableRange(Reader header, std::size_t levelStart,
+                                         std::size_t directoryEnd, const char* error)
+{
+    const auto offset = header.u16();
+    const auto limit = header.u16();
+    if (offset == 0) return {};
+    if (offset < directoryEnd || limit <= offset || limit > header.end() - levelStart)
+        throw std::runtime_error(error);
+    return TableRange{levelStart + offset, levelStart + limit};
+}
+
+void readRoutes(const Bytes& bytes, std::size_t begin, std::size_t end,
+                std::size_t tableEnd, Level& level)
+{
+    const auto table = readTableRange({bytes, begin + 0x08, end, "Sector route offsets"},
+                                      begin, tableEnd, "Invalid sector route table bounds");
+    if (!table) return;
+    Reader offsets(bytes, table->begin, table->end, "Sector routes");
+    const auto directorySize = level.sectors.size() * 2;
+    offsets.require(directorySize);
+    for (auto& sector : level.sectors) {
+        const auto offset = offsets.u16();
+        if (offset < directorySize || offset >= table->end - table->begin)
+            throw std::runtime_error("Invalid sector route offset");
+        Reader links(bytes, table->begin + offset, table->end, "Sector route links");
+        const auto count = links.recordCount(6);
+        sector.routes.reserve(count);
+        for (unsigned i = 0; i < count; ++i) {
+            SectorRoute route{links.u16(), links.u16(), links.u16()};
+            if (route.sector >= level.sectors.size()) throw std::runtime_error("Invalid sector route target");
+            sector.routes.push_back(route);
+        }
+    }
+}
+
+void readEnemies(const Bytes& bytes, std::size_t begin, std::size_t end,
+                 std::size_t tableEnd, Level& level)
+{
+    const auto table = readTableRange({bytes, begin + 0x0c, end, "Enemy table offset"},
+                                      begin, tableEnd, "Invalid enemy table bounds");
+    if (!table) return;
+    Reader enemies(bytes, table->begin, table->end, "Enemies");
+    const auto count = enemies.recordCount(28);
+    level.enemies.reserve(count);
+    for (unsigned i = 0; i < count; ++i) {
+        EnemyRecord record{enemies.u16(), enemies.u16(), enemies.u16(), enemies.u16(),
+            enemies.u16(), enemies.u16(), enemies.u16(), enemies.u16(),
+            enemies.u16(), enemies.u16(), enemies.u16(), enemies.u16(),
+            enemies.u16(), enemies.u16()};
+        if (record.sector >= level.sectors.size())
+            throw std::runtime_error("Invalid enemy sector");
+        level.enemies.push_back(record);
+    }
+}
+} // namespace
+
+Level1 loadLevel1(const std::filesystem::path& path) { return loadLevel(path, 0); }
 
 Level1 loadLevel(const std::filesystem::path& path, unsigned zoneIndex)
 {
-    return decodeLevel(readLab(path), zoneIndex);
+    const auto bytes = readLab(path);
+    Level1 result{};
+    result.header = readDirectory(bytes);
+    auto& level = result.level;
+    level = readBanks(bytes, result.header, zoneIndex);
+    const std::size_t begin = result.header.offsets[zoneIndex];
+    const std::size_t end = result.header.offsets[zoneIndex + 1];
+    if (end - begin < levelHeaderSize) throw std::runtime_error("Truncated level 1 header");
+
+    // EXTREMIS.EXE new-game template, file 0x1d8a0, loaded at 0x1de72.
+    if (zoneIndex == 0) level.playerStart = PlayerStart{0, 300, 320, 180};
+    level.connectionStates = readConnectionStates(bytes, begin, end);
+    Reader offsets(bytes, begin + 0x0e, end, "Zone access code offset");
+    readAccessCode(bytes, begin, end, offsets.u16(), level);
+    const auto tableEnd = readSectors(bytes, begin, end, level);
+    readGenerators(bytes, begin, end, tableEnd, offsets.u16(), level);
+    readTrailingOrigins(bytes, result.header, tableEnd, level);
+    readRoutes(bytes, begin, end, tableEnd, level);
+    readEnemies(bytes, begin, end, tableEnd, level);
+    return result;
 }
 
 std::vector<Level> loadBankTable(const std::filesystem::path& path)
 {
     const auto bytes = readLab(path);
-    auto first = decodeLevel(bytes, 0, true);
+    const auto header = readDirectory(bytes);
     std::vector<Level> levels;
-    levels.push_back(std::move(first.level));
-    for (unsigned i = 1; i < first.header.levelCount; ++i)
-        levels.push_back(decodeLevel(bytes, i, true).level);
+    levels.reserve(header.levelCount);
+    for (unsigned i = 0; i < header.levelCount; ++i)
+        levels.push_back(readBanks(bytes, header, i));
     return levels;
 }
 

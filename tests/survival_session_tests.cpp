@@ -1,7 +1,16 @@
-#include <cstddef>
-#include <cstdint>
-#include <string>
-#include <vector>
+#include "panel_fixture.h"
+#include "test_check.h"
+#include "keypad_fixture.h"
+#include "test_sdl.h"
+#include "extremis/gameplay/player/camera.h"
+#include "extremis/gameplay/player/player_inventory.h"
+#include "extremis/gameplay/player/player_vitals.h"
+#include "extremis/resources/game_lab.h"
+#include "extremis/ui/game_messages.h"
+#include "extremis/ui/original_interactions.h"
+#include "extremis/world/door.h"
+#include "extremis/world/door_control.h"
+#include "extremis/world/player_collision.h"
 #include "extremis/gameplay/player/survival_session.h"
 #include "platform/sdl/input/survival_input.h"
 #include "extremis/audio/game_audio.h"
@@ -9,24 +18,32 @@
 #include "app/session/item_session.h"
 
 #include <SDL3/SDL.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace {
-void check(bool ok, const char* message)
-{
-    if (!ok) throw std::runtime_error(message);
-}
+using extremis_test::check;
+constexpr SDL_WindowID playerWindow = 17;
 
 SDL_Event key(SDL_Scancode scancode)
 {
     SDL_Event event{};
     event.type = SDL_EVENT_KEY_DOWN;
-    event.key.windowID = 17;
+    event.key.windowID = playerWindow;
     event.key.scancode = scancode;
     return event;
+}
+
+void pressDiagnostic(SurvivalSession& session, SDL_Scancode code)
+{
+    session.handleInput(platform::sdl::survivalInput(key(code), playerWindow));
 }
 
 void bank(const std::filesystem::path& directory)
@@ -45,6 +62,7 @@ void bank(const std::filesystem::path& directory)
         put(0,4); put(id == 26 ? 127 : 0,4);
         for (int i = 0; i < 128; ++i) file.put(char(200));
     }
+    file.close();
     check(bool(file),"Cannot write dummy bank");
 }
 
@@ -53,7 +71,7 @@ void normalSession(GameAudio& audio)
     SurvivalSession session;
     for (auto scancode : {SDL_SCANCODE_F5,SDL_SCANCODE_F6,SDL_SCANCODE_F7,
                           SDL_SCANCODE_F8,SDL_SCANCODE_F9,SDL_SCANCODE_F10,SDL_SCANCODE_F11})
-        session.handleInput(platform::sdl::survivalInput(key(scancode),17));
+        pressDiagnostic(session, scancode);
     check(session.hudState().health == 1000 && session.hudState().oxygen == 288000,
           "Diagnostics enabled in normal game");
     check(session.inventory().batteryCharge()==-1 && !session.inventory().detectorEnabled(),"Diagnostic battery leaked into normal gameplay");
@@ -66,18 +84,18 @@ void normalSession(GameAudio& audio)
     check(session.hudState().oxygen == 287840,"Inactive/resume time caught up");
     SDL_Event focus{};
     focus.type = SDL_EVENT_WINDOW_FOCUS_LOST;
-    focus.window.windowID = 17;
-    session.handleInput(platform::sdl::survivalInput(focus,17));
+    focus.window.windowID = playerWindow;
+    session.handleInput(platform::sdl::survivalInput(focus, playerWindow));
     focus.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
-    session.handleInput(platform::sdl::survivalInput(focus,17));
+    session.handleInput(platform::sdl::survivalInput(focus, playerWindow));
     session.update(100,true,audio);
     check(session.hudState().oxygen == 287840,"Focus cycle within one pump consumed suspended time");
     auto tab = key(SDL_SCANCODE_TAB);
-    session.handleInput(platform::sdl::survivalInput(tab,17));
+    session.handleInput(platform::sdl::survivalInput(tab, playerWindow));
     session.update(1,true,audio);
     check(session.hudState().oxygen == 287680,"Physical Tab without its logical key suspended time");
     tab.key.scancode = SDL_SCANCODE_UNKNOWN; tab.key.key = SDLK_TAB;
-    session.handleInput(platform::sdl::survivalInput(tab,17));
+    session.handleInput(platform::sdl::survivalInput(tab, playerWindow));
     session.update(100,true,audio);
     check(session.hudState().oxygen == 287680,"Logical Tab did not discard the suspended interval");
 }
@@ -85,192 +103,242 @@ void normalSession(GameAudio& audio)
 void deathSession(GameAudio& audio)
 {
     SurvivalSession session(true);
-    auto wrongWindow = key(SDL_SCANCODE_F8); wrongWindow.key.windowID = 18;
-    session.handleInput(platform::sdl::survivalInput(wrongWindow,17));
-    auto repeat = key(SDL_SCANCODE_F8); repeat.key.repeat = true;
-    session.handleInput(platform::sdl::survivalInput(repeat,17));
+    auto wrongWindow = key(SDL_SCANCODE_F8);
+    wrongWindow.key.windowID = playerWindow + 1;
+    session.handleInput(platform::sdl::survivalInput(wrongWindow, playerWindow));
+    auto repeat = key(SDL_SCANCODE_F8);
+    repeat.key.repeat = true;
+    session.handleInput(platform::sdl::survivalInput(repeat, playerWindow));
     check(session.alive(),"Foreign/repeated diagnostic event accepted");
-    session.handleInput(platform::sdl::survivalInput(key(SDL_SCANCODE_F11),17));
+    pressDiagnostic(session, SDL_SCANCODE_F11);
     check(session.inventory().batteryCharge()==144000 && session.inventory().detectorEnabled(),
           "Explicit diagnostic battery/radar did not activate");
 
-    session.handleInput(platform::sdl::survivalInput(key(SDL_SCANCODE_F5),17));
+    pressDiagnostic(session, SDL_SCANCODE_F5);
     check(session.hudState().health == 750,"Diagnostic damage not reflected in HUD");
-    session.handleInput(platform::sdl::survivalInput(key(SDL_SCANCODE_F6),17));
+    pressDiagnostic(session, SDL_SCANCODE_F6);
     check(session.hudState().health == 1000,"Verified health recovery not reflected in HUD");
-    session.handleInput(platform::sdl::survivalInput(key(SDL_SCANCODE_F8),17));
+    pressDiagnostic(session, SDL_SCANCODE_F8);
     check(!session.alive() && session.hudState().oxygen == 0,"Oxygen death failed");
     check(session.update(1,true,audio),"Death transition not reported");
     for (int i = 0; i < 100; ++i) session.update(1,true,audio);
-    const auto loopDeadline = SDL_GetTicks()+1500;
-    while (!audio.effectStatistics(26)->wraps && SDL_GetTicks() < loopDeadline) SDL_Delay(5);
-    check(audio.effectStatistics(26)->requests == 1 && audio.effectStatistics(26)->started == 1,
+    extremis_test::waitForMixer([&] { return audio.effectStatistics(26).value().wraps > 0; });
+    const auto loop = audio.effectStatistics(26).value();
+    check(loop.requests == 1 && loop.started == 1,
           "Oxygen death loop restarted every frame");
-    check(audio.effectStatistics(26)->wraps > 0,"Native oxygen death loop was not preserved");
-    session.handleInput(platform::sdl::survivalInput(key(SDL_SCANCODE_F9),17));
+    check(loop.wraps > 0,"Native oxygen death loop was not preserved");
+    pressDiagnostic(session, SDL_SCANCODE_F9);
     check(!session.alive(),"Bottle revived dead player");
-    session.handleInput(platform::sdl::survivalInput(key(SDL_SCANCODE_F10),17));
+    pressDiagnostic(session, SDL_SCANCODE_F10);
     session.update(1,true,audio);
-    const auto until = SDL_GetTicks()+1500;
-    while (!audio.effectStatistics(26)->stopped && SDL_GetTicks() < until) SDL_Delay(5);
-    check(session.alive() && audio.effectStatistics(26)->stopped == 1,
+    extremis_test::waitForMixer([&] { return audio.effectStatistics(26).value().stopped > 0; });
+    check(session.alive() && audio.effectStatistics(26).value().stopped == 1,
           "Reset failed to stop original oxygen loop");
-    for (int i = 0; i < 4; ++i) session.handleInput(platform::sdl::survivalInput(key(SDL_SCANCODE_F5),17));
+    for (int i = 0; i < 4; ++i) pressDiagnostic(session, SDL_SCANCODE_F5);
     session.update(1,true,audio);
-    check(!session.alive() && audio.effectStatistics(25)->requests == 1,
+    check(!session.alive() && audio.effectStatistics(25).value().requests == 1,
           "Health death did not select original BANK[25]");
-    const auto healthDeadline = SDL_GetTicks()+1500;
-    while (!audio.effectStatistics(25)->completed && SDL_GetTicks() < healthDeadline) SDL_Delay(5);
-    check(audio.effectStatistics(25)->completed == 1 && audio.effectStatistics(25)->wraps == 0,
+    extremis_test::waitForMixer([&] { return audio.effectStatistics(25).value().completed > 0; });
+    const auto health = audio.effectStatistics(25).value();
+    check(health.completed == 1 && health.wraps == 0,
           "Health death effect repeated or failed to finish");
     check(session.windowTitle("Port").find("DEAD") != std::string::npos,
           "Death status missing");
-    const auto requests=audio.effectStatistics(26)->requests;
+}
+
+void presentedDeath(GameAudio& audio)
+{
+    const auto requests = audio.effectStatistics(26).value().requests;
     SurvivalSession presented(true);
-    presented.handleInput(platform::sdl::survivalInput(key(SDL_SCANCODE_F8),17));
+    pressDiagnostic(presented, SDL_SCANCODE_F8);
     check(presented.update(0,true,audio,false,true),"Presented death transition missing");
-    check(!presented.update(0,true,audio,false,true) && audio.effectStatistics(26)->requests==requests,
+    check(!presented.update(0,true,audio,false,true) && audio.effectStatistics(26).value().requests==requests,
           "Presentation must own delayed sound and death must be announced once");
     audio.stopEffects();
     audio.beginDeath(GameAudio::DeathSound::Oxygen);
     audio.beginDeath(GameAudio::DeathSound::Oxygen);
-    check(audio.effectStatistics(26)->requests==requests+1,"Presented audio duplicated");
+    check(audio.effectStatistics(26).value().requests==requests+1,"Presented audio duplicated");
     audio.stopEffects();
+
+    audio.pause(true);
+    audio.beginDeath(GameAudio::DeathSound::SelfDestruction);
+    audio.beginDeath(GameAudio::DeathSound::Health);
+    check(audio.effectStatistics(29).value().requests == 1 && audio.effectStatistics(25).value().requests == 1,
+          "A subsequent cause replaced the ship explosion");
+    audio.endDeath();
+    // The mixer records the stop when its next samples finish the release.
+    audio.pause(false);
+    extremis_test::waitForMixer([&] { return audio.effectStatistics(29).value().stopped > 0; });
+    check(audio.effectStatistics(29).value().stopped == 1, "The ship explosion did not stop");
 }
 
 void silentResourceLoss(GameAudio& audio)
 {
     SurvivalSession session(true);
-    session.handleInput(platform::sdl::survivalInput(key(SDL_SCANCODE_F5),17));
+    pressDiagnostic(session, SDL_SCANCODE_F5);
     // 29 nominal minutes: low oxygen, but still alive. No invented breathing cue.
-    for (int i = 0; i < 29; ++i) session.handleInput(platform::sdl::survivalInput(key(SDL_SCANCODE_F7),17));
+    for (int i = 0; i < 29; ++i) pressDiagnostic(session, SDL_SCANCODE_F7);
     session.update(0,false,audio);
     check(session.alive() && session.hudState().health == 750 && session.hudState().oxygen == 9600,
           "Nonfatal resource-loss fixture failed");
     for (std::size_t id : {14,25,26})
-        check(audio.effectStatistics(id)->requests == 0,"Resource loss invented a survival/death sound");
+        check(audio.effectStatistics(id).value().requests == 0,"Resource loss invented a survival/death sound");
 }
 
 void deadInput()
 {
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");
-    check(SDL_InitSubSystem(SDL_INIT_VIDEO),"Cannot initialize dummy video");
-    SDL_Window* window = SDL_CreateWindow("test",320,200,SDL_WINDOW_HIDDEN);
-    check(window != nullptr,"Cannot create dummy window");
-    {
-        std::vector<doors::Door> doors;
-        const collision::World world;
-        game_lab::Level level;
-        DoorControl control(world,doors,level);
-        PlayerInput input(window,control);
-        Camera camera{3500,900,1.0};
-        const Camera before = camera;
-        auto event = key(SDL_SCANCODE_E);
-        event.key.windowID = SDL_GetWindowID(window);
-        input.handleEvent(event);
-        check(input.update(&camera,false,1),"Disabled player input failed");
-        check(camera.x == before.x && camera.y == before.y &&
-              camera.angle == before.angle && input.movementDistance() == 0,
-              "Disabled player moved or produced displacement");
+    const extremis_test::SdlSubsystem video(SDL_INIT_VIDEO, "Cannot initialize dummy video");
+    const extremis_test::Window window(
+        SDL_CreateWindow("test", 320, 200, SDL_WINDOW_HIDDEN), SDL_DestroyWindow);
+    check(window != nullptr, "Cannot create dummy window");
+    std::vector<doors::Door> doors;
+    const collision::World world;
+    game_lab::Level level;
+    DoorControl control(world,doors,level);
+    PlayerInput input(window.get(), control);
+    Camera camera{3500,900,1.0};
+    const Camera before = camera;
+    auto event = key(SDL_SCANCODE_E);
+    event.key.windowID = SDL_GetWindowID(window.get());
+    input.handleEvent(event);
+    check(input.update(&camera,false,1),"Disabled player input failed");
+    check(camera.x == before.x && camera.y == before.y &&
+          camera.angle == before.angle && input.movementDistance() == 0,
+          "Disabled player moved or produced displacement");
+}
+
+// A world interaction queues both events for the next update. Modal input
+// processes a frame between key down and release.
+void tapUse(ItemSession& items)
+{
+    auto event = key(SDL_SCANCODE_E);
+    items.handleEvent(event, playerWindow);
+    event.type = SDL_EVENT_KEY_UP;
+    items.handleEvent(event, playerWindow);
+}
+
+void finishTransition(ItemSession& items, const Camera& camera, SurvivalSession& player,
+                      GameAudio& audio, DoorControl* control)
+{
+    unsigned steps = 0;
+    while (const auto* state = items.interfaceState()) {
+        if (state->phase == interaction::Phase::Ready) return;
+        check(steps < 600, "Panel transition did not finish");
+        items.update(&camera, true, {}, player, audio, control, 1.0);
+        ++steps;
     }
-    SDL_DestroyWindow(window);
-    SDL_QuitSubSystem(SDL_INIT_VIDEO);
 }
 
 void modalPress(ItemSession& items, SDL_Scancode code, const Camera& camera,
                 SurvivalSession& player, GameAudio& audio, DoorControl* control = nullptr)
 {
-    while (items.modal() && items.interfaceState()->phase!=interaction::Phase::Ready)
-        items.update(&camera,true,{},player,audio,control,1.0);
-    items.handleEvent(key(code),17);
-    items.update(&camera,true,{},player,audio,control);
-    auto release=key(code); release.type=SDL_EVENT_KEY_UP; items.handleEvent(release,17);
+    finishTransition(items, camera, player, audio, control);
+    auto event = key(code);
+    items.handleEvent(event, playerWindow);
+    items.update(&camera, true, {}, player, audio, control);
+    event.type = SDL_EVENT_KEY_UP;
+    items.handleEvent(event, playerWindow);
 }
 
 void enterZoneCode(ItemSession& items, const Camera& camera, SurvivalSession& player, GameAudio& audio)
 {
-    for (char c : std::string("ABABBC")) {
-        const unsigned target=unsigned(c-'A');
-        while (items.interfaceState()->selection>target)
-            modalPress(items,SDL_SCANCODE_LEFT,camera,player,audio);
-        while (items.interfaceState()->selection<target)
-            modalPress(items,SDL_SCANCODE_RIGHT,camera,player,audio);
-        modalPress(items,SDL_SCANCODE_SPACE,camera,player,audio);
-    }
-    modalPress(items,SDL_SCANCODE_DOWN,camera,player,audio);
-    while (items.interfaceState()->selection<13)
-        modalPress(items,SDL_SCANCODE_RIGHT,camera,player,audio);
-    modalPress(items,SDL_SCANCODE_SPACE,camera,player,audio);
-    while (items.modal() && items.interfaceState()->phase!=interaction::Phase::Ready)
-        items.update(&camera,true,{},player,audio,nullptr,1.0);
+    const auto press = [&](SDL_Scancode code) { modalPress(items, code, camera, player, audio); };
+    extremis_test::enterLetters(items, "ABABBC", SDL_SCANCODE_SPACE, press);
+    press(SDL_SCANCODE_SPACE);
+    finishTransition(items, camera, player, audio, nullptr);
 }
 
 void itemSession(GameAudio& audio)
 {
     game_lab::Level level{};
     level.accessCode=90;
-    game_lab::Sector sector{};
-    sector.vertices = {{100,200},{100,0}};
-    sector.walls = {{0,1,0x3205,0x2064}};
-    level.sectors.push_back(sector);
+    level.sectors.push_back(extremis_test::panelSector(0x3205, 0x2064));
     ItemSession items;
     items.load(level);
     SurvivalSession player(true);
     const Camera camera{50,100,0};
     const collision::World obstacles;
-    const auto requests = audio.effectStatistics(12)->requests;
+    const auto requests = audio.effectStatistics(12).value().requests;
     auto repeat = key(SDL_SCANCODE_E); repeat.key.repeat = true;
-    items.handleEvent(repeat,17);
+    items.handleEvent(repeat, playerWindow);
     items.update(&camera,true,obstacles,player,audio);
     check(player.hudState().injectors == 0,"Repeated key collected a panel");
-    items.handleEvent(key(SDL_SCANCODE_E),17);
-    { auto release=key(SDL_SCANCODE_E); release.type=SDL_EVENT_KEY_UP; items.handleEvent(release,17); }
+    tapUse(items);
     items.update(&camera,false,obstacles,player,audio);
     items.update(&camera,true,obstacles,player,audio);
     check(player.hudState().injectors == 0,"Inactive pickup request leaked into resumed game");
-    items.handleEvent(key(SDL_SCANCODE_E),17);
-    { auto release=key(SDL_SCANCODE_E); release.type=SDL_EVENT_KEY_UP; items.handleEvent(release,17); }
+    tapUse(items);
     items.update(&camera,true,obstacles,player,audio);
-    check(items.modal() && player.hudState().injectors==0 && audio.effectStatistics(12)->requests==requests,
+    check(items.modal() && player.hudState().injectors==0 && audio.effectStatistics(12).value().requests==requests,
           "Opening original interface transferred content");
     enterZoneCode(items,camera,player,audio);
-    check(audio.effectStatistics(28)->requests>=7,"Verified code-key audio missing");
-    check(items.interfaceState()->screen==interaction::Screen::Supply,"Zone code did not open supply interface");
+    check(audio.effectStatistics(28).value().requests>=7,"Verified code-key audio missing");
+    const auto* panel = items.interfaceState();
+    check(panel && panel->screen == interaction::Screen::Supply, "Zone code did not open supply interface");
     modalPress(items,SDL_SCANCODE_ESCAPE,camera,player,audio);
     check(!items.modal() && player.hudState().injectors==0,"Cancel consumed injector");
     modalPress(items,SDL_SCANCODE_E,camera,player,audio);
     modalPress(items,SDL_SCANCODE_SPACE,camera,player,audio);
-    check(player.hudState().injectors == 1 && audio.effectStatistics(12)->requests == requests+1,
+    check(player.hudState().injectors == 1 && audio.effectStatistics(12).value().requests == requests+1,
           "Accepted item did not reach HUD or original confirmation audio");
-    while (items.modal())
-        items.update(&camera,true,obstacles,player,audio,nullptr,1.0);
-    items.handleEvent(key(SDL_SCANCODE_E),17);
-    { auto release=key(SDL_SCANCODE_E); release.type=SDL_EVENT_KEY_UP; items.handleEvent(release,17); }
+    for (unsigned step = 0; step < 600 && items.modal(); ++step)
+        items.update(&camera, true, obstacles, player, audio, nullptr, 1.0);
+    check(!items.modal(), "Supply panel did not close");
+    tapUse(items);
     items.update(&camera,true,obstacles,player,audio);
-    check(audio.effectStatistics(12)->requests == requests+1,"Empty panel repeated confirmation sound");
-    player.handleInput(platform::sdl::survivalInput(key(SDL_SCANCODE_F5),17));
-    items.handleEvent(key(SDL_SCANCODE_Z),17);
+    check(audio.effectStatistics(12).value().requests == requests+1,"Empty panel repeated confirmation sound");
+    pressDiagnostic(player, SDL_SCANCODE_F5);
+    items.handleEvent(key(SDL_SCANCODE_Z), playerWindow);
     items.update(&camera,true,obstacles,player,audio);
     check(player.hudState().health == 1000 && player.inventory().injectors()[0] == 0 &&
           player.hudState().injectors == 1,"Real healing or empty-container HUD occupancy failed");
-    items.handleEvent(key(SDL_SCANCODE_X),17);
+    items.handleEvent(key(SDL_SCANCODE_X), playerWindow);
     items.update(&camera,true,obstacles,player,audio);
     check(player.alive() && !player.hudState().oxygenBottle,"Absent bottle invented oxygen or caused death");
     items.load(level);
-    player.handleInput(platform::sdl::survivalInput(key(SDL_SCANCODE_F8),17));
-    items.handleEvent(key(SDL_SCANCODE_E),17);
-    { auto release=key(SDL_SCANCODE_E); release.type=SDL_EVENT_KEY_UP; items.handleEvent(release,17); }
+    pressDiagnostic(player, SDL_SCANCODE_F8);
+    tapUse(items);
     items.update(&camera,true,obstacles,player,audio);
     check(player.inventory().injectors()[0] == 0,"Dead player transferred a new injector");
 }
+void batteryClock(GameAudio& audio)
+{
+    using player::BatteryMode;
+    for (const auto mode : {BatteryMode::Radar, BatteryMode::Optics}) {
+        SurvivalSession session;
+        std::uint16_t cell = 31;
+        auto& inventory = session.inventory();
+        inventory.takeSupply(cell);
+        check(inventory.setBatteryMode(mode), "Failed to activate charged battery");
+        session.update(5, false, audio, false, false, 500);
+        check(inventory.batteryCharge() == 4960, "Inactive simulation discharged the battery");
+        session.update(5, true, audio, false, false, 160);
+        check(inventory.batteryCharge() == 4800 && session.hudState().messages[0].empty(),
+              "Resume ticks or exact low-battery threshold changed");
+        session.update(0, true, audio, false, false, 1);
+        check(session.hudState().messages[0] == messages::text(messages::Id::BatteryLow),
+              "Missing low-battery message");
+        session.clearMessages();
+        session.update(0, true, audio, false, false, 4799);
+        const auto expiry = mode == BatteryMode::Radar ? messages::Id::RadarExpired : messages::Id::OpticsExpired;
+        const auto hud = session.hudState();
+        check(!hud.batteryInUse && hud.batteryCharge == 0 && hud.messages[0] == messages::text(expiry) &&
+              hud.messages[1] == messages::text(messages::Id::BatteryLow), "Battery expiry or message order");
+    }
+}
+
 void runningOxygen(GameAudio& audio)
 {
     SurvivalSession walking, running;
-    walking.update(0,true,audio);running.update(0,true,audio);
-    walking.update(1,true,audio);running.update(1,true,audio,true);
+    walking.update(0,true,audio);
+    running.update(0,true,audio);
+    walking.update(1,true,audio);
+    running.update(1,true,audio,true);
     check(walking.vitals().oxygen()==player::Vitals::maximumOxygen-160 &&
           running.vitals().oxygen()==player::Vitals::maximumOxygen-320,"Run oxygen modifier not applied");
-    const auto before=running.vitals().oxygen();running.update(30,false,audio,true);
+    const auto before = running.vitals().oxygen();
+    running.update(30, false, audio, true);
     check(running.vitals().oxygen()==before,"Running consumed oxygen in modal/inactive state");
 }
 void messageQueue()
@@ -294,42 +362,54 @@ void messageQueue()
                     messages::Id::CardRejected,messages::Id::AlreadyDisabled,messages::Id::EmptyPanel})
         queue.post(id);
     check(queue.visible()[4] == messages::text(messages::Id::EmptyPanel),"Original five-message queue capacity differs");
+    queue.update(1, true);
+    queue.postDestruction(48000);
+    check(queue.visible()[0] == messages::text(messages::Id::DoorUnlocked) &&
+          queue.visible()[4] == "ATTENTION:\r\n5M 00S UNTIL EXPLOSION!",
+          "A full queue must replace only the oldest message");
+    queue.update(4, true);
+    queue.postDestruction(4800);
+    check(queue.visible()[0] == "ATTENTION:\r\n0M 30S UNTIL EXPLOSION!" && queue.visible()[1].empty(),
+          "Expiry removed a newer message or a countdown update appended a duplicate");
+    queue.update(1, true);
+    check(queue.visible()[0].empty(), "Updating the countdown restarted its lifetime");
 }
 
 void readerSession(GameAudio& audio)
 {
     game_lab::Level level{};
-    game_lab::Sector sector{};
-    sector.vertices = {{100,200},{100,0}};
-    sector.walls = {{0,1,0x3308,0x0107}};
-    level.sectors.push_back(sector);
-    ItemSession items; items.load(level);
+    level.sectors.push_back(extremis_test::panelSector(0x3308, 0x0107));
+    ItemSession items;
+    items.load(level);
     SurvivalSession player;
     const collision::World obstacles;
     std::vector<doors::Door> doors{{7,{}}};
-    level.connectionStates.resize(8); level.connectionStates[7]=0x400;
+    level.connectionStates.resize(8);
+    level.connectionStates[7] = 0x400;
     DoorControl control(obstacles,doors,level);
     Camera camera{50,100,0};
     const auto press = [&] {
-        items.handleEvent(key(SDL_SCANCODE_E),17);
-    { auto release=key(SDL_SCANCODE_E); release.type=SDL_EVENT_KEY_UP; items.handleEvent(release,17); }
+        tapUse(items);
         items.update(&camera,true,obstacles,player,audio,&control);
     };
-    std::uint16_t card = 0x3001; player.inventory().takeSupply(card);
+    std::uint16_t card = 0x3001;
+    player.inventory().takeSupply(card);
     press();
     check(level.connectionStates[7] == 0x0400 && items.modal() &&
           items.interfaceState()->cards[0]==1 && items.interfaceState()->notice.empty(),
           "E-only inventory granted security or failed to announce block");
     modalPress(items,SDL_SCANCODE_ESCAPE,camera,player,audio,&control);
-    card = 0x4001; player.inventory().takeSupply(card);
-    player.vitals().applyDamage(1000); press();
+    card = 0x4001;
+    player.inventory().takeSupply(card);
+    player.vitals().applyDamage(1000);
+    press();
     check(level.connectionStates[7] == 0x0400,"Dead player used a security reader");
     player.vitals().reset();
-    camera.angle = 3.141592653589793; press();
+    camera.angle = 3.141592653589793;
+    press();
     check(level.connectionStates[7] == 0x0400,"Reader accepted card from behind facing direction");
     camera.angle = 0;
-    items.handleEvent(key(SDL_SCANCODE_E),17);
-    { auto release=key(SDL_SCANCODE_E); release.type=SDL_EVENT_KEY_UP; items.handleEvent(release,17); }
+    tapUse(items);
     const collision::World occluder{{{75,0},{75,200}}};
     items.update(&camera,true,occluder,player,audio,&control);
     check(level.connectionStates[7] == 0x0400,"Reader used through obstacle");
@@ -339,8 +419,7 @@ void readerSession(GameAudio& audio)
     check(level.connectionStates[7]==0x0400,"Selector accepted E card as C");
     modalPress(items,SDL_SCANCODE_DOWN,camera,player,audio,&control);
     modalPress(items,SDL_SCANCODE_SPACE,camera,player,audio,&control);
-    while (items.modal() && items.interfaceState()->phase!=interaction::Phase::Ready)
-        items.update(&camera,true,obstacles,player,audio,&control,1.0);
+    finishTransition(items, camera, player, audio, &control);
     check(level.connectionStates[7] == 0 && player.inventory().cards()[1] == 0x1001 &&
           player.hudState().messages[0] == messages::text(messages::Id::DoorUnlocked),
           "Valid C card not retained or unlock message missing from HUD");
@@ -358,11 +437,20 @@ int main(int argc, char* argv[])
         SDL_SetHint(SDL_HINT_AUDIO_DRIVER,"dummy");
         GameAudio audio; audio.load(argv[1]);
         check(audio.effectStatistics(26).has_value(),"Cannot open dummy death audio");
-        normalSession(audio); silentResourceLoss(audio); deathSession(audio); deadInput(); itemSession(audio);
-        messageQueue(); runningOxygen(audio); readerSession(audio);
+        normalSession(audio);
+        silentResourceLoss(audio);
+        deathSession(audio);
+        presentedDeath(audio);
+        deadInput();
+        itemSession(audio);
+        messageQueue();
+        batteryClock(audio);
+        runningOxygen(audio);
+        readerSession(audio);
         GameAudio unavailable;
+        check(!unavailable.effectStatistics(26), "Unloaded audio supplied effect statistics");
         SurvivalSession withoutAudio(true);
-        withoutAudio.handleInput(platform::sdl::survivalInput(key(SDL_SCANCODE_F8),17));
+        pressDiagnostic(withoutAudio, SDL_SCANCODE_F8);
         withoutAudio.update(1,true,unavailable);
         check(!withoutAudio.alive(),"Absent audio prevented logical death");
         std::cout << "Survival/HUD, diagnostic isolation, input gating and death audio passed.\n";

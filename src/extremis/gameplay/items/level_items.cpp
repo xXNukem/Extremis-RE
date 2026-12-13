@@ -1,12 +1,13 @@
-#include <cstddef>
-#include <optional>
-#include <vector>
 #include "extremis/gameplay/items/level_items.h"
 #include "extremis/resources/sector_coordinates.h"
-#include "vortex/core/math/constants.h"
+
+#include <vortex/core/math/constants.h>
 
 #include <cmath>
+#include <cstddef>
 #include <limits>
+#include <optional>
+#include <vector>
 
 namespace items {
 World::World(const game_lab::Level& level)
@@ -18,13 +19,19 @@ World::World(const game_lab::Level& level)
             const auto family = wall.type & 0xff00;
             // EXE 0xa52f dispatches every supply cabinet, including mines and
             // the empty sentinel. Contents are not an interaction-type filter.
-            if (family != 0x3000 && family != 0x3100 && family != 0x3300 && family != 0x3400 && family != 0x3500 && family != 0x3600 &&
-                family != 0x3200) continue;
-            if (wall.vertexA >= sector.vertices.size() || wall.vertexB >= sector.vertices.size()) continue;
-            const auto a = game_lab::worldVertex(sector, wall.vertexA);
-            const auto b = game_lab::worldVertex(sector, wall.vertexB);
-            panels_.push_back({s,w,{a,b},
-                               family == 0x3100,wall.extra,family == 0x3300,family == 0x3600,family==0x3500,family==0x3000,family==0x3400});
+            if (family < 0x3000 || family > 0x3600) continue;
+            const auto points = game_lab::wallEndpoints(sector, wall);
+            if (!points) continue;
+            Panel panel{s, w, {points->first, points->second}};
+            panel.contents = wall.extra;
+            panel.elevator = family == 0x3000;
+            panel.weapon = family == 0x3100;
+            // 0x3200 is an ordinary supply cabinet.
+            panel.cardReader = family == 0x3300;
+            panel.securityPanel = family == 0x3400;
+            panel.codeReader = family == 0x3500;
+            panel.codePanel = family == 0x3600;
+            panels_.push_back(panel);
         }
     }
 }
@@ -85,14 +92,14 @@ player::Transfer World::take(std::size_t index, player::Inventory& inventory, bo
 {
     if (index>=panels_.size()) return player::Transfer::Unsupported;
     auto& panel=panels_[index];
-    if (panel.cardReader || panel.codePanel || panel.codeReader || panel.elevator || panel.securityPanel) return player::Transfer::Unsupported;
+    if (!panel.storesItems()) return player::Transfer::Unsupported;
     return panel.weapon ? inventory.exchangeWeapon(panel.contents) : inventory.takeSupply(panel.contents,exchangeChargedBattery);
 }
 player::Transfer World::replaceCard(std::size_t index, player::Inventory& inventory, unsigned slot)
 {
-    if (index>=panels_.size() || panels_[index].weapon || panels_[index].cardReader ||
-        panels_[index].codePanel || panels_[index].codeReader || panels_[index].elevator || panels_[index].securityPanel)
-        return player::Transfer::Unsupported;
-    return inventory.replaceCard(panels_[index].contents,slot);
+    if (index >= panels_.size()) return player::Transfer::Unsupported;
+    auto& panel = panels_[index];
+    if (panel.weapon || !panel.storesItems()) return player::Transfer::Unsupported;
+    return inventory.replaceCard(panel.contents, slot);
 }
 } // namespace items

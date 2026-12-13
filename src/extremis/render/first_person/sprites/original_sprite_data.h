@@ -9,7 +9,6 @@ namespace vortex::sprites { struct SpriteProgram; }
 namespace sprites::original {
 const vortex::sprites::SpriteProgram& animation(unsigned bank);
 
-inline constexpr std::array<unsigned,10> counts{22,21,29,30,14,31,27,23,27,19};
 inline constexpr std::array<std::array<std::uint16_t,31>,10> heights{{
     {{100,80,50,50,255,255,150,80,60,165,255,255,50,35,10,255,255,255,150,255,150,150}}, // 0x5d23
     {{100,80,35,10,270,255,150,270,80,150,150,150,270,50,150,270,60,270,270,100,60}}, // 0x5d7b

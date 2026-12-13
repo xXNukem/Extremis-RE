@@ -1,4 +1,3 @@
-#include <filesystem>
 #include "startup_sequence.h"
 
 #include "extremis/cinematics/original_intro_player.h"
@@ -7,7 +6,17 @@
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_log.h>
 
+#include <filesystem>
+
 namespace app {
+StartupCreditsResult playNewGameIntro(SDL_Window* window, SDL_Renderer* renderer,
+                                      const std::filesystem::path& dataDirectory, const UserSettings& settings)
+{
+    const auto presentation = showOriginalPresentation(window, renderer, dataDirectory);
+    if (presentation != StartupCreditsResult::Continue) return presentation;
+    return showOriginalIntro(window, renderer, dataDirectory, settings.audioGain());
+}
+
 StartupCreditsResult playStartupSequence(SDL_Window*& window, SDL_Renderer*& renderer,
     const LaunchOptions& options, const std::filesystem::path& dataDirectory,
     bool hasLevel, UserSettings& settings, const std::filesystem::path& settingsPath, int& exitCode,
@@ -37,11 +46,7 @@ StartupCreditsResult playStartupSequence(SDL_Window*& window, SDL_Renderer*& ren
     }
     // The DOS opening plays only after NEW GAME (unless running a diagnostic).
     if (credits==StartupCreditsResult::Continue && hasLevel) {
-        credits=showOriginalPresentation(window,renderer,dataDirectory);
-        if(credits==StartupCreditsResult::Error) exitCode=1;
-    }
-    if (credits==StartupCreditsResult::Continue && hasLevel) {
-        credits=showOriginalIntro(window,renderer,dataDirectory,settings.audioGain());
+        credits = playNewGameIntro(window, renderer, dataDirectory, settings);
         if(credits==StartupCreditsResult::Error) exitCode=1;
     }
     return credits;

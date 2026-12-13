@@ -1,55 +1,55 @@
+#include "session/app_session.h"
+#include "startup/original_data.h"
+#include "startup/startup_sequence.h"
+#include "app/startup/port_menu.h"
+#include "extremis/ui/localization.h"
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <vortex/platform/sdl_presentation.h>
+
+#include <exception>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
-#include <SDL3/SDL.h>
-#include <vortex/platform/sdl_presentation.h>
-#include <SDL3/SDL_main.h>
 
-#include "session/app_session.h"
-#include "startup/startup_sequence.h"
-#include "startup/original_data.h"
-#include "app/startup/port_menu.h"
-
-int main(int argc, char* argv[])
+namespace {
+void openDiagnosticLog(std::ofstream& log)
 {
-    auto options=app::parseLaunchOptions(argc,argv);
-    if (!options) return 1;
+    if (!SDL_getenv("EXTREMIS_ENEMY_TRACE") && !SDL_getenv("EXTREMIS_SURGE_TRACE")) return;
+    const std::unique_ptr<char, decltype(&SDL_free)> directory(
+        SDL_GetPrefPath("Extremis RE", "Extremis RE"), SDL_free);
+    if (!directory) return;
 
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
-        SDL_Log("SDL initialization failed: %s", SDL_GetError());
-        return 1;
-    }
-    std::ofstream diagnosticLog;
-    if (SDL_getenv("EXTREMIS_ENEMY_TRACE") || SDL_getenv("EXTREMIS_SURGE_TRACE")) {
-        if (char* pref=SDL_GetPrefPath("Extremis RE","Extremis RE")) {
-            const auto logPath=std::filesystem::u8path(pref)/"extremis-diagnostics.log";
-            SDL_free(pref);
-            diagnosticLog.open(logPath,std::ios::trunc);
-            if (diagnosticLog) {
-                SDL_SetLogOutputFunction([](void* context,int,SDL_LogPriority,const char* message) {
-                    auto& output=*static_cast<std::ofstream*>(context);
-                    output << SDL_GetTicksNS() << ' ' << message << '\n';
-                    output.flush();
-                },&diagnosticLog);
-                SDL_Log("Diagnostics file: %s",logPath.u8string().c_str());
-            }
-        }
-    }
+    const auto path = std::filesystem::u8path(directory.get()) / "extremis-diagnostics.log";
+    log.open(path, std::ios::trunc);
+    if (!log) return;
+    SDL_SetLogOutputFunction([](void* context, int, SDL_LogPriority, const char* message) {
+        auto& output = *static_cast<std::ofstream*>(context);
+        output << SDL_GetTicksNS() << ' ' << message << '\n';
+        output.flush();
+    }, &log);
+    SDL_Log("Diagnostics file: %s", path.u8string().c_str());
+}
+
+int run(app::LaunchOptions options)
+{
     const auto* base=SDL_GetBasePath();
     const auto executableDirectory=base ? std::filesystem::u8path(base) : std::filesystem::path{};
     std::string detectedPath;
-    if (!options->labPath && !executableDirectory.empty()) {
+    if (!options.labPath && !executableDirectory.empty()) {
         SDL_Log("Original data search base: %s",executableDirectory.u8string().c_str());
         const auto found=app::findOriginalData(executableDirectory);
         if (!found.empty()) {
             detectedPath=found.u8string();
-            options->labPath=detectedPath.c_str();
+            options.labPath=detectedPath.c_str();
         }
     }
     std::string dataError;
-    if (!options->labPath || !app::validateOriginalData(std::filesystem::u8path(options->labPath),dataError)) {
-        const std::string message=options->labPath
-            ? "The original In Extremis installation at:\n" + std::string(options->labPath) +
+    if (!options.labPath || !app::validateOriginalData(std::filesystem::u8path(options.labPath),dataError)) {
+        const std::string message=options.labPath
+            ? "The original In Extremis installation at:\n" + std::string(options.labPath) +
               "\nis invalid:\n" + dataError
             : "Extremis RE requires the original In Extremis files.\n"
               "Place GAME.LAB and EXTREMIS.EXE beside the executable or in a subfolder, "
@@ -58,28 +58,21 @@ int main(int argc, char* argv[])
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Extremis RE: original data required",
                                  message.c_str(),nullptr);
         SDL_Log("%s",message.c_str());
-        SDL_Quit();
         return 1;
     }
 
-    app::AppSession session(options->vitalsDebug);
-    if (!session.loadInitialLevel(*options)) {
-        SDL_Quit();
-        return 1;
-    }
+    app::AppSession session(options.vitalsDebug);
+    if (!session.loadInitialLevel(options)) return 1;
 
-    const auto labDirectory=options->labPath ? std::filesystem::u8path(options->labPath).parent_path()
-                                             : std::filesystem::path{};
-    const auto settingsPath=userSettingsPath();
-    auto settings=loadUserSettings(settingsPath,options->labPath ? labDirectory/"EXTREMIS.CFG"
-                                                                 : std::filesystem::path{});
-    localization::bind(&settings.language);
+    const auto labDirectory = std::filesystem::u8path(options.labPath).parent_path();
+    const auto settingsPath = userSettingsPath();
+    auto settings = loadUserSettings(settingsPath, labDirectory / "EXTREMIS.CFG");
+    const localization::ScopedLanguage languageScope(settings.language);
     vortex::presentation::Display display;
     if (!display.open({session.windowTitle().c_str(),960,600,
                        SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_FULLSCREEN},
                       [&](SDL_Window* window){return createPortRenderer(window,settings);})) {
         SDL_Log("Display creation failed: %s", SDL_GetError());
-        SDL_Quit();
         return 1;
     }
     auto [window,renderer]=display.handles();
@@ -90,14 +83,38 @@ int main(int argc, char* argv[])
         saveUserSettings(settingsPath,settings);
 
     int exitCode = 0;
-    const auto dataDirectory=options->labPath ? labDirectory/"DATA" : std::filesystem::path{};
+    const auto dataDirectory = labDirectory / "DATA";
     const continuation::Checkpoint* checkpoint=nullptr;
-    const auto credits=app::playStartupSequence(window,renderer,*options,dataDirectory,
+    const auto credits=app::playStartupSequence(window,renderer,options,dataDirectory,
                                                 session.hasLevel(),settings,settingsPath,exitCode,checkpoint);
     if (credits==StartupCreditsResult::Continue || credits==StartupCreditsResult::SkipAll)
-        session.run(window,renderer,*options,dataDirectory,settings,settingsPath,exitCode,checkpoint);
+        session.run(window,renderer,options,dataDirectory,settings,settingsPath,exitCode,checkpoint);
 
-    display.close();
+    return exitCode;
+}
+} // namespace
+
+int main(int argc, char* argv[])
+{
+    const auto options = app::parseLaunchOptions(argc, argv);
+    if (!options) return 1;
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        SDL_Log("SDL initialization failed: %s", SDL_GetError());
+        return 1;
+    }
+
+    SDL_LogOutputFunction previous = nullptr;
+    void* previousContext = nullptr;
+    SDL_GetLogOutputFunction(&previous, &previousContext);
+    std::ofstream diagnosticLog;
+    int exitCode = 1;
+    try {
+        openDiagnosticLog(diagnosticLog);
+        exitCode = run(*options);
+    } catch (const std::exception& error) {
+        SDL_Log("Application failed: %s", error.what());
+    }
+    if (diagnosticLog.is_open()) SDL_SetLogOutputFunction(previous, previousContext);
     SDL_Quit();
     return exitCode;
 }

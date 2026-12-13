@@ -55,6 +55,13 @@ if(VORTEX_CPU_ONLY)
     return()
 endif()
 
+# Let the Apple linker see each static archive once, preserving its first
+# position. CMake 3.31 added the ordering guarantee in CMP0179.
+if(APPLE AND POLICY CMP0179)
+    cmake_policy(SET CMP0156 NEW)
+    cmake_policy(SET CMP0179 NEW)
+endif()
+
 # Keep UTF-8 literals in the port's localization sources intact under MSVC.
 if(MSVC)
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/utf-8>)

@@ -29,6 +29,7 @@ public:
     void postDestruction(std::int32_t remaining);
     void clearMessages();
 private:
+    void updateBattery(std::uint16_t gameplayTicks);
     player::Vitals vitals_;
     player::Inventory inventory_;
     messages::Queue messages_;

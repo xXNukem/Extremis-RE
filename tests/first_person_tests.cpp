@@ -1,31 +1,45 @@
-#include <cstdint>
-#include <vector>
+#include "test_check.h"
 #include "extremis/render/first_person/camera/camera_start.h"
 #include "extremis/render/first_person/presentation/first_person_view.h"
+#include "extremis/render/first_person/scene/ray_queries.h"
 #include "extremis/render/first_person/materials/wall_material.h"
 
 #include <SDL3/SDL.h>
+#include <vortex/platform/sdl_presentation.h>
+
 #include <cmath>
+#include <cstdint>
+#include <exception>
 #include <iostream>
-#include <memory>
-#include <stdexcept>
+#include <vector>
 
 namespace {
-void check(bool ok, const char* message)
-{
-    if (!ok) throw std::runtime_error(message);
-}
+using extremis_test::check;
 
-void testTextureSampling(double height)
+game_lab::Level verticalWall()
 {
     game_lab::Level level{};
     game_lab::Sector sector{};
     sector.vertices = {{100, 0}, {100, 100}};
     sector.walls = {{0, 1, 0, 0}};
     level.sectors.push_back(sector);
+    return level;
+}
+
+wall_textures::Texture emptyWallTexture()
+{
+    constexpr int width = 60, height = 74;
+    wall_textures::Texture texture{width, height, {}};
+    texture.pixels.reserve(width * height);
+    return texture;
+}
+
+void testTextureSampling(double height)
+{
+    auto level = verticalWall();
     Camera camera{50, 50, 0};
     camera.postureHeight=height;
-    wall_textures::Texture texture{60, 74, {}};
+    auto texture = emptyWallTexture();
     for (int y = 0; y < texture.height; ++y) {
         for (int x = 0; x < texture.width; ++x) {
             texture.pixels.push_back(x < 30 && y != 37
@@ -44,49 +58,45 @@ void testTextureSampling(double height)
         else check(hit.distance == 50 && hit.segmentPosition == (1 + slope) / 2,
                    "Wall intersection disagrees with analytical segment");
     }
+    const double halfFovTangent = std::tan(70.0 * 3.14159265358979323846 / 360);
     for (const auto type : {0x0003, 0x2003, 0x2016, 0x2020, 0x202a, 0x2034, 0x3003}) {
         level.sectors[0].walls[0].type = type;
         for (const auto size : {SDL_Point{101, 74}, SDL_Point{101, 75}, SDL_Point{101, 81},
                                 SDL_Point{161, 101}, SDL_Point{101, 161}}) {
-            std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface(
-                SDL_CreateSurface(size.x, size.y, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
-            check(bool(surface), "Texture test surface failed");
-            std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer(
-                SDL_CreateSoftwareRenderer(surface.get()), SDL_DestroyRenderer);
-            check(bool(renderer), "Texture test renderer failed");
-            FirstPersonRenderer view(renderer.get());
-            check(view.draw(level, camera, &texture) && SDL_RenderPresent(renderer.get()),
+            vortex::presentation::Display display;
+            check(display.openSurface(size.x, size.y, SDL_PIXELFORMAT_RGBA32), "Cannot create texture test target");
+            FirstPersonRenderer view(display.renderer());
+            check(view.draw(level, camera, &texture) && SDL_RenderPresent(display.renderer()),
                   "Textured rendering failed");
-            const double focal = size.x / (2 * std::tan(70.0 * 3.14159265358979323846 / 360));
+            const double focal = size.x / (2 * halfFovTangent);
             const double top = size.y * 0.5 - (256-camera.viewHeight()) * focal / 50;
             const double bottom = size.y * 0.5 + camera.viewHeight() * focal / 50;
             const double wallPixels = bottom - top;
             const double shade = 0.2 + 0.8 / (1 + 50.0 / 700);
             for (const int x : {0, size.x / 2, size.x - 1}) {
-                const double offset = (2 * (x + 0.5) / size.x - 1) *
-                                      std::tan(70.0 * 3.14159265358979323846 / 360);
+                const double offset = (2 * (x + 0.5) / size.x - 1) * halfFovTangent;
                 const double u = (50 - 50 * offset) / 100;
                 const int columns = (type & 0xf000) == 0x2000 ? 30 : 60;
                 const int texX = int(u * columns);
                 for (int y = 0; y < size.y; ++y) {
                     const int texY = int((y + 0.5 - top) / wallPixels * texture.height);
                     Uint8 r = 0, g = 0, b = 0, a = 0;
-                    check(SDL_ReadSurfacePixel(surface.get(), x, y, &r, &g, &b, &a) &&
+                    check(SDL_ReadSurfacePixel(display.surface(), x, y, &r, &g, &b, &a) &&
                           r == Uint8((texX < 30 && texY != 37 ? texY * 3 : 0) * shade) &&
                           g == Uint8((texX < 30 && texY != 37 ? texX * 8 : 0) * shade) &&
                           b == Uint8((texX < 30 && texY != 37 ? 17 : 0) * shade) && a == 255,
                           "Frame U range, opaque black, axis direction or clipped sampling mismatch");
                 }
             }
-            check(view.draw(level, camera) && SDL_RenderPresent(renderer.get()),
+            check(view.draw(level, camera) && SDL_RenderPresent(display.renderer()),
                   "Flat fallback failed");
             const Camera farCamera{-1000, 50, 0};
-            check(view.draw(level, farCamera, &texture) && SDL_RenderPresent(renderer.get()),
+            check(view.draw(level, farCamera, &texture) && SDL_RenderPresent(display.renderer()),
                   "Distant textured wall failed");
             Uint8 r = 0, g = 0, b = 0, a = 0;
-            check(SDL_ReadSurfacePixel(surface.get(), 0, 0, &r, &g, &b, &a) &&
+            check(SDL_ReadSurfacePixel(display.surface(), 0, 0, &r, &g, &b, &a) &&
                   r == 20 && g == 23 && b == 32, "Ceiling color changed");
-            check(SDL_ReadSurfacePixel(surface.get(), 0, size.y - 1, &r, &g, &b, &a) &&
+            check(SDL_ReadSurfacePixel(display.surface(), 0, size.y - 1, &r, &g, &b, &a) &&
                   r == 45 && g == 39 && b == 34, "Floor color changed");
             wall_textures::Texture invalid{};
             check(!view.draw(level, camera, &invalid), "Invalid texture accepted");
@@ -97,29 +107,21 @@ void testTextureSampling(double height)
 void testAdjustableFov()
 {
     // Rendering must consume the live preference without touching Vortex or the camera pose.
-    game_lab::Level level{};
-    game_lab::Sector sector{};
-    sector.vertices={{100,0},{100,100}};
-    sector.walls={{0,1,0,0}};
-    level.sectors.push_back(sector);
-    wall_textures::Texture texture{60,74,{}};
-    for(int y=0;y<74;++y) for(int x=0;x<60;++x)
+    const auto level = verticalWall();
+    auto texture = emptyWallTexture();
+    for (int y = 0; y < texture.height; ++y) for (int x = 0; x < texture.width; ++x)
         texture.pixels.push_back({std::uint8_t(x*4),std::uint8_t(x*2),17});
-    std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)> surface(
-        SDL_CreateSurface(320,150,SDL_PIXELFORMAT_RGBA32),SDL_DestroySurface);
-    check(bool(surface),"FOV test surface failed");
-    std::unique_ptr<SDL_Renderer,decltype(&SDL_DestroyRenderer)> renderer(
-        SDL_CreateSoftwareRenderer(surface.get()),SDL_DestroyRenderer);
-    check(bool(renderer),"FOV software renderer failed");
+    vortex::presentation::Display display;
+    check(display.openSurface(320, 150, SDL_PIXELFORMAT_RGBA32), "Cannot create FOV test target");
     VideoRenderSettings video;
-    FirstPersonRenderer view(renderer.get(),&video);
+    FirstPersonRenderer view(display.renderer(),&video);
     const Camera camera{50,50,0};
     const auto sample=[&](unsigned degrees) {
         video.preferences.fovDegrees=degrees;
-        check(view.draw(level,camera,&texture) && SDL_RenderPresent(renderer.get()),
+        check(view.draw(level,camera,&texture) && SDL_RenderPresent(display.renderer()),
               "FOV test rendering failed");
         Uint8 r=0,g=0,b=0,a=0;
-        check(SDL_ReadSurfacePixel(surface.get(),80,75,&r,&g,&b,&a) && a==255,
+        check(SDL_ReadSurfacePixel(display.surface(),80,75,&r,&g,&b,&a) && a==255,
               "FOV test sample failed");
         return r;
     };
@@ -160,39 +162,41 @@ void testWallMaterials()
     bank.textures[1].pixels[0] = {255, 0, 0};
     bank.textures[5].pixels[0] = {0, 0, 255};
     const wall_textures::Texture overrideTexture{1, 1, {{0, 255, 0}}};
-    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface(
-        SDL_CreateSurface(101, 81, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
-    check(bool(surface), "Material test surface failed");
-    std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer(
-        SDL_CreateSoftwareRenderer(surface.get()), SDL_DestroyRenderer);
-    check(bool(renderer), "Material test renderer failed");
-    FirstPersonRenderer view(renderer.get());
+    vortex::presentation::Display display;
+    check(display.openSurface(101, 81, SDL_PIXELFORMAT_RGBA32), "Cannot create material test target");
+    FirstPersonRenderer view(display.renderer());
     const Camera camera{50, 50, 0};
     const auto draw = [&](const wall_textures::Texture* overrideImage = nullptr) {
-        check(view.draw(level, camera, overrideImage, &bank) && SDL_RenderPresent(renderer.get()),
+        check(view.draw(level, camera, overrideImage, &bank) && SDL_RenderPresent(display.renderer()),
               "Material renderer failed");
     };
     const auto pixel = [&](int x) {
         wall_textures::Rgb rgb{};
         Uint8 alpha = 0;
-        check(SDL_ReadSurfacePixel(surface.get(), x, 40, &rgb.r, &rgb.g, &rgb.b, &alpha),
+        check(SDL_ReadSurfacePixel(display.surface(), x, 40, &rgb.r, &rgb.g, &rgb.b, &alpha),
               "Cannot inspect material pixel");
         return rgb;
     };
     draw();
-    check(pixel(0).b > 0 && pixel(0).r == 0 && pixel(100).r > 0 && pixel(100).b == 0,
+    const auto materialLeft = pixel(0);
+    const auto materialRight = pixel(100);
+    check(materialLeft.b > 0 && materialLeft.r == 0 && materialRight.r > 0 && materialRight.b == 0,
           "Per-wall material selection, extra handling or portal visibility failed");
     draw(&overrideTexture);
-    check(pixel(0).g > 0 && pixel(0).b == 0 && pixel(100).g > 0 && pixel(100).r == 0,
+    const auto overriddenLeft = pixel(0);
+    const auto overriddenRight = pixel(100);
+    check(overriddenLeft.g > 0 && overriddenLeft.b == 0 && overriddenRight.g > 0 && overriddenRight.r == 0,
           "Provisional single-texture override changed");
     level.sectors[0].walls[1].type = 0x00ff;
     draw();
-    check(pixel(0).r == pixel(0).g && pixel(0).g == pixel(0).b && pixel(0).r > 0,
+    const auto invalid = pixel(0);
+    check(invalid.r == invalid.g && invalid.g == invalid.b && invalid.r > 0,
           "Invalid material did not use flat-color fallback");
     level.sectors[0].walls[1].type = 0x0005;
     bank.textures[5] = {};
     draw();
-    check(pixel(0).r == pixel(0).g && pixel(0).g == pixel(0).b,
+    const auto missing = pixel(0);
+    check(missing.r == missing.g && missing.g == missing.b,
           "Malformed material texture was sampled");
 }
 
@@ -259,29 +263,30 @@ int main()
               std::abs(start.x - 60) > 1,
               "Camera not strictly inside polygon and clear of portal");
         for (const auto size : {SDL_Point{960, 600}, SDL_Point{600, 960}, SDL_Point{160, 100}}) {
-            auto* surface = SDL_CreateSurface(size.x, size.y, SDL_PIXELFORMAT_RGBA32);
-            check(surface != nullptr, "Surface creation failed");
-            auto* renderer = SDL_CreateSoftwareRenderer(surface);
-            check(renderer != nullptr, "Software renderer creation failed");
-            check(drawFirstPerson(renderer, level, camera) && SDL_RenderPresent(renderer),
+            vortex::presentation::Display display;
+            check(display.openSurface(size.x, size.y, SDL_PIXELFORMAT_RGBA32), "Cannot create first person test target");
+            check(drawFirstPerson(display.renderer(), level, camera) && SDL_RenderPresent(display.renderer()),
                   "Rendering failed");
             Uint8 r = 0, g = 0, b = 0, a = 0;
-            check(SDL_ReadSurfacePixel(surface, size.x / 2, size.y / 2, &r, &g, &b, &a)
+            check(SDL_ReadSurfacePixel(display.surface(), size.x / 2, size.y / 2, &r, &g, &b, &a)
                   && r > g && b > g, "Nearest diagonal wall color incorrect");
-            SDL_DestroyRenderer(renderer);
-            SDL_DestroySurface(surface);
         }
         auto originalStartLevel=level;
         originalStartLevel.playerStart=game_lab::PlayerStart{0,30,32,180};
         const auto dosStart=initialCamera(originalStartLevel);
         check(dosStart.x==30 && dosStart.y==32 && std::abs(dosStart.angle-1.5707963267948966)<1e-9,
               "Camera ignored original start or changed angle convention");
+        const auto arrival = cameraAtStart(originalStartLevel, {0, 60, 16, 360});
+        check(arrival.x == 60 && arrival.y == 16 && arrival.sector == 0 &&
+              std::abs(arrival.angle - 3.141592653589793) < 1e-9 &&
+              originalStartLevel.playerStart->x == 30, "Arrival changed the stored start or used its position");
         game_lab::Level empty{};
         check(!std::isfinite(castWallRay(empty, camera, 1, 0).distance),
               "Empty level should not produce a hit");
-        bool rejected = false;
-        try { initialCamera(empty); } catch (const std::runtime_error&) { rejected = true; }
-        check(rejected, "Empty level should not produce a camera");
+        extremis_test::expectRejection([&] { initialCamera(empty); },
+                                       "Empty level should not produce a camera");
+        extremis_test::expectRejection([&] { cameraAtStart(empty, {0, 0, 0, 0}); },
+                                       "Arrival outside the sector table should fail");
         std::cout << "Ray intersections, portals, camera placement and rendering passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

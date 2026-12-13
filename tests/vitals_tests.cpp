@@ -1,16 +1,13 @@
+#include "test_check.h"
 #include "extremis/gameplay/player/player_vitals.h"
 
 #include <climits>
-#include <cmath>
+#include <exception>
 #include <iostream>
 #include <limits>
-#include <stdexcept>
 
 namespace {
-void check(bool ok, const char* message)
-{
-    if (!ok) throw std::runtime_error(message);
-}
+using extremis_test::check;
 
 void initialAndDamage()
 {
@@ -19,14 +16,15 @@ void initialAndDamage()
           "New-game template differs from EXE");
     state.applyDamage(2); // Subtraction in original 0x1663f..0x16657.
     check(state.health() == 998 && state.oxygen() == 288000,"Damage changed wrong resource");
-    state.applyDamage(-1); state.applyDamage(INT_MIN); state.applyDamage(0);
+    for (const int invalid : {-1, INT_MIN, 0}) state.applyDamage(invalid);
     check(state.health() == 998,"Invalid damage healed player or overflowed");
     state.restoreHealth();
     check(state.health() == 1000,"Injector did not restore full health");
     state.applyDamage(INT_MAX);
     check(state.health() == 0 && !state.alive() &&
           state.deathCause() == player::DeathCause::Health,"Lethal damage not latched");
-    state.update(100,true); state.restoreHealth();
+    state.update(100, true);
+    state.restoreHealth();
     int reserve = 288000;
     check(!state.exchangeOxygen(reserve) && state.oxygen() == 288000 && state.health() == 0,
           "Dead player updated, recovered or consumed a reserve");
@@ -56,6 +54,19 @@ void clockAndPause()
     check(increased.oxygen() == 288000-19200,"Original modifier did not double use");
 }
 
+void largeReserve()
+{
+    player::Vitals state;
+    state.startWith(900, INT_MAX);
+    state.update(0.5 / 160, true, true);
+    check(state.oxygen() == INT_MAX && state.alive(), "Large reserve consumed early");
+    // Together the two calls consume ceil(INT_MAX / 2) ticks. The second
+    // duration alone is still below the immediate depletion threshold.
+    state.update((double(INT_MAX) * 0.5) / 160, true, true);
+    check(state.oxygen() == 0 && state.deathCause() == player::DeathCause::Oxygen,
+          "Double consumption failed on the last odd unit");
+}
+
 void depletionAndExchange()
 {
     player::Vitals state;
@@ -73,7 +84,8 @@ void depletionAndExchange()
     state.update(1,true);
     check(!state.alive() && state.oxygen() == 0 && state.health() == 1000 &&
           state.deathCause() == player::DeathCause::Oxygen,"Oxygen death altered health/cause");
-    state.update(1e300,true); state.applyDamage(1000);
+    state.update(1e300, true);
+    state.applyDamage(1000);
     check(state.health() == 1000 && state.deathCause() == player::DeathCause::Oxygen,
           "Death cause/state changed after death");
     state.reset();
@@ -89,7 +101,10 @@ void depletionAndExchange()
 int main()
 {
     try {
-        initialAndDamage(); clockAndPause(); depletionAndExchange();
+        initialAndDamage();
+        clockAndPause();
+        depletionAndExchange();
+        largeReserve();
         std::cout << "Original vitals template, clock, damage, recovery and death passed.\n";
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

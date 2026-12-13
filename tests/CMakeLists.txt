@@ -76,9 +76,16 @@ add_test(NAME original_items_inventory COMMAND inventory_tests)
 add_executable(vitals_tests vitals_tests.cpp)
 target_link_libraries(vitals_tests PRIVATE player_vitals)
 add_test(NAME player_vitals COMMAND vitals_tests)
-add_executable(survival_session_tests survival_session_tests.cpp
-    ${PROJECT_SOURCE_DIR}/src/extremis/gameplay/survival_session.cpp ${PROJECT_SOURCE_DIR}/src/platform/sdl/input/survival_input.cpp)
-target_compile_definitions(survival_session_tests PRIVATE EXTREMIS_DEBUG_MENU=1)
+add_executable(bomb_tests bomb_tests.cpp)
+target_link_libraries(bomb_tests PRIVATE player_vitals)
+add_test(NAME placed_bomb_clock COMMAND bomb_tests)
+# Exercise F5–F11 in every configuration. Only these test copies need the
+# diagnostic handlers. The test itself uses the linked session's declarations.
+set(survival_test_sources
+    ${PROJECT_SOURCE_DIR}/src/extremis/gameplay/survival_session.cpp
+    ${PROJECT_SOURCE_DIR}/src/platform/sdl/input/survival_input.cpp)
+set_source_files_properties(${survival_test_sources} PROPERTIES COMPILE_DEFINITIONS EXTREMIS_DEBUG_MENU=1)
+add_executable(survival_session_tests survival_session_tests.cpp ${survival_test_sources})
 target_link_libraries(survival_session_tests PRIVATE session_interfaces player_control sdl_input)
 add_test(NAME survival_session COMMAND survival_session_tests "${PROJECT_BINARY_DIR}/survival-test-data")
 add_executable(hud_tests hud_tests.cpp)
@@ -136,7 +143,6 @@ add_executable(plane_tests plane_tests.cpp ${PROJECT_SOURCE_DIR}/src/extremis/re
 target_link_libraries(plane_tests PRIVATE extremis_render_diagnostics Vortex::CPU wall_material doors sprites original_hud SDL3::SDL3)
 add_test(NAME floor_ceiling COMMAND plane_tests "${PROJECT_BINARY_DIR}/plane-test-data")
 add_executable(player_input_tests player_input_tests.cpp)
-target_compile_definitions(player_input_tests PRIVATE $<$<CONFIG:Debug>:EXTREMIS_DEBUG_MENU=1>)
 target_link_libraries(player_input_tests PRIVATE player_control session_interfaces sdl_input weapon_fire)
 add_test(NAME player_input_events COMMAND player_input_tests)
 add_executable(door_control_tests door_control_tests.cpp)
@@ -155,6 +161,16 @@ add_test(NAME game_lab_reader COMMAND game_lab_tests
 add_executable(enhanced_gore_tests enhanced_gore_tests.cpp)
 target_link_libraries(enhanced_gore_tests PRIVATE enemies player_collision Vortex::CPU)
 add_test(NAME vortex_enhanced_gore COMMAND enhanced_gore_tests)
+
+# Both suites use assert as their test oracle, including in optimized builds.
+foreach(test IN ITEMS enhanced_gore_tests port_menu_tests)
+    if(MSVC)
+        target_compile_options(${test} PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(${test} PRIVATE -UNDEBUG)
+    endif()
+endforeach()
+
 add_executable(first_person_tests first_person_tests.cpp)
 target_link_libraries(first_person_tests PRIVATE extremis_render_diagnostics wall_material Vortex::CPU doors sprites original_hud SDL3::SDL3)
 add_test(NAME first_person_renderer COMMAND first_person_tests)
@@ -168,7 +184,6 @@ add_test(NAME texture_bank_reader COMMAND texture_bank_tests
 
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_executable(debug_menu_tests debug_menu_tests.cpp ${PROJECT_SOURCE_DIR}/src/app/diagnostics/debug_menu.cpp)
-    target_compile_definitions(debug_menu_tests PRIVATE EXTREMIS_DEBUG_MENU=1)
     target_link_libraries(debug_menu_tests PRIVATE session_interfaces Vortex::PresentationSDL SDL3::SDL3)
     if(EXTREMIS_TEST_DATA_DIR)
         add_test(NAME native_debug_menu COMMAND debug_menu_tests "${test_lab}")
@@ -181,12 +196,10 @@ add_test(NAME original_shuttle COMMAND original_shuttle_tests)
 
 add_executable(shuttle_session_tests shuttle_session_tests.cpp)
 target_link_libraries(shuttle_session_tests PRIVATE shuttle_session)
-target_compile_definitions(shuttle_session_tests PRIVATE $<$<CONFIG:Debug>:EXTREMIS_DEBUG_MENU=1>)
 add_test(NAME shuttle_session COMMAND shuttle_session_tests)
 
 add_executable(level22_communication_tests level22_communication_tests.cpp)
 target_link_libraries(level22_communication_tests PRIVATE level22_communication session_interfaces door_control)
-target_compile_definitions(level22_communication_tests PRIVATE $<$<CONFIG:Debug>:EXTREMIS_DEBUG_MENU=1>)
 add_test(NAME level22_communication COMMAND level22_communication_tests)
 
 

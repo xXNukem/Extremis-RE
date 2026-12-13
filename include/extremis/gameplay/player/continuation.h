@@ -8,6 +8,8 @@
 
 namespace continuation {
 
+inline constexpr unsigned codeLength = 8;
+
 struct Checkpoint {
     std::string_view code;
     unsigned zone;

@@ -1,20 +1,22 @@
 #pragma once
-#include <vortex/core/rational_time.h>
 
+#include "extremis/gameplay/enemies/enemy_effects.h"
+#include "extremis/gameplay/player/camera.h"
+#include "extremis/gameplay/player/player_vitals.h"
+#include "extremis/render/first_person/sprites/sprite_scene.h"
+#include "extremis/world/door.h"
+#include "extremis/world/player_collision.h"
+
+#include <vortex/core/rational_time.h>
+#include <vortex/effects/particle_visuals.h>
+
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <vector>
-#include "extremis/render/first_person/sprites/sprite_scene.h"
-#include "extremis/world/player_collision.h"
-#include "extremis/gameplay/player/player_vitals.h"
-#include "extremis/gameplay/player/camera.h"
-#include "extremis/gameplay/enemies/enemy_effects.h"
-#include "extremis/gameplay/enemies/enhanced_gore.h"
-#include "vortex/effects/particle_visuals.h"
-#include "extremis/world/door.h"
-#include <functional>
 
 namespace vortex { struct RegionActorOrder; }
 namespace enemies {
@@ -39,6 +41,7 @@ public:
                          const collision::World& walls) const;
     std::vector<unsigned> takeSounds();
     // DOS connected-sector membership, shared with behavior 2 activation.
+    // The connection words in level decide visibility. Moving door faces are ignored.
     bool blocksInterface(const game_lab::Level& level, const Camera& camera,
                          const std::vector<doors::Door>& dynamicDoors = {}) const;
     // MONS9 death requests the DOS ending; presentation remains with the caller.
@@ -78,7 +81,13 @@ private:
     bool directionalCycle_=false;
     double baseHeight_=270;
     void rebuildScene();
-    void spawnEnhancedGore(std::size_t index, const Camera& camera);
+    collision::Point position(std::size_t index) const;
+    // A supplied lookup may itself be empty when the camera is outside all polygons.
+    static std::vector<bool> visibleSectors(const game_lab::Level& level, const Camera& camera,
+                                           const std::optional<collision::Location>* knownLocation = nullptr);
+    void finishDeath(std::size_t index, const Camera& camera);
+    void startReaction();
+    void waitFrame(game_lab::EnemyRecord& enemy, bool mirrorOnWrap) const;
     void advance5(std::size_t index, const game_lab::Level& level, const Camera& camera,
                   const collision::World& walls, std::optional<collision::Location> playerLocation,
                   const std::vector<doors::Door>& dynamicDoors, const sprites::Scene* objets);

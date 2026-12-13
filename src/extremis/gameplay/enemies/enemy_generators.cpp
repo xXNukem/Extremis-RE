@@ -1,10 +1,10 @@
+#include "extremis/gameplay/enemies/enemy_system.h"
 #include "extremis/gameplay/player/blast.h"
+
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
-#include "extremis/gameplay/enemies/enemy_system.h"
-
-#include <algorithm>
 
 namespace enemies {
 namespace {
@@ -24,12 +24,7 @@ void System::updateGenerators(const game_lab::Level& level, const Camera& camera
     campaignAccumulator = std::uint16_t(campaignAccumulator + ticks);
     if (campaignAccumulator < 800 || campaignAccumulator >= 0x8000) return;
     campaignAccumulator = 0;
-    auto source = camera.sector;
-    if (!source) {
-        const auto location = collision::locate(level,{camera.x,camera.y});
-        if (location) source = location->sector;
-    }
-    const auto visible = doors::connectedSectors(level,source.value_or(level.sectors.size()));
+    const auto visible = visibleSectors(level, camera);
     auto slot = records_.begin();
     for (const auto sectorIndex : level.generatorSectors) {
         if (sectorIndex >= level.sectors.size() || visible[sectorIndex]) continue;

@@ -1,13 +1,11 @@
+#include "test_check.h"
 #include "extremis/gameplay/player/placed_bomb.h"
 
+#include <exception>
 #include <iostream>
-#include <stdexcept>
 
 namespace {
-void check(bool result, const char* message)
-{
-    if (!result) throw std::runtime_error(message);
-}
+using extremis_test::check;
 void countdown()
 {
     player::PlacedBomb bomb;

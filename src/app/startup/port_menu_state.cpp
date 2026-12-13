@@ -1,21 +1,22 @@
-#include <string>
-#include <utility>
-#include <vector>
-#include "extremis/render/first_person/presentation/view_scale.h"
-#include "extremis/gameplay/player/continuation.h"
 #include "app/startup/port_menu_state.h"
 
+#include "extremis/render/first_person/presentation/view_scale.h"
+#include "extremis/gameplay/player/continuation.h"
 #include "port_menu_layout.h"
+
 #include <vortex/input/pointer.h>
 #include <vortex/platform/sdl_presentation.h>
-
 #include <SDL3/SDL_render.h>
 #include <SDL3/SDL_log.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace {
 using app::menu_detail::menuLeft;
@@ -25,12 +26,20 @@ using app::menu_detail::rowTop;
 using app::menu_detail::submenuLeft;
 using app::menu_detail::submenuRight;
 
-constexpr std::array<std::string_view,4> mainLabels{{"NEW GAME","LOAD GAME","OPTIONS","EXIT"}};
-constexpr std::array<std::string_view,5> inGameLabels{{"BACK TO GAME","NEW GAME","LOAD GAME","OPTIONS","EXIT"}};
-constexpr std::array<std::string_view,7> optionsLabels{{
-    "options.video","options.audio","options.controls","options.language","options.gameplay","options.graphics","options.back"
+constexpr std::array<std::string_view, 5> mainLabels{{
+    "pause.back_to_game", "menu.new_game", "menu.load_game", "menu.options", "menu.exit"
+}};
+// The startup menu omits Resume. Both menus use the same remaining actions.
+constexpr unsigned mainRow(unsigned row, bool inGame) { return inGame ? row : row + 1; }
+
+struct OptionPage { std::string_view title; PortMenuPage page; };
+constexpr std::array<OptionPage, 6> options{{
+    {"options.video", PortMenuPage::Video}, {"options.audio", PortMenuPage::Audio},
+    {"options.controls", PortMenuPage::Controls}, {"options.language", PortMenuPage::Language},
+    {"options.gameplay", PortMenuPage::Gameplay}, {"options.graphics", PortMenuPage::Graphics}
 }};
 constexpr std::array<std::string_view,4> aspectValues{{"4:3","16:9","21:9","AUTO"}};
+constexpr unsigned automaticAspect = unsigned(aspectValues.size() - 1);
 constexpr std::array<std::string_view,3> languageLabels{{"ENGLISH","ESPAÑOL","FRANÇAIS"}};
 constexpr std::array<UserLanguage,3> languageValues{{UserLanguage::English,UserLanguage::Spanish,UserLanguage::French}};
 
@@ -58,7 +67,7 @@ void PortMenuState::setDisplaySize(int width,int height)
 
 void PortMenuState::setVideoChoices(unsigned aspect,unsigned resolution)
 {
-    settings_.render.preferences.aspectChoice=std::min(aspect,unsigned(aspectValues.size()-1));
+    settings_.render.preferences.aspectChoice = std::min(aspect, automaticAspect);
     resolution_=std::min(resolution,unsigned(videoModes_.size()));
 }
 
@@ -122,12 +131,12 @@ VideoRenderMode PortMenuState::selectedRenderMode() const
 unsigned PortMenuState::rowCount() const
 {
     switch(page_) {
-    case PortMenuPage::Main: return inGame_?5:4;
-    case PortMenuPage::Options: return unsigned(optionsLabels.size());
+    case PortMenuPage::Main: return unsigned(mainLabels.size()) - (inGame_ ? 0u : 1u);
+    case PortMenuPage::Options: return unsigned(options.size()) + 1;
     case PortMenuPage::Video: return 6;
     case PortMenuPage::Graphics: return 5;
     case PortMenuPage::Audio: case PortMenuPage::Controls: return 2;
-    case PortMenuPage::Gameplay: return 4;
+    case PortMenuPage::Gameplay:
     case PortMenuPage::Language: return 4;
     case PortMenuPage::Password: return 3;
     }
@@ -136,84 +145,100 @@ unsigned PortMenuState::rowCount() const
 
 const char* PortMenuState::pageTitle() const
 {
-    switch(page_) {
-    case PortMenuPage::Options: return localization::byEnglish("OPTIONS",settings_.language).data();
-    case PortMenuPage::Video: return localization::byEnglish("VIDEO",settings_.language).data();
-    case PortMenuPage::Graphics: return localization::byId("options.graphics",settings_.language).data();
-    case PortMenuPage::Audio: return localization::byEnglish("AUDIO",settings_.language).data();
-    case PortMenuPage::Controls: return localization::byEnglish("CONTROLS",settings_.language).data();
-    case PortMenuPage::Gameplay: return localization::byId("options.gameplay",settings_.language).data();
-    case PortMenuPage::Language: return localization::byEnglish("LANGUAGE",settings_.language).data();
-    case PortMenuPage::Password: return localization::byEnglish("CONTINUATION CODE",settings_.language).data();
-    case PortMenuPage::Main: break;
+    if (page_ == PortMenuPage::Options) return localization::byId("menu.options", language()).data();
+    if (page_ == PortMenuPage::Password) return localization::byId("password.heading", language()).data();
+    for (const auto& option : options) {
+        if (option.page == page_) return localization::byId(option.title, language()).data();
     }
     return "";
+}
+
+std::string PortMenuState::videoLabel(unsigned row) const
+{
+    const auto text = [&](std::string_view id) { return std::string(localization::byId(id, language())); };
+    switch (row) {
+    case 0: {
+        const auto aspect = aspectChoice();
+        auto label = text("options.aspect_ratio") + " : " + std::string(aspectValues[aspect]);
+        if (aspect == automaticAspect)
+            label += " (" + std::string(detectedAspect(monitorWidth_, monitorHeight_)) + ")";
+        return label;
+    }
+    case 1: {
+        const auto [width, height] = videoDimensions();
+        auto label = text("options.resolution") + " : " + std::to_string(width) + " X " + std::to_string(height);
+        if (resolution_ == automaticResolution) label += " (ORIGINAL)";
+        else if (const auto* mode = selectedVideoMode(); mode && mode->nativeMax) label += " (MAX)";
+        return label;
+    }
+    case 2: {
+        using platform::sdl::RenderBackend;
+        const auto prefix = text("options.renderer") + " : ";
+        if (settings_.backend == RenderBackend::CPU) return prefix + "VORTEX CPU";
+        if (settings_.backend == RenderBackend::GPU) return prefix + "VORTEX GPU";
+        return prefix + text("options.automatic");
+    }
+    case 3:
+        if (!vsyncInterval_) return "VSYNC : " + text("options.unavailable");
+        return "VSYNC : " + text(*vsyncInterval_ == SDL_RENDERER_VSYNC_DISABLED ? "options.off" : "options.on");
+    case 4:
+        return text("options.field_of_view") + " : " + std::to_string(settings_.render.preferences.fovDegrees);
+    default: return {};
+    }
 }
 
 std::string PortMenuState::label(unsigned row) const
 {
-    if (row>=rowCount()) return "";
-    switch(page_) {
-    case PortMenuPage::Main: return std::string(localization::byEnglish(inGame_?inGameLabels[row]:mainLabels[row],settings_.language));
-    case PortMenuPage::Options: return std::string(localization::byId(optionsLabels[row],settings_.language));
-    case PortMenuPage::Video: {
-        const auto& video = settings_.render.preferences;
-        switch(row) {
-        case 0: return std::string(localization::byId("options.aspect_ratio",settings_.language))+" : "+std::string(aspectValues[video.aspectChoice])+
-                       (video.aspectChoice==3?" ("+std::string(detectedAspect(monitorWidth_,monitorHeight_))+")":"");
-        case 1: {
-            const auto [w,h]=videoDimensions();
-            return std::string(localization::byId("options.resolution",settings_.language))+" : "+std::to_string(w)+" X "+std::to_string(h)+
-                (resolution_==0 ? " (ORIGINAL)" :
-                 (selectedVideoMode() && selectedVideoMode()->nativeMax ? " (MAX)":""));
-        }
-        case 3:
-            if (!vsyncInterval_) return "VSYNC : "+std::string(localization::byId("options.unavailable",settings_.language));
-            return "VSYNC : "+std::string(localization::byId(*vsyncInterval_ == SDL_RENDERER_VSYNC_DISABLED?"options.off":"options.on",settings_.language));
-        case 2: {
-            const auto backend=settings_.backend;
-            const auto value=backend==platform::sdl::RenderBackend::CPU?"VORTEX CPU":
-                backend==platform::sdl::RenderBackend::GPU?"VORTEX GPU":localization::byId("options.automatic",settings_.language);
-            return std::string(localization::byId("options.renderer",settings_.language))+" : "+std::string(value);
-        }
-        case 4: return std::string(localization::byId("options.field_of_view",settings_.language))+" : "+std::to_string(video.fovDegrees);
-        default: return std::string(localization::byId("options.back",settings_.language));
-        }
-    }
+    const unsigned count = rowCount();
+    if (row >= count) return {};
+    const auto text = [&](std::string_view id) { return std::string(localization::byId(id, language())); };
+    const auto toggle = [&](std::string_view id, bool enabled) {
+        return text(id) + " : " + text(enabled ? "options.on" : "options.off");
+    };
+    if (page_ != PortMenuPage::Main && row == count - 1) return text("options.back");
+
+    switch (page_) {
+    case PortMenuPage::Main: return text(mainLabels[mainRow(row, inGame_)]);
+    case PortMenuPage::Options: return text(options[row].title);
+    case PortMenuPage::Video: return videoLabel(row);
     case PortMenuPage::Graphics: {
-        const auto& v=settings_.render.preferences;
-        const std::string_view names[]{"options.fisheye","options.floor_ceiling","options.colored_lights","options.enhanced_gore"};
-        const bool values[]{v.fisheyeEnabled,v.floorAndCeiling,v.coloredLights,v.enhancedGore};
-        if(row==4) return std::string(localization::byId("options.back",settings_.language));
-        return std::string(localization::byId(names[row],settings_.language))+" : "+
-               std::string(localization::byId(values[row]?"options.on":"options.off",settings_.language));
+        const auto& video = settings_.render.preferences;
+        if (row == 0) return toggle("options.fisheye", video.fisheyeEnabled);
+        if (row == 1) return toggle("options.floor_ceiling", video.floorAndCeiling);
+        if (row == 2) return toggle("options.colored_lights", video.coloredLights);
+        return toggle("options.enhanced_gore", video.enhancedGore);
     }
+    case PortMenuPage::Gameplay:
+        if (row == 0) return toggle("options.ignore_locker_codes", settings_.ignoreLockerCodes);
+        if (row == 1) return toggle("options.multiple_weapon_slots", settings_.enableMultipleWeaponSlots);
+        return toggle("options.enhanced_map", settings_.enhancedMap);
     case PortMenuPage::Audio:
-        return row==0?std::string(localization::byId("options.master_volume",settings_.language))+" : "+std::to_string(settings_.masterVolume):std::string(localization::byId("options.back",settings_.language));
-    case PortMenuPage::Gameplay: {
-        if (row==3) return std::string(localization::byId("options.back",settings_.language));
-        const std::string_view names[]{"options.ignore_locker_codes","options.multiple_weapon_slots","options.enhanced_map"};
-        const bool enabled=row==0 ? settings_.ignoreLockerCodes : row==1 ? settings_.enableMultipleWeaponSlots : settings_.enhancedMap;
-        return std::string(localization::byId(names[row],settings_.language))+" : "+
-               std::string(localization::byId(enabled?"options.on":"options.off",settings_.language));
-    }
+        return text("options.master_volume") + " : " + std::to_string(settings_.masterVolume);
     case PortMenuPage::Controls:
-        return row==0?std::string(localization::byId("options.control_scheme",settings_.language))+" : "+(settings_.classicControls?std::string(localization::byId("options.classic",settings_.language)):std::string(localization::byId("options.modern",settings_.language))):std::string(localization::byId("options.back",settings_.language));
+        return text("options.control_scheme") + " : " + text(settings_.classicControls ? "options.classic" : "options.modern");
     case PortMenuPage::Password:
-        if (row==2) return std::string(localization::byId("options.back",settings_.language));
-        if (row==0) return password_ + std::string(8-password_.size(), '.');
-        if (passwordSubmitted_) return checkpoint_ ? std::string(localization::byId("password.accepted",settings_.language)) : std::string(localization::byId("password.refused",settings_.language));
-        return std::string(localization::byId("password.enter_confirm",settings_.language));
-    case PortMenuPage::Language:
-        return row==3?std::string(localization::byId("options.back",settings_.language)):std::string(languageLabels[row])+(languageValues[row]==settings_.language?" - "+std::string(localization::byId("options.selected",settings_.language)) : "");
+        if (row == 0) return password_ + std::string(continuation::codeLength - password_.size(), '.');
+        if (!passwordSubmitted_) return text("password.enter_confirm");
+        return text(checkpoint_ ? "password.accepted" : "password.refused");
+    case PortMenuPage::Language: {
+        std::string name(languageLabels[row]);
+        if (languageValues[row] == language()) name += " - " + text("options.selected");
+        return name;
     }
-    return "";
+    }
+    return {};
 }
 
 void PortMenuState::back()
 {
-    page_=page_==PortMenuPage::Options?PortMenuPage::Main:PortMenuPage::Options;
-    selection_=0;
+    if (page_ == PortMenuPage::Password) {
+        password_.clear();
+        checkpoint_ = nullptr;
+        page_ = PortMenuPage::Main;
+    } else {
+        page_ = page_ == PortMenuPage::Options ? PortMenuPage::Main : PortMenuPage::Options;
+    }
+    selection_ = 0;
 }
 
 void PortMenuState::changeValue(int delta)
@@ -222,7 +247,11 @@ void PortMenuState::changeValue(int delta)
     switch(page_) {
     case PortMenuPage::Video:
         switch(selection_) {
-        case 0: video.aspectChoice=unsigned((int(video.aspectChoice)+delta+int(aspectValues.size()))%int(aspectValues.size())); break;
+        case 0: {
+            constexpr int choices = int(aspectValues.size());
+            video.aspectChoice = unsigned((int(aspectChoice()) + delta + choices) % choices);
+            break;
+        }
         case 1: {
             const int choices=int(videoModes_.size())+1;
             resolution_=unsigned((int(resolution_)+delta+choices)%choices);
@@ -279,117 +308,83 @@ void PortMenuState::changeValue(int delta)
 
 PortMenuChoice PortMenuState::activate()
 {
-    switch(page_) {
-    case PortMenuPage::Main:
-        if(inGame_ && selection_==0) return PortMenuChoice::Resume;
-        if(selection_==(inGame_?1u:0u)) return PortMenuChoice::NewGame;
-        if(selection_==(inGame_?3u:2u)) {page_=PortMenuPage::Options;selection_=0;}
-        if(selection_==(inGame_?4u:3u)) return PortMenuChoice::Exit;
-        if (selection_==(inGame_?2u:1u)) {
+    if (page_ == PortMenuPage::Main) {
+        switch (mainRow(selection_, inGame_)) {
+        case 0: return PortMenuChoice::Resume;
+        case 1: return PortMenuChoice::NewGame;
+        case 2:
             password_.clear();
-            passwordSubmitted_=false;
-            checkpoint_=nullptr;
-            page_=PortMenuPage::Password;
-            selection_=0;
+            passwordSubmitted_ = false;
+            checkpoint_ = nullptr;
+            page_ = PortMenuPage::Password;
+            break;
+        case 3: page_ = PortMenuPage::Options; break;
+        case 4: return PortMenuChoice::Exit;
         }
-        break;
-    case PortMenuPage::Options:
-        if(selection_==optionsLabels.size()-1) back();
-        else {
-            page_=static_cast<PortMenuPage>(int(PortMenuPage::Video)+int(selection_));
-            selection_=0;
-            if (page_==PortMenuPage::Video) {
-                vsyncChangeFailed_=false;
-                refreshVSync();
-            }
+        selection_ = 0;
+    } else if (selection_ == rowCount() - 1) {
+        if (!passwordSubmitted_) back();
+    } else if (page_ == PortMenuPage::Options) {
+        page_ = options[selection_].page;
+        selection_ = 0;
+        if (page_ == PortMenuPage::Video) {
+            vsyncChangeFailed_ = false;
+            refreshVSync();
         }
-        break;
-    case PortMenuPage::Video:
-        if(selection_==5) back(); else changeValue(1);
-        break;
-    case PortMenuPage::Graphics:
-        if(selection_==4) back(); else changeValue(1);
-        break;
-    case PortMenuPage::Audio: case PortMenuPage::Controls:
-        if(selection_==1) back(); else changeValue(1);
-        break;
-    case PortMenuPage::Gameplay:
-        if(selection_==3) back(); else changeValue(1);
-        break;
-    case PortMenuPage::Password:
-        if (selection_==2 && !passwordSubmitted_) {
-            page_=PortMenuPage::Main;
-            selection_=0;
-            password_.clear();
-            checkpoint_=nullptr;
-        }
-        break;
-    case PortMenuPage::Language:
-        if(selection_==3) back(); else changeValue(1);
-        break;
+    } else if (page_ != PortMenuPage::Password) {
+        changeValue(1);
     }
     return PortMenuChoice::None;
 }
 
-int PortMenuState::hitTest(float x,float y,unsigned count,bool submenu)
+int PortMenuState::hitTest(float x, float y) const
 {
-    const float left=submenu?submenuLeft:menuLeft;
-    const float right=submenu?submenuRight:menuRight;
-    const auto hit=vortex::input::firstRegion({x,y},count,[&](std::size_t i) {
-        const float top=rowTop(unsigned(i),count,submenu);
-        return vortex::BoxBounds{{left,top},{right,top+rowHeight}};
-    },vortex::BoxBoundary::closed,vortex::BoxBoundary::halfOpen);
-    return hit ? int(*hit) : -1;
+    const bool submenu = page_ != PortMenuPage::Main;
+    const unsigned count = rowCount();
+    const float left = submenu ? submenuLeft : menuLeft;
+    const float right = submenu ? submenuRight : menuRight;
+    const auto hit = vortex::input::firstRegion({x, y}, count, [&](std::size_t i) {
+        const float top = rowTop(unsigned(i), count, submenu);
+        return vortex::BoxBounds{{left, top}, {right, top + rowHeight}};
+    }, vortex::BoxBoundary::closed, vortex::BoxBoundary::halfOpen);
+    // Only Back is a pointer target on the code entry page.
+    if (!hit || (page_ == PortMenuPage::Password && *hit != count - 1)) return -1;
+    return int(*hit);
 }
 
-bool PortMenuState::pointerMove(float x,float y)
+bool PortMenuState::pointerMove(float x, float y)
 {
-    if (page_==PortMenuPage::Password) {
-        const int hit=hitTest(x,y,rowCount(),true);
-        if (hit!=2 || selection_==2) return false;
-        selection_=2;
-        return true;
-    }
-    const int hit=hitTest(x,y,rowCount(),page_!=PortMenuPage::Main);
-    if (hit<0 || unsigned(hit)==selection_) return false;
-    selection_=unsigned(hit);
+    const int hit = hitTest(x, y);
+    if (hit < 0 || unsigned(hit) == selection_) return false;
+    selection_ = unsigned(hit);
     return true;
 }
 
-PortMenuChoice PortMenuState::pointerClick(float x,float y)
+PortMenuChoice PortMenuState::pointerClick(float x, float y)
 {
-    if (page_==PortMenuPage::Password) {
-        if (hitTest(x,y,rowCount(),true)!=2) return PortMenuChoice::None;
-        selection_=2;
-        return activate();
-    }
-    const int hit=hitTest(x,y,rowCount(),page_!=PortMenuPage::Main);
-    if (hit<0) return PortMenuChoice::None;
-    selection_=unsigned(hit);
+    const int hit = hitTest(x, y);
+    if (hit < 0) return PortMenuChoice::None;
+    selection_ = unsigned(hit);
     return activate();
 }
 
 PortMenuChoice PortMenuState::key(SDL_Scancode pressed,bool repeated)
 {
     if (repeated) return PortMenuChoice::None;
+    const bool enter = pressed == SDL_SCANCODE_RETURN || pressed == SDL_SCANCODE_KP_ENTER;
     if (page_==PortMenuPage::Password) {
         if (passwordSubmitted_) return PortMenuChoice::None;
         if (pressed==SDL_SCANCODE_ESCAPE) {
-            page_=PortMenuPage::Main;
-            selection_=0;
-            password_.clear();
-            checkpoint_=nullptr;
+            back();
             return PortMenuChoice::None;
         }
         if (pressed==SDL_SCANCODE_UP || pressed==SDL_SCANCODE_DOWN) {
             selection_=selection_==2 ? 0u : 2u;
             return PortMenuChoice::None;
         }
-        if (selection_==2 && (pressed==SDL_SCANCODE_RETURN ||
-                              pressed==SDL_SCANCODE_KP_ENTER))
-            return activate();
+        if (selection_ == 2 && enter) return activate();
         if (pressed==SDL_SCANCODE_BACKSPACE && !password_.empty()) password_.pop_back();
-        if ((pressed==SDL_SCANCODE_RETURN || pressed==SDL_SCANCODE_KP_ENTER) && password_.size()==8) {
+        if (enter && password_.size() == continuation::codeLength) {
             checkpoint_=continuation::find(password_);
             passwordSubmitted_=true;
         }
@@ -408,8 +403,7 @@ PortMenuChoice PortMenuState::key(SDL_Scancode pressed,bool repeated)
         changeValue(-1);
     else if (pressed==SDL_SCANCODE_RIGHT || pressed==SDL_SCANCODE_D)
         changeValue(1);
-    else if (pressed==SDL_SCANCODE_RETURN || pressed==SDL_SCANCODE_KP_ENTER ||
-             pressed==SDL_SCANCODE_SPACE || pressed==SDL_SCANCODE_E)
+    else if (enter || pressed == SDL_SCANCODE_SPACE || pressed == SDL_SCANCODE_E)
         return activate();
     return PortMenuChoice::None;
 }
@@ -418,7 +412,7 @@ void PortMenuState::typePassword(std::string_view text)
 {
     if (page_!=PortMenuPage::Password || passwordSubmitted_) return;
     for (char c:text) {
-        if (password_.size()==8) break;
+        if (password_.size() == continuation::codeLength) break;
         if (const char normalized=continuation::normalize(c)) {
             password_+=normalized;
             selection_=0; // Typing always focuses the password, not Back.
@@ -462,7 +456,8 @@ bool PortMenuState::videoModeAvailable() const
 
 unsigned PortMenuState::aspectChoice() const
 {
-    return settings_.render.preferences.aspectChoice;
+    // UserSettings is borrowed and can change after the menu was opened.
+    return std::min(settings_.render.preferences.aspectChoice, automaticAspect);
 }
 
 unsigned PortMenuState::resolutionChoice() const

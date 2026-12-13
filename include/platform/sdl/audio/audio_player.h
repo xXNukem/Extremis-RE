@@ -1,11 +1,12 @@
 #pragma once
 
+#include "extremis/audio/audio_mixer.h"
+
+#include "vortex/audio/sdl_player.h"
+
 #include <cstddef>
 #include <filesystem>
-#include <optional>
 #include <string>
-#include "extremis/audio/audio_mixer.h"
-#include "vortex/audio/sdl_player.h"
 
 namespace audio {
 // Translate DSS resources and native playback flags at the game boundary.

@@ -1,12 +1,14 @@
+#include "extremis/world/player_collision.h"
+
+#include "extremis/resources/sector_coordinates.h"
+
 #include <vortex/core/geometry/polygon.h>
 #include <vortex/core/geometry/circle_sweep.h>
 #include <vortex/core/geometry/segment.h>
-#include <cstddef>
-#include "extremis/world/player_collision.h"
-#include "extremis/resources/sector_coordinates.h"
 
-#include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 
 namespace collision {
@@ -61,13 +63,7 @@ std::optional<double> rayDistance(const World& faces, Point start, Point directi
 World staticWorld(const game_lab::Level& level)
 {
     World world;
-    for (const auto& sector : level.sectors) {
-        for (const auto& wall : sector.walls) {
-            if ((wall.type & 0xf000) == 0x1000) continue;
-            world.push_back({game_lab::worldVertex(sector, wall.vertexA),
-                             game_lab::worldVertex(sector, wall.vertexB)});
-        }
-    }
+    game_lab::visitStaticWalls(level, [&](Point a, Point b, std::uint16_t) { world.push_back({a, b}); });
     return world;
 }
 

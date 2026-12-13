@@ -13,9 +13,10 @@
 namespace original_shuttle {
 enum class Scene { Startup, Hangar, Nav3, Nav4, Explosion, Cruise, Nav7, Nav8, Arrival, Base, Done };
 struct Stage { const char* visual; const char* sound; unsigned frames, interval; };
+// The terminal Scene::Done has no resource record. Invalid scene numbers throw std::out_of_range.
 const Stage& stage(Scene scene);
 struct Resources {
-    std::array<anm_format::Animation,10> visuals;
+    std::array<anm_format::Animation, static_cast<unsigned>(Scene::Done)> visuals;
     std::array<std::vector<spr_format::Image>,4> sprites; // INST, INS2, SEQ2, INBASE
     std::array<std::string,4> text;
 };
@@ -36,7 +37,9 @@ public:
 private:
     void enter(Scene scene);
     void draw();
-    void callback();
+    void drawConsole();
+    void drawStars();
+    void stepBase(bool retrace);
     void colors(unsigned brightness=100);
     void sprite(unsigned bank,int number,int x,int y,int w=-1,int h=-1);
     Resources resources_;

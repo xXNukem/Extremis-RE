@@ -1,23 +1,30 @@
-#include <vortex/platform/sdl_presentation.h>
-#include <filesystem>
 #include "app_session.h"
-
 #include "app/session/victory_session.h"
 #include "extremis/audio/game_audio.h"
 #include "extremis/cinematics/player_death.h"
 #include "extremis/render/first_person/presentation/first_person_view.h"
+#include "extremis/ui/original_hud.h"
 #include "platform/sdl/input/player_input.h"
 
+#include <vortex/input/sdl_input.h>
+#include <vortex/platform/sdl_presentation.h>
 #include <SDL3/SDL.h>
+
 #include <exception>
+#include <filesystem>
 
 namespace {
-bool drawDeath(FirstPersonRenderer& presenter,const player::DeathPresentation& death) {
-    if(presenter.hasResidentFrame() && death.stage()==player::DeathPresentation::Stage::Tint) {
-        const unsigned gb=death.cause()==player::DeathCause::Health?0:63;
-        return presenter.drawResidentEntry({death.tintPercent(),{63,gb,gb}});
-    }
-    return presenter.drawFrame(death.pixels());
+bool presentDeath(SDL_Renderer* renderer, FirstPersonRenderer& presenter, const player::DeathPresentation& death)
+{
+    const bool presented = vortex::presentation::presentFrame(renderer, [&] {
+        if (presenter.hasResidentFrame() && death.stage() == player::DeathPresentation::Stage::Tint) {
+            const unsigned gb = death.cause() == player::DeathCause::Health ? 0 : 63;
+            return presenter.drawResidentEntry({death.tintPercent(), {63, gb, gb}});
+        }
+        return presenter.drawFrame(death.pixels());
+    });
+    if (!presented) SDL_Log("Death presentation failed: %s", SDL_GetError());
+    return presented;
 }
 }
 namespace app {
@@ -40,9 +47,7 @@ AppSession::DeathFrame AppSession::advanceDeathPresentation(SDL_Window* window, 
         deathPresentation.cause()==player::DeathCause::Oxygen ? GameAudio::DeathSound::Oxygen :
         deathPresentation.cause()==player::DeathCause::SelfDestruction ? GameAudio::DeathSound::SelfDestruction : GameAudio::DeathSound::Health);
     if(deathPresentation.takeSoundStop()) gameAudio.stopEffects();
-    if(!vortex::presentation::presentFrame(renderer,[&]{return drawDeath(firstPerson,deathPresentation);})) {
-        SDL_Log("Death presentation failed: %s",SDL_GetError()); return DeathFrame::Error;
-    }
+    if (!presentDeath(renderer, firstPerson, deathPresentation)) return DeathFrame::Error;
     // DOS body scroll has no explicit wait. The port uses 32 ms
     // per step for visibility; original timing remains unverified.
     const auto stage=deathPresentation.stage();
@@ -58,23 +63,24 @@ AppSession::DeathFrame AppSession::beginDeathPresentation(SDL_Renderer* renderer
     const bool shipExpired=items.selfDestruction().expired();
     const auto deathCause=!survival.alive()?survival.vitals().deathCause():
         shipExpired?player::DeathCause::SelfDestruction:player::DeathCause::None;
-    if(deathCause!=player::DeathCause::None && !deathPresentation) return DeathFrame::Finished;
-    if(deathCause!=player::DeathCause::None && deathPresentation && !deathPresentation->active() && firstPerson.frame().size()==64000) {
-        gameAudio.stopEffects();
-        if(deathCause==player::DeathCause::SelfDestruction) {
-            try { deathPresentation->loadExplosion(std::filesystem::u8path(labPath).parent_path()/"DATA"); }
-            catch(const std::exception& error) {
-                SDL_Log("Ship explosion unavailable: %s",error.what());return DeathFrame::Error;
-            }
+    if (deathCause == player::DeathCause::None) return DeathFrame::Inactive;
+    if (!deathPresentation) return DeathFrame::Finished;
+    if (deathPresentation->active() || firstPerson.frame().size() != hud::width * hud::height)
+        return DeathFrame::Inactive;
+
+    gameAudio.stopEffects();
+    if (deathCause == player::DeathCause::SelfDestruction) {
+        try {
+            deathPresentation->loadExplosion(std::filesystem::u8path(labPath).parent_path() / "DATA");
+        } catch (const std::exception& error) {
+            SDL_Log("Ship explosion unavailable: %s", error.what());
+            return DeathFrame::Error;
         }
-        deathPresentation->begin(deathCause,firstPerson.frame());
-        items.clearInput(); playerInput.invalidateContext();
-        doorControl.beginFrame(false);
-        if(!vortex::presentation::presentFrame(renderer,[&]{return drawDeath(firstPerson,*deathPresentation);})) {
-            SDL_Log("Death presentation failed: %s",SDL_GetError()); return DeathFrame::Error;
-        }
-        return DeathFrame::Presented;
     }
-    return DeathFrame::Inactive;
+    deathPresentation->begin(deathCause, firstPerson.frame());
+    items.clearInput();
+    playerInput.invalidateContext();
+    doorControl.beginFrame(false);
+    return presentDeath(renderer, firstPerson, *deathPresentation) ? DeathFrame::Presented : DeathFrame::Error;
 }
 }

@@ -8,7 +8,7 @@
 namespace hud { class Renderer; }
 
 namespace extremis {
-// Horizontal extent of the original helmet cutout at this logical row.
+// Horizontal extent of the original helmet cutout at this logical row, zero outside the view.
 int helmetMargin(int y);
 struct ComposedFrame {
     const std::uint32_t* pixels;

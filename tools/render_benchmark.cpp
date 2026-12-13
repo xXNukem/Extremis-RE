@@ -1,32 +1,39 @@
-#include <cstddef>
-#include <algorithm>
-#include <array>
-#include <cstdint>
-#include <filesystem>
-#include <vector>
-#include "extremis/render/first_person/camera/camera_start.h"
 #include "render_benchmark.h"
-#include "app/diagnostics/player_debug.h"
-#include "vortex/render/first_person/planes/plane_material.h"
 
+#include "app/diagnostics/player_debug.h"
+#include "extremis/render/first_person/camera/camera_start.h"
 #include "extremis/render/first_person/presentation/first_person_view.h"
-#include "vortex/render/first_person/planes/plane_renderer.h"
+#include "extremis/render/first_person/scene/ray_queries.h"
 #include "ray_scene.h"
 #include "wall_columns.h"
+#include "../src/platform/sdl/diagnostic_session.h"
 
-#include <vortex/input/sdl_input.h>
+#include <SDL3/SDL.h>
+#include <vortex/platform/sdl_presentation.h>
+#include <vortex/render/first_person/planes/plane_material.h>
+#include <vortex/render/first_person/planes/plane_renderer.h>
+
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <exception>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <numeric>
+#include <ratio>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace render_benchmark {
 namespace {
+using platform::sdl::diagnostics::checkSdl;
 using extremis::render_detail::CameraProjection;
 using extremis::render_detail::columnRay;
 using extremis::render_detail::fillBackground;
@@ -47,17 +54,23 @@ void* SDLCALL countedCalloc(std::size_t n, std::size_t size) { ++allocations; re
 void* SDLCALL countedRealloc(void* pointer, std::size_t size) { ++allocations; return originalRealloc(pointer, size); }
 void SDLCALL countedFree(void* pointer) { originalFree(pointer); }
 
-void require(bool ok)
-{
-    if (!ok) throw std::runtime_error(SDL_GetError());
-}
-
 double since(Clock::time_point& start)
 {
     const auto now = Clock::now();
     const double ms = std::chrono::duration<double, std::milli>(now - start).count();
     start = now;
     return ms;
+}
+
+void rasterizeHit(std::vector<std::uint32_t>& pixels, const CameraProjection& projection,
+                  const WallCatalog& catalog, int x, const WallHit& hit)
+{
+    if (!std::isfinite(hit.distance)) return;
+    const auto sample = catalog.sample(hit);
+    const auto column = vortex::projectWall(projection.height, projection.focal,
+                                             projection.eyeHeight, wallHeight, hit.distance);
+    vortex::rasterizeWallColumn(pixels, projection.width, projection.height, x, hit.distance,
+                                column, sample.texture, sample.textureX, sample.color);
 }
 
 // Independent stage timer. Keep upload and queue separate here so that
@@ -69,7 +82,7 @@ Timings stagedFrame(Target& target, const game_lab::Level& level, const Camera& 
 {
     Timings result{};
     auto start = Clock::now();
-    require(SDL_SetRenderDrawColor(target.display.renderer(), 0, 0, 0, 255) && SDL_RenderClear(target.display.renderer()));
+    checkSdl(SDL_SetRenderDrawColor(target.display.renderer(), 0, 0, 0, 255) && SDL_RenderClear(target.display.renderer()));
     result[Clear] = since(start);
     fillBackground(pixels, target.width, target.height);
     result[Background] = since(start);
@@ -84,25 +97,29 @@ Timings stagedFrame(Target& target, const game_lab::Level& level, const Camera& 
     }
     result[Rays] = since(start);
     const WallCatalog catalog{&bank,nullptr,originalWalls};
-    for (int x = 0; x < target.width; ++x) {
-        if (!std::isfinite(hits[x].distance)) continue;
-        const auto sample=catalog.sample(hits[x]);
-        vortex::rasterizeWallColumn(pixels, target.width, target.height, x, hits[x].distance,
-                            vortex::projectWall(projection.height, projection.focal,
-                                   projection.eyeHeight, wallHeight, hits[x].distance),
-                            sample.texture,sample.textureX,sample.color);
-    }
+    for (int x = 0; x < target.width; ++x)
+        rasterizeHit(pixels, projection, catalog, x, hits[x]);
     result[Walls] = since(start);
-    require(SDL_UpdateTexture(target.texture.get(), nullptr, pixels.data(), target.width * 4));
+    checkSdl(SDL_UpdateTexture(target.texture.get(), nullptr, pixels.data(), target.width * 4));
     result[Upload] = since(start);
-    require(SDL_RenderTexture(target.display.renderer(), target.texture.get(), nullptr, nullptr));
+    checkSdl(SDL_RenderTexture(target.display.renderer(), target.texture.get(), nullptr, nullptr));
     result[Queue] = since(start);
-    require(drawPlayerDebug(target.display.renderer(), camera));
+    checkSdl(drawPlayerDebug(target.display.renderer(), camera));
     result[Overlay] = since(start);
-    require(SDL_RenderPresent(target.display.renderer()));
+    checkSdl(SDL_RenderPresent(target.display.renderer()));
     result[Present] = since(start);
     result[Total] = std::accumulate(result.begin(), result.begin() + Total, 0.0);
     return result;
+}
+
+void productionFrame(FirstPersonRenderer& production, SDL_Renderer* renderer,
+                     const game_lab::Level& level, const Camera& camera, const wall_textures::Bank& bank,
+                     const std::vector<doors::Door>& doors, const wall_textures::PlaneBank* planes)
+{
+    checkSdl(vortex::presentation::presentFrame(renderer, [&] {
+        return production.draw(level, camera, nullptr, &bank, &doors, planes) &&
+               drawPlayerDebug(renderer, camera);
+    }));
 }
 
 void verifyOutput(Target& target, const game_lab::Level& level, const Camera& camera,
@@ -112,22 +129,13 @@ void verifyOutput(Target& target, const game_lab::Level& level, const Camera& ca
 {
     if (!target.display.surface()) return; // Full framebuffer comparison on the deterministic software target.
     stagedFrame(target, level, camera, bank, doors, planes, pixels, hits);
-    std::vector<std::uint8_t> baseline(target.display.surface()->pitch * target.height);
-    std::memcpy(baseline.data(), target.display.surface()->pixels, baseline.size());
+    const auto* surface = target.display.surface();
+    std::vector<std::uint8_t> baseline(std::size_t(surface->pitch) * std::size_t(target.height));
+    std::memcpy(baseline.data(), surface->pixels, baseline.size());
     FirstPersonRenderer production(target.display.renderer());
-    require(vortex::presentation::presentFrame(target.display.renderer(),[&] {
-        return production.draw(level,camera,nullptr,&bank,&doors,planes) &&
-               drawPlayerDebug(target.display.renderer(),camera);
-    }));
+    productionFrame(production, target.display.renderer(), level, camera, bank, doors, planes);
     if (std::memcmp(baseline.data(), target.display.surface()->pixels, baseline.size()))
         throw std::runtime_error("Staged benchmark differs from production renderer");
-}
-
-void pumpEvents()
-{
-    if (vortex::input::pollWindow(0,[](const SDL_Event& event) {
-            return !vortex::input::closeRequested(event,0,true);
-        })!=vortex::input::PumpStatus::ready) throw std::runtime_error("Benchmark interrupted by window close");
 }
 
 std::vector<double> productionSamples(Target& target, const game_lab::Level& level,
@@ -139,13 +147,10 @@ std::vector<double> productionSamples(Target& target, const game_lab::Level& lev
     FirstPersonRenderer production(target.display.renderer());
     auto before = allocations.load();
     for (int i = -8; i < frames; ++i) {
-        pumpEvents();
+        pumpEvents("Benchmark interrupted by window close");
         if (i == 0) before = allocations.load();
         auto start = Clock::now();
-        require(vortex::presentation::presentFrame(target.display.renderer(),[&] {
-            return production.draw(level,camera,nullptr,&bank,&doors,planes) &&
-                   drawPlayerDebug(target.display.renderer(),camera);
-        }));
+        productionFrame(production, target.display.renderer(), level, camera, bank, doors, planes);
         if (paced) SDL_Delay(16);
         if (i >= 0) samples.push_back(since(start));
     }
@@ -158,14 +163,14 @@ Samples measure(Target& target, const game_lab::Level& level, const Camera& came
                 const wall_textures::PlaneBank* planes, int frames, bool paced,
                 std::uint64_t& allocationCount)
 {
-    std::vector<std::uint32_t> pixels(std::size_t(target.width) * target.height);
+    std::vector<std::uint32_t> pixels(std::size_t(target.width) * std::size_t(target.height));
     std::vector<WallHit> hits(target.width);
     verifyOutput(target, level, camera, bank, doors, planes, pixels, hits);
     Samples samples;
     samples.stages.reserve(frames);
     auto before = allocations.load();
     for (int i = -8; i < frames; ++i) {
-        pumpEvents();
+        pumpEvents("Benchmark interrupted by window close");
         if (i == 0) before = allocations.load();
         const auto frame = stagedFrame(target, level, camera, bank, doors, planes, pixels, hits);
         if (i >= 0) samples.stages.push_back(frame);
@@ -187,8 +192,10 @@ void printSamples(const Target& target, bool textured, bool open, bool paced, co
         std::cout << ',' << total / samples.stages.size();
     }
     const double ms = mean(samples.production);
-    std::cout << ',' << ms << ',' << percentile(samples.production, 0.5) << ','
-              << percentile(samples.production, 0.95) << ',' << 1000 / ms << ','
+    auto sorted = samples.production;
+    std::sort(sorted.begin(), sorted.end());
+    std::cout << ',' << ms << ',' << nearestRank(sorted, 0.5) << ','
+              << nearestRank(sorted, 0.95) << ',' << 1000 / ms << ','
               << allocationCount << '\n' << std::flush;
 }
 
@@ -207,16 +214,13 @@ void surfaceMicrobench(int width, int height, const Camera& camera, const game_l
         hits[x] = vortex::castPreparedSceneRay(scene,ray);
         columns[hits[x].distance < wall.distance ? 1 : 0].push_back(x);
     }
-    std::vector<std::uint32_t> pixels(std::size_t(width) * height);
+    std::vector<std::uint32_t> pixels(std::size_t(width) * std::size_t(height));
     const WallCatalog catalog{&bank,nullptr,originalWalls};
     for (int kind = 0; kind < 2; ++kind) {
         auto start = Clock::now();
-        for (int frame = 0; frame < 100; ++frame) for (const int x : columns[kind]) {
-            if (!std::isfinite(hits[x].distance)) continue;
-            const auto sample=catalog.sample(hits[x]);
-            vortex::rasterizeWallColumn(pixels, width, height, x, hits[x].distance, vortex::projectWall(p.height, p.focal,
-                                   p.eyeHeight, wallHeight, hits[x].distance),
-                                 sample.texture,sample.textureX,sample.color);
+        for (int frame = 0; frame < 100; ++frame) {
+            for (const int x : columns[kind])
+                rasterizeHit(pixels, p, catalog, x, hits[x]);
         }
         std::cerr << "surface," << width << ',' << height << ",door," << kind << ",columns,"
                   << columns[kind].size() << ",raster_ms," << since(start) / 100 << '\n';
@@ -231,7 +235,7 @@ void surfaceMicrobench(int width, int height, const Camera& camera, const game_l
         if (std::isfinite(hit.distance)) checksum += hit.distance;
     }
     std::cerr << "door_geometry," << width << ',' << height << ",ms," << since(start) / 100 << '\n';
-    consumed = checksum + pixels[width * height / 2];
+    consumed = checksum + pixels[pixels.size() / 2];
 }
 
 void microbench(int width, int height, const Camera& camera, const game_lab::Level& level)
@@ -272,12 +276,12 @@ Target createTarget(int width, int height, bool windowed)
     Target target;
     target.width = width;
     target.height = height;
-    if (windowed) require(target.display.open({"In Extremis render benchmark (no input)",width,height},
+    if (windowed) checkSdl(target.display.open({"In Extremis render benchmark (no input)",width,height},
                                             [](SDL_Window* w){return SDL_CreateRenderer(w,nullptr);}));
-    else require(target.display.openSurface(width,height));
+    else checkSdl(target.display.openSurface(width,height));
     const auto vsync=vortex::presentation::syncInterval(target.display.renderer());
     int actualWidth = 0, actualHeight = 0;
-    require(SDL_GetRenderOutputSize(target.display.renderer(), &actualWidth, &actualHeight));
+    checkSdl(SDL_GetRenderOutputSize(target.display.renderer(), &actualWidth, &actualHeight));
     if (actualWidth != width || actualHeight != height) throw std::runtime_error("Unexpected drawable pixel size");
     std::cerr << "target," << SDL_GetRendererName(target.display.renderer()) << ',' << width << ',' << height
               << ",default_vsync," << vsync.value_or(-999) << '\n';
@@ -288,19 +292,13 @@ Target createTarget(int width, int height, bool windowed)
     }
     // Same default as main; report rather than silently forcing a different present policy.
     target.texture=vortex::presentation::createFrameTexture(target.display.renderer(),width,height);
-    require(bool(target.texture));
+    checkSdl(bool(target.texture));
     return target;
 }
 
 double mean(const std::vector<double>& samples)
 {
     return std::accumulate(samples.begin(), samples.end(), 0.0) / samples.size();
-}
-
-double percentile(std::vector<double> samples, double fraction)
-{
-    std::sort(samples.begin(), samples.end());
-    return samples[std::min(samples.size() - 1, std::size_t(std::ceil(fraction * samples.size()) - 1))];
 }
 } // namespace render_benchmark
 
@@ -313,12 +311,12 @@ int main(int argc, char* argv[])
     }
     try {
         SDL_GetMemoryFunctions(&originalMalloc, &originalCalloc, &originalRealloc, &originalFree);
-        require(SDL_SetMemoryFunctions(countedMalloc, countedCalloc, countedRealloc, countedFree));
+        checkSdl(SDL_SetMemoryFunctions(countedMalloc, countedCalloc, countedRealloc, countedFree));
         const bool windowed = argc > 2 && std::string(argv[2]) == "window";
         const bool paced = argc > 4 && std::string(argv[4]) == "paced";
         const int frames = argc > 3 ? std::stoi(argv[3]) : 60;
         if (frames <= 0) throw std::runtime_error("Frames must be positive");
-        require(SDL_Init(windowed ? SDL_INIT_VIDEO : SDL_INIT_EVENTS));
+        const platform::sdl::diagnostics::SdlSession session(windowed ? SDL_INIT_VIDEO : SDL_INIT_EVENTS);
         const auto data = game_lab::loadLevel1(argv[1]);
         const auto resources = std::filesystem::path(argv[1]).parent_path() / "DATA";
         const auto bank = wall_textures::load(resources, data.level.dalleBank, data.level.palBank);
@@ -336,18 +334,19 @@ int main(int argc, char* argv[])
             }
             for (const bool open : {false, true}) for (const bool textured : {false, true}) {
                 auto level=data.level;
-                auto doors = doors::closedDoors(level);
-                if (open) for (const auto& door:doors) level.connectionStates[door.stateIndex]|=0x0140;
+                const auto doors = doors::closedDoors(level);
+                if (open) {
+                    for (const auto& door : doors)
+                        level.connectionStates.at(door.stateIndex) |= 0x0140;
+                }
                 std::uint64_t allocationCount = 0;
                 const auto samples = measure(target, level, camera, bank, doors,
                                               textured ? &planes : nullptr, frames, paced, allocationCount);
                 printSamples(target, textured, open, paced, samples, allocationCount);
             }
         }
-        SDL_Quit();
     } catch (const std::exception& error) {
         std::cerr << "Benchmark failed: " << error.what() << '\n';
-        SDL_Quit();
         return 1;
     }
 }

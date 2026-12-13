@@ -1,29 +1,24 @@
-#include <vortex/core/graphics/color.h>
-#include <array>
-#include <vortex/core/graphics/indexed_material.h>
-#include <string_view>
-#include <cstddef>
-#include <filesystem>
 #include "extremis/ui/original_font.h"
+
 #include "extremis/ui/utf8_glyph.h"
 #include "extremis/resources/spr_format.h"
 
-#include <algorithm>
-#include <cctype>
+#include <vortex/core/graphics/color.h>
+#include <vortex/core/graphics/indexed_material.h>
+
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace original_font {
 int casqueIndex(unsigned char c)
 {
-    if (c>='a' && c<='z') c=static_cast<unsigned char>(c-'a'+'A');
-    if (c>='A' && c<='Z') return c-'A';
-    if (c>='0' && c<='9') return 26+c-'0';
-    constexpr std::string_view punctuation="?!'.,:-";
-    const auto pos=punctuation.find(char(c));
-    if (c==255) return 43;
-    return pos==std::string_view::npos ? -1 : int(pos)+36;
+    const int index = localization::casqueGlyph(localization::asciiUpper(c));
+    return index < 0 ? -1 : index - localization::firstCasqueGlyph;
 }
 
 bool loadCasque(vortex::presentation::GlyphTextures& glyphs,SDL_Renderer* renderer,
@@ -37,8 +32,8 @@ bool loadCasque(vortex::presentation::GlyphTextures& glyphs,SDL_Renderer* render
     if (ink==Ink::shaded) palette[104]=0xffffffa5u;
     std::array<vortex::IndexedMaterial,44> images;
     for (std::size_t i=0;i<images.size();++i) {
-        const auto& s=sprites[42+i];
-        if (s.height!=10 || s.width<1 || s.width>32 || s.indices.size()!=std::size_t(s.width)*s.height)
+        const auto& s=sprites[localization::firstCasqueGlyph + i];
+        if (s.height != 10 || !s.fits(32, 10))
             return SDL_SetError("Invalid original font glyph");
         images[i]={s.indices.data(),s.width,s.height,palette.data()};
     }

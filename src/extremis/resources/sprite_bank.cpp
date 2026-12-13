@@ -1,26 +1,24 @@
-#include <fstream>
+#include "extremis/resources/sprite_bank.h"
+
+#include "extremis/resources/spr_format.h"
+#include "resource_io.h"
+
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <vector>
-#include "extremis/resources/sprite_bank.h"
-#include "extremis/resources/spr_format.h"
-
+#include <stdexcept>
 #include <string>
-#include <utility>
+#include <vector>
 
 namespace sprites {
 namespace {
 std::vector<std::uint8_t> read(const std::filesystem::path& path)
 {
-    std::ifstream file(path,std::ios::binary|std::ios::ate);
-    if (!file || file.tellg()<0 || file.tellg()>64*1024*1024)
-        throw std::runtime_error("Cannot read monster resource: "+path.string());
-    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(file.tellg()));
-    file.seekg(0);
-    if (!file.read(reinterpret_cast<char*>(bytes.data()),bytes.size()))
-        throw std::runtime_error("Truncated monster resource");
-    return bytes;
+    return extremis::resources::readBoundedFile(path, 0, 64 * 1024 * 1024,
+                                                "Cannot read monster resource: ",
+                                                "Truncated monster resource");
 }
 Bank colorImages(const std::vector<spr_format::Image>& indexed,
                  const std::array<wall_textures::Rgb, 256>& palette)
@@ -56,11 +54,13 @@ MonsterBank loadMonsterBank(const std::filesystem::path& directory,unsigned id,u
     result.images=decode(read(directory/(name+".SPR")),
         wall_textures::loadPalette(directory/("PAL"+std::to_string(palette)+".PAL")));
     const auto raw=read(directory/(name+".SPT"));
+    constexpr auto maskBytes = MonsterBank::Mask{}.size();
     if (result.images.images.empty() || !result.images.images.front().texture.height ||
-        raw.size()!=result.images.images.size()*8) throw std::runtime_error("Invalid monster bank: "+name);
+        raw.size() != result.images.images.size() * maskBytes)
+        throw std::runtime_error("Invalid monster bank: " + name);
     result.masks.resize(result.images.images.size());
     for (std::size_t i=0;i<result.masks.size();++i)
-        std::copy_n(raw.data()+8*i,8,result.masks[i].begin());
+        std::copy_n(raw.data() + maskBytes * i, maskBytes, result.masks[i].begin());
     return result;
 }
 } // namespace sprites

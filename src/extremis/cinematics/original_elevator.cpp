@@ -1,14 +1,17 @@
+#include "extremis/cinematics/original_elevator.h"
+
 #include <vortex/core/graphics/channel_fade.h>
 #include <vortex/core/graphics/frame_tween.h>
+#include <vortex/core/graphics/indexed_blit.h>
 #include <vortex/core/graphics/indexed_material.h>
+
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <filesystem>
-#include <vector>
-#include "extremis/cinematics/original_elevator.h"
-#include <algorithm>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace original_elevator {
 Resources loadResources(const std::filesystem::path& directory) {
@@ -23,15 +26,16 @@ Rectangle rectangle(int q) {
 }
 Presentation::Presentation(Resources resources,int delta):resources_(std::move(resources)) {
     const auto& s=resources_.sprite;
-    if(resources_.background.frames.size()!=1 || resources_.background.frames[0].size()!=64000 ||
+    if(resources_.background.frames.size() != 1 || !resources_.background.hasCompleteFrames() ||
        s.width!=97 || s.height!=105 || s.indices.size()!=97*105 || s.anchorX || s.anchorY)
         throw std::runtime_error("Invalid A_LEVEL resources");
     playback_.start({{Phase::Initial},{Phase::FadeIn,51},
                      {Phase::Move,1,vortex::StageGate::confirm},
                      {Phase::Hold,30},{Phase::FadeOut,51}},Phase::Done);
-    descending_=delta<0;
-    start_=descending_?(delta==-1?260:460):0;
-    end_=descending_?0:(delta==1?260:460);
+    const int extent = delta == -1 || delta == 1 ? 260 : 460;
+    descending_ = delta < 0;
+    start_ = descending_ ? extent : 0;
+    end_ = descending_ ? 0 : extent;
     q_=std::int16_t(start_);pixels_.resize(64000);draw(q_);colors();
 }
 void Presentation::draw(int q) {
@@ -68,9 +72,6 @@ void Presentation::step() {
     playback_.advance(1,true,arrived);
     colors();
 }
-}
-
-namespace original_elevator {
 Phase Presentation::phase() const
 {
     return playback_.stage();

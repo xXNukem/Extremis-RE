@@ -1,22 +1,20 @@
-#include <cstddef>
-#include <cstdint>
-#include <filesystem>
-#include <string>
-#include <vector>
+#include "test_check.h"
 #include "extremis/gameplay/player/player_control.h"
 #include "extremis/world/objet_collision.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
 #include <iostream>
-#include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace {
 using collision::Point;
-void check(bool value, const char* message)
-{
-    if (!value) throw std::runtime_error(message);
-}
+using extremis_test::check;
 bool near(double a, double b) { return std::abs(a - b) < 0.001; }
 const collision::Settings body{10, 0.0001, 8};
 
@@ -109,7 +107,16 @@ void testPortalsAndGeometry()
     level.sectors[0].gx = 65000;
     level.sectors[0].gy = 64000;
     const auto shifted = collision::staticWorld(level);
-    check(shifted[0].a.x == 65100 && shifted[1].b.y == 64100, "Global wall coordinates overflowed");
+    check(shifted.size() == 2 && shifted[0].a.x == 65100 && shifted[1].b.y == 64100, "Global wall coordinates overflowed");
+
+    // The full 0x1xxx range represents connections, including manual doors.
+    auto& walls = level.sectors[0].walls;
+    walls = {{0, 1, 0x0fff, 0}, {0, 1, 0x1000, 0}, {0, 1, 0x1800, 0},
+             {0, 1, 0x1fff, 0}, {1, 0, 0x2000, 0}};
+    const auto solid = collision::staticWorld(level);
+    check(solid.size() == 2 && solid.front().a.y == solid.back().b.y &&
+          solid.front().b.y == solid.back().a.y && solid.front().a.y != solid.front().b.y,
+          "Connection flags changed the static wall list");
 }
 
 void testPlayerIntegration()
@@ -129,6 +136,33 @@ void testPlayerIntegration()
     player::update(camera, {1, 0, 1}, 0.1, settings, &wall);
     check(camera.angle != initialAngle, "Wall blocked camera rotation");
 }
+void testObjetImages(const game_lab::Level& level)
+{
+    sprites::Scene scene;
+    scene.objetBank = 1;
+    scene.objects.push_back({1500,2500,256,255,21});
+    scene.placements.push_back({0,0,0x5004,42});
+    check(collision::constrainObjets(level,0,{1300,2500},{1400,2500},&scene).x == 1350,
+          "OBJET collision ignored live image extent");
+    scene.placements[0].sourceSector = 1;
+    check(collision::constrainObjets(level,0,{1300,2500},{1400,2500},&scene).x == 1400,
+          "OBJET live image matched wrong sector");
+    scene.placements[0].sourceSector = 0;
+    scene.objects.clear();
+    check(collision::constrainObjets(level, 0, {1300,2500}, {1400,2500}, &scene).x == 1400,
+          "A partial placement table must use the level image");
+    game_lab::EnemyRecord actor{};
+    actor.angle = 360;
+    const auto outside = collision::constrainEnemyObjets(level, 2, actor, {1500,2500}, nullptr);
+    check(outside.x == 1500 && outside.y == 2500 && actor.angle == 360,
+          "An absent destination must leave the actor's movement and heading unchanged");
+    for (unsigned bank = 1; bank <= 10; ++bank)
+        check(collision::objetExtent(bank,0) == (bank == 9 ? 80u : bank == 10 ? 120u : 200u),
+              "OBJET bank table selection failed");
+    check(collision::objetExtent(0,0) == 0 && collision::objetExtent(11,0) == 0 &&
+          collision::objetExtent(2,21) == 0,"Invalid OBJET lookup accepted");
+}
+
 void testObjets()
 {
     game_lab::Level level{};
@@ -171,20 +205,7 @@ void testObjets()
     level.sectors[0].entitiesA.clear();
     check(resolve({1400,2500},{1500,2500}).x == 1500,"OBJET from another sector blocked player");
     level.sectors[0] = sector;
-    sprites::Scene scene;
-    scene.objetBank = 1;
-    scene.objects.push_back({1500,2500,256,255,21});
-    scene.placements.push_back({0,0,0x5004,42});
-    check(collision::constrainObjets(level,0,{1300,2500},{1400,2500},&scene).x == 1350,
-          "OBJET collision ignored live image extent");
-    scene.placements[0].sourceSector = 1;
-    check(collision::constrainObjets(level,0,{1300,2500},{1400,2500},&scene).x == 1400,
-          "OBJET live image matched wrong sector");
-    for (unsigned bank = 1; bank <= 10; ++bank)
-        check(collision::objetExtent(bank,0) == (bank == 9 ? 80u : bank == 10 ? 120u : 200u),
-              "OBJET bank table selection failed");
-    check(collision::objetExtent(0,0) == 0 && collision::objetExtent(11,0) == 0 &&
-          collision::objetExtent(2,21) == 0,"Invalid OBJET lookup accepted");
+    testObjetImages(level);
 
     double observedCandidate = 0;
     const player::MovementConstraint constraint = [&](const Camera& before, Camera& after) {
@@ -233,7 +254,7 @@ void originalObjets(const std::filesystem::path& path)
             isolated.sectors.resize(1);
             auto& objectSector=isolated.sectors.front();
             objectSector.gx=sector.gx; objectSector.gy=sector.gy;
-            objectSector.vertices={sector.vertices[entity.vertex]};
+            objectSector.vertices={sector.vertices.at(entity.vertex)};
             objectSector.entitiesA={{0,entity.type,entity.param1,entity.param2}};
             const Point center{double(sector.gx)+objectSector.vertices[0].x,
                                double(sector.gy)+objectSector.vertices[0].y};
@@ -257,8 +278,11 @@ void originalObjets(const std::filesystem::path& path)
     }
     check(banks.size()==30 && placements==971 && total==732,"Original OBJET inventory changed");
     std::cout << "Effective OBJET obstacles: " << total << " / " << placements << '\n';
+}
 
-    const auto level22=game_lab::loadLevel(path,21).level;
+void originalPortalCrossing(const std::filesystem::path& path)
+{
+    const auto level22 = game_lab::loadLevel(path, 21).level;
     const Point start{11250,2090};
     const auto source=collision::locate(level22,start,10);
     const auto candidate=collision::move(collision::staticWorld(level22),start,{0,30});
@@ -289,7 +313,10 @@ int main(int argc, char* argv[])
         testPortalsAndGeometry();
         testPlayerIntegration();
         testObjets();
-        if (argc == 2) originalObjets(argv[1]);
+        if (argc == 2) {
+            originalObjets(argv[1]);
+            originalPortalCrossing(argv[1]);
+        }
         std::cout << "Static swept circle collisions, sliding, endpoints, portals and player integration passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

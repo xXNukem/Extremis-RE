@@ -1,17 +1,66 @@
-#include <cstddef>
-#include <cstdint>
-#include <filesystem>
-#include <vector>
+#include "panel_fixture.h"
+#include "test_check.h"
 #include "extremis/gameplay/items/level_items.h"
 
+#include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
 #include <iostream>
-#include <stdexcept>
+#include <vector>
 
 namespace {
-void check(bool ok, const char* message)
+using extremis_test::check;
+
+void panelFamilies()
 {
-    if (!ok) throw std::runtime_error(message);
+    game_lab::Level level{};
+    auto& sector = level.sectors.emplace_back();
+    sector.vertices = {{100, 200}, {100, 0}};
+    sector.walls.reserve(256 * 2);
+    for (unsigned family = 0; family < 256; ++family) {
+        for (const auto variant : {0u, 0xffu}) {
+            const auto code = static_cast<std::uint16_t>((family << 8) | variant);
+            sector.walls.push_back({0, 1, code, 0x3001});
+        }
+    }
+
+    items::World world(level);
+    check(world.panels().size() == 14, "Panel dispatch must depend on the high byte only");
+    player::Inventory inventory;
+    for (std::size_t i = 0; i < world.panels().size(); ++i) {
+        const auto& panel = world.panels()[i];
+        const auto family = i / 2;
+        check(panel.wall == 0x30 * 2 + i && panel.elevator == (family == 0) &&
+              panel.weapon == (family == 1) && panel.cardReader == (family == 3) &&
+              panel.securityPanel == (family == 4) && panel.codeReader == (family == 5) &&
+              panel.codePanel == (family == 6), "Panel role or scan order changed");
+        if (family != 2)
+            check(world.replaceCard(i, inventory, 0) == player::Transfer::Unsupported,
+                  "Only supply cabinets may exchange cards");
+        if (family != 1 && family != 2)
+            check(world.take(i, inventory) == player::Transfer::Unsupported,
+                  "Reader, elevator or terminal exposed its contents as a supply");
+    }
+}
+
+void panelCoordinates()
+{
+    game_lab::Level level{};
+    auto& sector = level.sectors.emplace_back();
+    sector.gx = 65000;
+    sector.gy = 65535;
+    sector.vertices = {{1000, 5}, {1010, 8}};
+    sector.walls = {{2, 0, 0x3000, 0}, {0, 2, 0x3000, 0}, {1, 0, 0x3000, 0}, {0, 0, 0x3000, 0}};
+    const items::World world(level);
+    const auto& panels = world.panels();
+    check(panels.size() == 2 && panels[0].wall == 2 && panels[1].wall == 3,
+          "Panel enumeration must skip missing vertices and keep coincident endpoints");
+    const auto& face = panels[0].face;
+    check(face.a.x == 66010 && face.a.y == 65543 && face.b.x == 66000 && face.b.y == 65540,
+          "Panel endpoints overflowed or changed direction");
 }
 
 void cardsAndWeapon()
@@ -93,10 +142,7 @@ void oxygen()
 game_lab::Level fixture()
 {
     game_lab::Level level{};
-    game_lab::Sector sector{};
-    // Positive coordinates keep the original uint16 map format.
-    sector.vertices = {{100,200},{100,0}};
-    sector.walls = {{0,1,0x3205,0x2064}};
+    auto sector = extremis_test::panelSector(0x3205, 0x2064);
     sector.entitiesA = {{0,0x5004,0,0}}; // Decoration is deliberately untouched.
     level.sectors.push_back(sector);
     return level;
@@ -110,51 +156,9 @@ bool canCollect(Camera camera, const collision::World& extra = {})
     return world.collect(camera,true,inventory,extra).transfer == player::Transfer::Taken;
 }
 
-void multipleWeaponSlots()
+void continuationSlots(player::Inventory& inventory)
 {
     using player::Transfer;
-    player::Inventory inventory;
-    check(!inventory.multipleWeaponSlots() && !inventory.selectWeapon(1),
-          "Classic mode must not allow weapon hotkeys");
-    inventory.setMultipleWeaponSlots(true);
-    check(inventory.weaponSlotAmmunition(0)==500 && inventory.weaponSlotAmmunition(1)==-1 &&
-          inventory.weaponSlotAmmunition(6)==-1 && !inventory.selectWeapon(6),
-          "Initial ownership or slot bounds incorrect");
-    std::uint16_t gun1=0x1064;
-    check(inventory.exchangeWeapon(gun1)==Transfer::Taken && gun1==0xffff &&
-          inventory.weapon()==1 && inventory.ammunition()==100 && inventory.weaponSlotAmmunition(0)==500,
-          "First pickup must preserve the starter gun and empty the cabinet");
-    std::uint16_t gun2=0x2032;
-    check(inventory.exchangeWeapon(gun2)==Transfer::Taken && gun2==0xffff &&
-          inventory.weapon()==2 && inventory.ammunition()==50 && inventory.weaponSlotAmmunition(1)==100,
-          "Different weapon must occupy its own slot without losing the previous one");
-    check(inventory.selectWeapon(0) && inventory.consumeShot() && inventory.ammunition()==499 &&
-          inventory.weaponSlotAmmunition(0)==499 && inventory.selectWeapon(1) && inventory.ammunition()==100,
-          "Changing weapon duplicated or lost the active ammunition");
-    std::uint16_t replacement=0x10c8;
-    check(inventory.exchangeWeapon(replacement)==Transfer::Exchanged && replacement==0x1064 &&
-          inventory.weapon()==1 && inventory.ammunition()==200 && inventory.weaponSlotAmmunition(2)==50,
-          "Replacing a matching gun must leave its old ammunition in the cabinet");
-    inventory.setMultipleWeaponSlots(false);
-    check(!inventory.selectWeapon(0) && inventory.ammunition()==200,
-          "Disabling slots must retain the currently equipped gun");
-    inventory.setMultipleWeaponSlots(true);
-    check(inventory.selectWeapon(0) && inventory.ammunition()==499 && inventory.selectWeapon(2) &&
-          inventory.ammunition()==50,
-          "Toggling the option without a classic exchange lost stored slots");
-    inventory.setMultipleWeaponSlots(false);
-    std::uint16_t classic=0x3000;
-    check(inventory.exchangeWeapon(classic)==Transfer::Exchanged && classic==0x2032 &&
-          inventory.weapon()==3 && inventory.ammunition()==0,
-          "Classic exchange no longer replaces the equipped weapon");
-    inventory.setMultipleWeaponSlots(true);
-    check(!inventory.selectWeapon(0) && !inventory.selectWeapon(1) && !inventory.selectWeapon(2) &&
-          inventory.weaponSlotAmmunition(0)==-1 && inventory.weaponSlotAmmunition(3)==0 &&
-          !inventory.consumeShot(),
-          "Classic exchange resurrected previously discarded weapons or fired an empty gun");
-    std::uint16_t invalid=0x7001;
-    check(inventory.exchangeWeapon(invalid)==Transfer::Unsupported && invalid==0x7001,
-          "Multi-slot inventory accepted an unsupported weapon");
     const player::Inventory::Loadout checkpoint{{0,1,-1},{100,-1},-1,-1,-1,5,333};
     inventory.startWith(checkpoint);
     check(inventory.multipleWeaponSlots() && inventory.weapon()==5 && inventory.ammunition()==333 &&
@@ -207,6 +211,63 @@ void multipleWeaponSlots()
     inventory.populatePreviousWeaponSlots();
     check(inventory.weaponSlotAmmunition(0)==500 && inventory.weaponSlotAmmunition(1)==-1,
           "First-weapon template must not add later weapons");
+
+    auto invalidSlot = first;
+    invalidSlot.weapon = 6;
+    inventory.startWith(invalidSlot);
+    std::uint16_t unchangedPanel = 0x1001;
+    check(inventory.exchangeWeapon(unchangedPanel) == Transfer::Unsupported && unchangedPanel == 0x1001 &&
+          inventory.weapon() == 6 && inventory.weaponSlotAmmunition(1) == -1,
+          "Invalid starting slot must leave the panel and inventory unchanged");
+}
+
+
+void multipleWeaponSlots()
+{
+    using player::Transfer;
+    player::Inventory inventory;
+    check(!inventory.multipleWeaponSlots() && !inventory.selectWeapon(1),
+          "Classic mode must not allow weapon hotkeys");
+    inventory.setMultipleWeaponSlots(true);
+    check(inventory.weaponSlotAmmunition(0)==500 && inventory.weaponSlotAmmunition(1)==-1 &&
+          inventory.weaponSlotAmmunition(6)==-1 && !inventory.selectWeapon(6),
+          "Initial ownership or slot bounds incorrect");
+    std::uint16_t gun1=0x1064;
+    check(inventory.exchangeWeapon(gun1)==Transfer::Taken && gun1==0xffff &&
+          inventory.weapon()==1 && inventory.ammunition()==100 && inventory.weaponSlotAmmunition(0)==500,
+          "First pickup must preserve the starter gun and empty the cabinet");
+    std::uint16_t gun2=0x2032;
+    check(inventory.exchangeWeapon(gun2)==Transfer::Taken && gun2==0xffff &&
+          inventory.weapon()==2 && inventory.ammunition()==50 && inventory.weaponSlotAmmunition(1)==100,
+          "Different weapon must occupy its own slot without losing the previous one");
+    check(inventory.selectWeapon(0) && inventory.consumeShot() && inventory.ammunition()==499 &&
+          inventory.weaponSlotAmmunition(0)==499 && inventory.selectWeapon(1) && inventory.ammunition()==100,
+          "Changing weapon duplicated or lost the active ammunition");
+    std::uint16_t replacement=0x10c8;
+    check(inventory.exchangeWeapon(replacement)==Transfer::Exchanged && replacement==0x1064 &&
+          inventory.weapon()==1 && inventory.ammunition()==200 && inventory.weaponSlotAmmunition(2)==50,
+          "Replacing a matching gun must leave its old ammunition in the cabinet");
+    inventory.setMultipleWeaponSlots(false);
+    check(!inventory.selectWeapon(0) && inventory.ammunition()==200,
+          "Disabling slots must retain the currently equipped gun");
+    inventory.setMultipleWeaponSlots(true);
+    check(inventory.selectWeapon(0) && inventory.ammunition()==499 && inventory.selectWeapon(2) &&
+          inventory.ammunition()==50,
+          "Toggling the option without a classic exchange lost stored slots");
+    inventory.setMultipleWeaponSlots(false);
+    std::uint16_t classic=0x3000;
+    check(inventory.exchangeWeapon(classic)==Transfer::Exchanged && classic==0x2032 &&
+          inventory.weapon()==3 && inventory.ammunition()==0,
+          "Classic exchange no longer replaces the equipped weapon");
+    inventory.setMultipleWeaponSlots(true);
+    check(!inventory.selectWeapon(0) && !inventory.selectWeapon(1) && !inventory.selectWeapon(2) &&
+          inventory.weaponSlotAmmunition(0)==-1 && inventory.weaponSlotAmmunition(3)==0 &&
+          !inventory.consumeShot(),
+          "Classic exchange resurrected previously discarded weapons or fired an empty gun");
+    std::uint16_t invalid=0x7001;
+    check(inventory.exchangeWeapon(invalid)==Transfer::Unsupported && invalid==0x7001,
+          "Multi-slot inventory accepted an unsupported weapon");
+    continuationSlots(inventory);
 }
 
 void reachAndPersistence()
@@ -249,16 +310,22 @@ void originals(const std::filesystem::path& path)
     items::World world(level);
     check(level.playerStart && level.playerStart->sector==0 && level.playerStart->x==300 &&
           level.playerStart->y==320 && level.playerStart->angle==180,"DOS new-game start differs");
-    const collision::Point spawn{double(level.sectors[0].gx)+300,double(level.sectors[0].gy)+320};
+    const auto& start = level.sectors.at(0);
+    const collision::Point spawn{double(start.gx) + 300, double(start.gy) + 320};
     check(spawn.x==3500 && spawn.y==320,"Local-to-global start conversion differs");
-    for (const auto& wall:collision::staticWorld(level))
+    const auto obstacles = collision::staticWorld(level);
+    for (const auto& wall : obstacles)
         check(!collision::overlaps(wall,spawn,30),"Original spawn overlaps a static wall");
     check(world.panels().size() == 9 && level.accessCode==90 &&
           level.codeTargets==std::vector<std::uint16_t>({0,1}),"Original panel/code data differs");
-    const std::uint16_t values[]{0x3001,0x4001,0x11f4,0x2064};
-    const std::size_t sectors[]{3,7,8,8}, walls[]{6,10,6,8};
+    struct Cabinet {
+        std::uint16_t contents;
+        std::size_t sector, wall;
+    };
+    constexpr std::array<Cabinet, 4> expected{{
+        {0x3001, 3, 6}, {0x4001, 7, 10}, {0x11f4, 8, 6}, {0x2064, 8, 8}
+    }};
     player::Inventory inventory;
-    const auto obstacles = collision::staticWorld(level);
     std::size_t i = 0;
     for (const auto& panel : world.panels()) {
         if (panel.elevator) {
@@ -278,10 +345,12 @@ void originals(const std::filesystem::path& path)
                   "Original C-card reader target differs");
             continue;
         }
-        check(panel.contents == values[i] && panel.sector == sectors[i] && panel.wall == walls[i],
+        const auto& cabinet = expected.at(i);
+        check(panel.contents == cabinet.contents && panel.sector == cabinet.sector && panel.wall == cabinet.wall,
               "Original type/parameter mapping differs");
         const double dx = panel.face.b.x-panel.face.a.x, dy = panel.face.b.y-panel.face.a.y;
         const double length = std::hypot(dx,dy);
+        check(length > 0, "Degenerate level-1 cabinet");
         const Camera camera{(panel.face.a.x+panel.face.b.x)/2+dy/length*50,
                             (panel.face.a.y+panel.face.b.y)/2-dx/length*50,std::atan2(dx,-dy)};
         const auto collected = world.collect(camera,true,inventory,obstacles);
@@ -290,6 +359,7 @@ void originals(const std::filesystem::path& path)
               "Original panel inaccessible from its physical front face");
         ++i;
     }
+    check(i == expected.size(), "Missing level-1 cabinet");
     check(inventory.cards()[0] == 1 && inventory.cards()[1] == 0x1001 &&
           inventory.injectors()[0] == 100 && inventory.weapon() == 1 && inventory.ammunition() == 500,
           "Original level transfers disagree with EXE inventory layout");
@@ -300,7 +370,13 @@ void originals(const std::filesystem::path& path)
 int main(int argc, char* argv[])
 {
     try {
-        cardsAndWeapon(); multipleWeaponSlots(); injectors(); oxygen(); reachAndPersistence();
+        panelFamilies();
+        panelCoordinates();
+        cardsAndWeapon();
+        multipleWeaponSlots();
+        injectors();
+        oxygen();
+        reachAndPersistence();
         if (argc == 2) originals(argv[1]);
         std::cout << "Original panel items, fixed inventory, recovery, access and persistence passed.\n";
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }

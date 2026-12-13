@@ -1,14 +1,21 @@
 #pragma once
+#include "extremis/ui/original_map.h"
+
 #include <vortex/input/sdl_input.h>
 #include <vortex/core/frame_sequence.h>
-#include <array>
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_scancode.h>
+
 #include <cstdint>
 #include <optional>
-#include "extremis/ui/original_map.h"
-#include <SDL3/SDL_events.h>
 
 class SurvivalSession;
 namespace original_map {
+constexpr bool toggleKey(SDL_Scancode key)
+{
+    return key == SDL_SCANCODE_TAB || key == SDL_SCANCODE_SEMICOLON;
+}
+
 class Session {
 public:
     void beginFrame(unsigned zone);

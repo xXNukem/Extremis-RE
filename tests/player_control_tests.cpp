@@ -1,16 +1,16 @@
-#include <algorithm>
+#include "test_check.h"
 #include "extremis/gameplay/player/player_control.h"
 
+#include <algorithm>
 #include <cmath>
+#include <exception>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 namespace {
 constexpr double pi = 3.14159265358979323846;
-void check(bool value, const char* message)
-{
-    if (!value) throw std::runtime_error(message);
-}
+using extremis_test::check;
 bool near(double a, double b) { return std::abs(a - b) < 1e-9; }
 
 void testDirections()
@@ -18,15 +18,17 @@ void testDirections()
     const player::Settings settings{};
     const Camera origin{3500, 900, 0};
     for (const double angle : {0.0, pi / 2, pi, -pi / 2, 0.37}) {
+        const double cosine = std::cos(angle);
+        const double sine = std::sin(angle);
         for (const auto input : {player::Input{1, 0}, player::Input{-1, 0},
                                  player::Input{0, -1}, player::Input{0, 1}}) {
             auto camera = origin;
             camera.angle = angle;
             player::update(camera, input, 1);
-            const double x = settings.moveSpeed * (std::cos(angle) * input.forward +
-                                                   std::sin(angle) * input.right);
-            const double y = settings.moveSpeed * (std::sin(angle) * input.forward -
-                                                   std::cos(angle) * input.right);
+            const double x = settings.moveSpeed * (cosine * input.forward +
+                                                   sine * input.right);
+            const double y = settings.moveSpeed * (sine * input.forward -
+                                                   cosine * input.right);
             check(near(camera.x, origin.x + x) && near(camera.y, origin.y + y),
                   "Movement direction does not match camera/screen-right convention");
         }
@@ -107,6 +109,39 @@ void testPosture()
     player::update(standing,{1,0},1,{},&wall);
     player::update(low,{1,0,0,0,false,true},1,{},&wall);
     check(near(standing.x,low.x) && low.x<70.001,"Posture changed planar collision radius");
+}
+
+void testBobBounds()
+{
+    Camera camera;
+    camera.bobPhase = 143;
+    check(camera.viewHeight() == Camera::eyeHeight, "Last gait sample");
+    camera.bobPhase = 144;
+    extremis_test::expectRejection<std::out_of_range>([&] { camera.viewHeight(); },
+                                   "Camera accepted a phase beyond the gait table");
+}
+
+void testGaitIncrement()
+{
+    const player::Input run{1, 0, 0, 0, true};
+    constexpr double tick = 1. / 18;
+    player::Settings settings{};
+    for (double multiplier : {-1., 1e12, std::numeric_limits<double>::quiet_NaN()}) {
+        Camera camera{};
+        settings.runMultiplier = multiplier;
+        extremis_test::expectRejection<std::invalid_argument>([&] {
+            player::update(camera, run, tick, settings);
+        }, "Invalid gait increment reached the phase counter");
+        check(camera.bobPhase == 0, "Rejected stride changed the gait phase");
+    }
+
+    Camera camera{};
+    settings.runMultiplier = 1.03125;
+    player::update(camera, run, tick, settings);
+    check(camera.bobPhase == 16, "Fractional stride must round down");
+    camera.postureHeight = 150;
+    player::update(camera, run, tick);
+    check(camera.bobPhase == 48, "Running must start at the posture threshold");
 }
 
 void testHeadbob()
@@ -194,7 +229,12 @@ int main()
     try {
         testDirections();
         testDiagonalAndTime();
-        testRotation(); testRunning(); testPosture(); testHeadbob();
+        testRotation();
+        testRunning();
+        testPosture();
+        testHeadbob();
+        testBobBounds();
+        testGaitIncrement();
         std::cout << "Planar WASD, normalized diagonals, timing and rotation passed (no SDL).\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

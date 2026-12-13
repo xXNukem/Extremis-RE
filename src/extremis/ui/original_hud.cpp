@@ -1,24 +1,36 @@
-#include <vortex/core/graphics/indexed_palette.h>
-#include <vortex/core/graphics/frame_operations.h>
-#include <vortex/core/graphics/indexed_overlay.h>
-#include <string_view>
-#include <cstddef>
-#include <array>
-#include <cstdint>
-#include <filesystem>
-#include <optional>
-#include <string>
-#include <vector>
 #include "extremis/ui/original_hud.h"
+
 #include "extremis/ui/frame_composition.h"
 #include "extremis/ui/localization.h"
 #include "extremis/ui/utf8_glyph.h"
-#include "vortex/core/graphics/color.h"
 #include "extremis/gameplay/player/weapon_definitions.h"
 
+#include <vortex/core/graphics/indexed_palette.h>
+#include <vortex/core/graphics/frame_operations.h>
+#include <vortex/core/graphics/indexed_overlay.h>
+
 #include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
+
+namespace {
+// The wide border and the native corner blits must mask exactly the same rows.
+constexpr std::array<int, 10> cornerWidths{60, 48, 40, 32, 24, 20, 16, 12, 8, 4};
+} // namespace
+
+int extremis::helmetMargin(int y)
+{
+    if (y < 0 || y >= hud::viewHeight) return 0;
+    const auto row = std::size_t(std::min(y, hud::viewHeight - 1 - y));
+    return row < cornerWidths.size() ? cornerWidths[row] : 0;
+}
 
 namespace hud {
 namespace {
@@ -62,33 +74,16 @@ void validate(const Resources& resources)
         if (sprite.width <= 0 || sprite.width > 32 || sprite.height <= 0 || sprite.height > 41)
             throw std::runtime_error("Invalid HUD icon/glyph dimensions");
         requireSize(sprite,sprite.width,sprite.height);
-        if (i >= 42 && sprite.height != 10) throw std::runtime_error("Invalid HUD font height");
+        if (i >= localization::firstCasqueGlyph && sprite.height != 10) throw std::runtime_error("Invalid HUD font height");
     }
     for (const auto& icon : resources.weaponIcons) requireSize(icon,57,30);
     constexpr int viewSizes[6][2]{{25,28},{33,37},{26,34},{27,50},{46,33},{25,47}};
     constexpr int effects[6][4]{{14,11,21,21},{13,12,21,21},{13,13,27,27},
         {14,21,21,21},{28,18,37,37},{15,25,25,24}};
-    for (unsigned i=0;i<6;++i) {
+    for (std::size_t i = 0; i < resources.weaponViews.size(); ++i) {
         requireSize(resources.weaponViews[i],viewSizes[i][0],viewSizes[i][1]);
         requireSize(resources.weaponEffects[i][0],effects[i][0],effects[i][1]);
         requireSize(resources.weaponEffects[i][1],effects[i][2],effects[i][3]);
-    }
-}
-
-std::optional<std::size_t> glyph(unsigned char character)
-{
-    if (character >= 'A' && character <= 'Z') return 42 + character - 'A';
-    if (character >= '0' && character <= '9') return 68 + character - '0';
-    switch (character) {
-    case '?': return 78;
-    case '!': return 79;
-    case '\'': return 80;
-    case '.': return 81;
-    case ',': return 82;
-    case ':': return 83;
-    case '-': return 84;
-    case 255: return 85;
-    default: return std::nullopt;
     }
 }
 } // namespace
@@ -147,7 +142,7 @@ void Renderer::image(std::vector<std::uint32_t>& pixels, const spr_format::Image
 void Renderer::slime(std::vector<std::uint32_t>& pixels, unsigned phase) const
 {
     if (resources_.slime.empty()) return;
-    // EXE file0x13bb4:43 splats;0x13b94 reads word offsets with stride4.
+    // EXE file 0x13bb4 holds 43 splats. 0x13b94 reads word offsets with stride 4.
     // Each alternating eight-frame group starts at bank offset 8 or 0.
     constexpr vortex::OverlayCue splats[]{
         {7,77,0,8},{13,106,1,0},{22,16,2,8},{23,64,3,0},{42,38,4,8},
@@ -168,10 +163,10 @@ void Renderer::slime(std::vector<std::uint32_t>& pixels, unsigned phase) const
 void Renderer::corners(std::vector<std::uint32_t>& pixels) const
 {
     // 0x13cb8..0x13d87: copy row prefixes, mirror to right, bottom table reversed.
-    constexpr std::array<int,10> counts{60,48,40,32,24,20,16,12,8,4};
     const vortex::IndexedOverlay overlay(pixels.data(),width,viewHeight,width);
-    overlay.mirrorRows(material(resources_.casque[2],colors_),0,counts);
-    overlay.mirrorRows(material(resources_.casque[3],colors_),140,counts,true);
+    overlay.mirrorRows(material(resources_.casque[2], colors_), 0, cornerWidths);
+    const int lower = viewHeight - int(cornerWidths.size());
+    overlay.mirrorRows(material(resources_.casque[3], colors_), lower, cornerWidths, true);
 }
 
 void Renderer::bar(std::vector<std::uint32_t>& pixels, int value, int maximum, int y) const
@@ -222,9 +217,9 @@ int Renderer::message(std::vector<std::uint32_t>& pixels, std::string_view text,
         if (g.base=='\n') return vortex::BitmapGlyph{{0,g.bytes,vortex::GlyphKind::skip}};
         if (g.base=='\r') return vortex::BitmapGlyph{{0,g.bytes,vortex::GlyphKind::line}};
         if (g.base==' ') return vortex::BitmapGlyph{{9,g.bytes,vortex::GlyphKind::gap}};
-        const auto index=glyph(g.base);
-        if (!index) return vortex::BitmapGlyph{{0,g.bytes}};
-        const auto& s=resources_.casque[*index];
+        const int index = localization::casqueGlyph(g.base);
+        if (index < 0) return vortex::BitmapGlyph{{0,g.bytes}};
+        const auto& s = resources_.casque[std::size_t(index)];
         return vortex::BitmapGlyph{{s.width+1,g.bytes},
             {s.indices.data(),s.width,s.height,0,0,0,g.mark=='i'}, {},
             localization::accents(g.mark,s.width,s.height)};
@@ -234,25 +229,32 @@ int Renderer::message(std::vector<std::uint32_t>& pixels, std::string_view text,
     return target.draw(run,{8,y,11,312,viewHeight,vortex::TextWrap::afterGlyph,10}).y+14;
 }
 
+void Renderer::radar(std::vector<std::uint32_t>& pixels, const detector::Reading& reading) const
+{
+    const auto background = reading.phase ? 5 + std::min(*reading.phase, 7u) : 4;
+    image(pixels, resources_.casque[background], 0, 171);
+    if (!reading.phase) return;
+
+    const vortex::IndexedOverlay dial(pixels.data(), width, height, width, vortex::IndexedRect{0,171,46,29});
+    const auto count = std::min<std::size_t>(reading.count, reading.contacts.size());
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& contact = reading.contacts[i];
+        const auto& dot = resources_.casque[13 + std::min(contact.intensity, 2u)];
+        // DOS blitter 0x233f–0x2346 applies the SPR anchor before clipping.
+        dial.draw(material(dot, colors_, true), contact.x, contact.y, dot.anchorX, dot.anchorY);
+    }
+}
+
 bool Renderer::draw(std::vector<std::uint32_t>& pixels, const State& state) const
 {
     if (pixels.size() != std::size_t(width)*height) return false;
     weaponView(pixels,state);
     if (state.slimePhase) slime(pixels,*state.slimePhase);
-    image(pixels,resources_.casque[1],0,150);
+    image(pixels, resources_.casque[1], 0, viewHeight);
     image(pixels,resources_.casque[17],68,162);
     image(pixels,resources_.casque[16],68,178);
     image(pixels,resources_.casque[19],125,155);
-    const auto radar = state.detector.phase ? 5+std::min(*state.detector.phase,7u) : 4;
-    image(pixels,resources_.casque[radar],0,171);
-    const vortex::IndexedOverlay dial(pixels.data(),width,height,width,vortex::IndexedRect{0,171,46,29});
-    if (state.detector.phase) for(unsigned i=0;i<std::min(state.detector.count,10u);++i) {
-        const auto& contact=state.detector.contacts[i];
-        const auto& dot=resources_.casque[13+std::min(contact.intensity,2u)];
-        // DOS blitter 0x233f–0x2346 applies the SPR anchor before clipping.
-        dial.draw(material(dot,colors_,true),contact.x,contact.y,dot.anchorX,dot.anchorY);
-    }
-
+    radar(pixels, state.detector);
     // Original inventory renderer 0x141d3..0x14200 clears inclusive rectangle.
     vortex::fillRect(pixels.data(),width,height,width,{183,155,59,42},colors_[0]);
     equipment(pixels,state);

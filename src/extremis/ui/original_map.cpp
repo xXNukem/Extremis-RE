@@ -1,21 +1,23 @@
+#include "extremis/ui/original_map.h"
+
+#include "extremis/ui/interface_font.h"
+#include "extremis/world/original_travel.h"
+
 #include <vortex/core/graphics/indexed_palette.h>
 #include <vortex/core/graphics/frame_operations.h>
 #include <vortex/core/graphics/indexed_blit.h>
-#include <string_view>
+#include "vortex/core/math/heading.h"
+
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
-#include <utility>
-#include <vector>
-#include "extremis/ui/original_map.h"
-#include "vortex/core/graphics/color.h"
-#include "vortex/core/math/heading.h"
-#include "extremis/ui/interface_font.h"
-#include <algorithm>
-#include <cmath>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace original_map {
 namespace {
@@ -24,24 +26,24 @@ void validate(const Resources& r)
     if (r.maps.size()!=levelCount || r.compass.size()!=10)
         throw std::runtime_error("Expected 30 MAP and 10 BOUSSOLE images");
     for (const auto* bank:{&r.maps,&r.compass}) for (const auto& s:*bank)
-        if (s.width<1 || s.height<1 || s.width>320 || s.height>200 ||
-            s.indices.size()!=std::size_t(s.width)*s.height)
-            throw std::runtime_error("Invalid original map image");
+        if (!s.fits(320, 200)) throw std::runtime_error("Invalid original map image");
     if (r.compass[0].width!=32 || r.compass[0].height!=32 ||
         r.compass[9].width!=3 || r.compass[9].height!=3)
         throw std::runtime_error("Invalid original compass dimensions");
-    for (unsigned i=1;i<9;++i)
-        if (r.compass[i].width!=(i%2?7:6) || r.compass[i].height!=(i%2?7:6))
+    for (unsigned i = 1; i < 9; ++i) {
+        const int size = i % 2 ? 7 : 6;
+        if (r.compass[i].width != size || r.compass[i].height != size)
             throw std::runtime_error("Invalid compass direction image");
+    }
     interface_font::validate(r.font,8);
 }
 // EXE file 0x60ef and 0x1a58b; zero-based direction, one-based sprite ID = direction+2.
-constexpr std::string_view zones="C200B101A002B103C204D305E406C207B108A009C210B111A012B113C214D315E416D317F518H719G620H721I822G623H724H725F526I827F528G629";
+static_assert(interaction::original::codes.size() == levelCount);
 constexpr int compassOffsets[8][2]={{20,12},{18,8},{13,5},{8,8},{6,12},{8,18},{13,19},{20,18}};
 }
 std::string_view zoneCode(unsigned zone)
 {
-    return zone<levelCount ? zones.substr(zone*4,4) : std::string_view{};
+    return zone < levelCount ? interaction::original::codes[zone].zone : std::string_view{};
 }
 Resources load(const std::filesystem::path& directory)
 {
@@ -67,7 +69,9 @@ Renderer::Renderer(Resources resources):resources_(std::move(resources))
 {
     validate(resources_);
     colors_=vortex::palette::pack(resources_.palette);
-    for (unsigned sum=0;sum<=3*63;++sum) backdrop_.push_back(backdropColor(sum));
+    constexpr unsigned maxSum = 3 * 63;
+    backdrop_.reserve(maxSum + 1);
+    for (unsigned sum = 0; sum <= maxSum; ++sum) backdrop_.push_back(backdropColor(sum));
 }
 void Renderer::image(std::vector<std::uint32_t>& pixels, const spr_format::Image& s, int x, int y) const
 {

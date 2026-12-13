@@ -1,13 +1,20 @@
-#include <string_view>
+#include "extremis/ui/game_messages.h"
+
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <string>
-#include <utility>
-#include "extremis/ui/game_messages.h"
-#include <algorithm>
-#include <cmath>
+#include <string_view>
 
 namespace messages {
+namespace {
+// The display uses nominal units. Do not substitute the fractional PIT rate.
+constexpr int ticksPerSecond = 160;
+constexpr int ticksPerMinute = 60 * ticksPerSecond;
+constexpr int lifetimeTicks = 800;
+} // namespace
+
 std::string_view text(Id id)
 {
     switch (id) {
@@ -37,35 +44,46 @@ void Queue::post(Id id)
 void Queue::postDestruction(std::int32_t remaining)
 {
     std::string value(text(Id::SelfDestruction));
-    remaining=std::clamp(remaining,0,48000);
-    value[12]=char('0'+remaining/9600);
-    value[15]=char('0'+(remaining%9600)/1600);
-    value[16]=char('0'+(remaining%1600)/160);
+    remaining = std::clamp<std::int32_t>(remaining, 0, 5 * ticksPerMinute);
+    const int seconds = (remaining % ticksPerMinute) / ticksPerSecond;
+    value[12] = char('0' + remaining / ticksPerMinute);
+    value[15] = char('0' + seconds / 10);
+    value[16] = char('0' + seconds % 10);
     post(Id::SelfDestruction,value);
 }
 void Queue::post(Id id,std::string_view value)
 {
     if (value.empty()) return;
-    for (unsigned i = 0; i < size_; ++i) if (entries_[i].id == id) {
-        if(id==Id::SelfDestruction) entries_[i].text=value;
+    for (unsigned i = 0; i < size_; ++i) {
+        if (entries_[i].id != id) continue;
+        // Update the countdown in place, keeping its original expiry.
+        if (id == Id::SelfDestruction) entries_[i].text = value;
         return;
     }
-    if (size_ == entries_.size()) {
-        std::move(entries_.begin()+1,entries_.end(),entries_.begin());
-        --size_;
-    }
-    entries_[size_++] = {id,std::string(value),0};
+    if (size_ == entries_.size()) dropOldest();
+    entries_[size_++] = {id, std::string(value), 0};
 }
-void Queue::clear() { entries_={}; size_=0; }
+
+void Queue::dropOldest()
+{
+    std::move(entries_.begin() + 1, entries_.begin() + size_, entries_.begin());
+    entries_[--size_] = {};
+}
+
+void Queue::clear()
+{
+    entries_ = {};
+    size_ = 0;
+}
+
 void Queue::update(double seconds, bool active)
 {
     if (!active || !std::isfinite(seconds) || seconds <= 0) return;
-    for (unsigned i = 0; i < size_; ++i) entries_[i].age += std::min(seconds,5.0)*160;
-    while (size_ && entries_[0].age >= 800-1e-8) {
-        std::move(entries_.begin()+1,entries_.end(),entries_.begin());
-        entries_[--size_] = {};
-    }
+    const auto ticks = std::min(seconds, double(lifetimeTicks) / ticksPerSecond) * ticksPerSecond;
+    for (unsigned i = 0; i < size_; ++i) entries_[i].age += ticks;
+    while (size_ && entries_[0].age >= lifetimeTicks - 1e-8) dropOldest();
 }
+
 std::array<std::string_view,5> Queue::visible() const
 {
     std::array<std::string_view,5> result{};

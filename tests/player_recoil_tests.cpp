@@ -1,35 +1,18 @@
-#include <filesystem>
-#include <vector>
+#include "resource_fixture.h"
+#include "test_check.h"
 #include "extremis/gameplay/enemies/enemy_system.h"
 #include "extremis/gameplay/player/player_control.h"
+
 #include <algorithm>
 #include <cmath>
-#include <fstream>
+#include <exception>
+#include <filesystem>
 #include <iostream>
-#include <stdexcept>
 
 namespace {
-void check(bool ok,const char* message) { if(!ok) throw std::runtime_error(message); }
+using extremis_test::check;
 bool near(double a,double b) { return std::abs(a-b)<1e-7; }
-void write(const std::filesystem::path& path,const std::vector<unsigned char>& bytes)
-{
-    std::ofstream out(path,std::ios::binary);
-    out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
-    check(bool(out),"Cannot write recoil fixture");
-}
-void fixture(const std::filesystem::path& directory)
-{
-    std::filesystem::create_directories(directory);
-    std::vector<unsigned char> bytes(84,0);bytes[2]=20;
-    for(unsigned i=0;i<20;++i) {
-        unsigned offset=bytes.size()-4;
-        for(unsigned j=0;j<4;++j) bytes[4+i*4+j]=(offset>>(8*j))&255;
-        bytes.insert(bytes.end(),{2,0,2,0,1,0,2,0,0,1,1,1});
-    }
-    write(directory/"MONS1.SPR",bytes);
-    write(directory/"PAL1.PAL",std::vector<unsigned char>(768,63));
-    write(directory/"MONS1.SPT",std::vector<unsigned char>(160,0));
-}
+
 struct Session {
     game_lab::Level level{};
     enemies::System enemies;
@@ -96,7 +79,10 @@ void cases(const std::filesystem::path& directory)
 }
 int main(int argc,char** argv)
 {
-    try {check(argc==2,"Expected fixture directory");fixture(argv[1]);cases(argv[1]);
+    try {
+        check(argc == 2, "Expected fixture directory");
+        extremis_test::writeMonsterBank(argv[1], 1, 20, "Cannot write recoil fixture");
+        cases(argv[1]);
         std::cout<<"Fixed-step recoil, walls/enemies, turn, crouch, restart, pause and 30/60/120 FPS passed\n";
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

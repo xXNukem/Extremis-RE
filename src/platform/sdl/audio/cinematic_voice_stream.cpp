@@ -1,6 +1,7 @@
 #include "platform/sdl/audio/cinematic_voice_stream.h"
 
 #include <SDL3/SDL.h>
+#include <string>
 #include <utility>
 
 namespace platform::sdl {

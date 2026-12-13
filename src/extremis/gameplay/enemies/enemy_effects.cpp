@@ -1,17 +1,21 @@
 #include "extremis/gameplay/enemies/enemy_effects.h"
 #include "extremis/gameplay/enemies/enemy_profiles.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <iterator>
 #include <stdexcept>
 
 namespace enemies {
 namespace {
 const vortex::effects::SpriteBurstStyle& deathStyle(unsigned bank)
 {
-    if (bank<1 || bank>8) throw std::runtime_error("Missing native monster death descriptor");
+    constexpr auto count = std::size(original::effects);
+    if (bank < 1 || bank > count) throw std::runtime_error("Missing native monster death descriptor");
     static const auto styles=[] {
-        std::array<vortex::effects::SpriteBurstStyle,8> result;
+        std::array<vortex::effects::SpriteBurstStyle, count> result;
         for (unsigned i=0;i<result.size();++i) {
             auto& style=result[i];
             style.requiredImages=original::profiles[i].frames;
@@ -20,7 +24,7 @@ const vortex::effects::SpriteBurstStyle& deathStyle(unsigned bank)
             style.releaseImages={12,13,14,15};
             // File 0x100ef. The second layer overlaps the fragment sequence.
             style.layers={{0,{10,11},{{0,0,0}}},{2,{15,14,13,12,13,14,15},{}}};
-            for (unsigned j=0;j<11;++j) {
+            for (std::size_t j = 0; j < std::size(original::effects[i]); ++j) {
                 const auto& row=original::effects[i][j];
                 if (j<7) style.layers[1].placements.push_back({unsigned(row[0]),double(row[1]),double(row[2])});
                 else if (row[0]>=0)

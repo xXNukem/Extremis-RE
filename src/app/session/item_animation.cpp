@@ -1,7 +1,6 @@
 #include "app/session/item_session.h"
 #include "extremis/gameplay/player/survival_session.h"
 #include "extremis/audio/game_audio.h"
-#include <algorithm>
 #include <cmath>
 
 namespace {

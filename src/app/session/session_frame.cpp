@@ -1,17 +1,20 @@
-#include <vortex/core/graphics/frame_operations.h>
-#include <vortex/core/graphics/channel_fade.h>
-#include <vortex/platform/sdl_presentation.h>
-#include <string_view>
-#include <cstddef>
 #include "extremis/diagnostics/shot_trace.h"
 #include "extremis/ui/localization.h"
 #include "extremis/ui/utf8_glyph.h"
 #include "app_session.h"
-
 #include "app/diagnostics/map_view.h"
 #include "app/session/shuttle_session.h"
 #include "extremis/cinematics/level22_communication.h"
 #include "extremis/render/first_person/presentation/first_person_view.h"
+
+#include <vortex/core/graphics/frame_operations.h>
+#include <vortex/core/graphics/channel_fade.h>
+#include <vortex/platform/sdl_presentation.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+
 #ifdef EXTREMIS_DEBUG_MENU
 #include "../diagnostics/gameplay_fps.h"
 #include "app/diagnostics/debug_menu.h"
@@ -82,28 +85,32 @@ bool AppSession::presentFrame(SDL_Renderer* renderer, FirstPersonRenderer& first
         vortex::applyChannelTables(faded.data(),faded.data(),faded.size(),tables,true);
         return firstPerson.drawFrame(faded);
     };
-    const auto record=[&]() {
-        if ((data && !(show3D && camera
-                ? firstPerson.draw(data->level, *renderCamera, texturePreview.selectedTexture(),
-                                   texturePreview.materials(), &levelDoors, planeAppearance.materials(),
-                                   spriteScene ? &*spriteScene : nullptr,
-                                   originalHud ? &*originalHud : nullptr, hudState,
-                                   interactionRenderer ? &*interactionRenderer : nullptr,items.interfaceState(),
-                                   weaponGraphicsReady?&weaponFire.scene():nullptr,
-                                   activeEnemies?&activeEnemies->scene():nullptr,
-                                   activeEnemies?&activeEnemies->effects().objects():nullptr,
-                                   originalMap?&*originalMap:nullptr,mapSession.state(),modalBlocked ? extremis::PaletteTint{} : tint, bombScene.objects.empty() ? nullptr : &bombScene,
-                                   activeEnemies ? &activeEnemies->goreDecals() : nullptr,
-                                   activeEnemies ? &activeEnemies->goreVisuals() : nullptr)
-                : drawMap(renderer, data->level, showPolygons, camera ? &*camera : nullptr))) ||
-            !shuttleDoorFade()
+    const auto drawScene = [&] {
+        if (!data) return true;
+        if (!show3D || !renderCamera)
+            return drawMap(renderer, data->level, showPolygons, camera ? &*camera : nullptr);
+        return firstPerson.draw(
+            data->level, *renderCamera, texturePreview.selectedTexture(), texturePreview.materials(),
+            &levelDoors, planeAppearance.materials(), spriteScene ? &*spriteScene : nullptr,
+            originalHud ? &*originalHud : nullptr, hudState,
+            interactionRenderer ? &*interactionRenderer : nullptr, items.interfaceState(),
+            weaponGraphicsReady ? &weaponFire.scene() : nullptr,
+            activeEnemies ? &activeEnemies->scene() : nullptr,
+            activeEnemies ? &activeEnemies->effects().objects() : nullptr,
+            originalMap ? &*originalMap : nullptr, mapSession.state(),
+            modalBlocked ? extremis::PaletteTint{} : tint, bombScene.objects.empty() ? nullptr : &bombScene,
+            activeEnemies ? &activeEnemies->goreDecals() : nullptr,
+            activeEnemies ? &activeEnemies->goreVisuals() : nullptr);
+    };
+    const auto record = [&] {
+        if (!drawScene() || !shuttleDoorFade()) return false;
 #ifdef EXTREMIS_DEBUG_MENU
-            || !debugMenu.draw(renderer,data?data->level.zoneIndex:0) ||
-            (data && show3D && camera && !debugMenu.open() && !mapSession.state() &&
-             !diagnostics::drawGameplayFps(renderer,gameplayFps,profiler.snapshot()))
+        if (!debugMenu.draw(renderer, data ? data->level.zoneIndex : 0)) return false;
+        if (data && show3D && camera && !debugMenu.open() && !mapSession.state() &&
+            !diagnostics::drawGameplayFps(renderer, gameplayFps, profiler.snapshot()))
+            return false;
 #endif
-            || (pendingDisclosure && !drawContinuationNotice(renderer,*pendingDisclosure))
-        ) return false;
+        if (pendingDisclosure && !drawContinuationNotice(renderer, *pendingDisclosure)) return false;
         extremis::shot_trace::event("render", "view3d=%d modal=%d flash=%d barrel=%u sprites=%zu", show3D, modalBlocked,
                         hudState.firing,hudState.barrelPhase,
                         weaponFire.scene().objects.size());

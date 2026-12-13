@@ -1,7 +1,10 @@
-#include <cstdint>
 #include "app/session/map_session.h"
+
 #include "extremis/gameplay/player/survival_session.h"
+
 #include <SDL3/SDL.h>
+
+#include <cstdint>
 
 namespace original_map {
 void Session::beginFrame(unsigned zone)
@@ -23,7 +26,7 @@ bool Session::handleEvent(const SDL_Event& e, std::uint32_t windowId, const Came
     if (transition==ModalEvent::ignored || transition==ModalEvent::focusLost) return false;
     if (transition==ModalEvent::pointer || transition==ModalEvent::invalidKey) return blocksSimulation();
     const auto key=e.key.scancode;
-    const bool opening=key==SDL_SCANCODE_TAB || key==SDL_SCANCODE_SEMICOLON;
+    const bool opening = toggleKey(key);
     if (transition==ModalEvent::release) return blocksSimulation() || opening;
     if (modal()) {
         if ((opening || key==SDL_SCANCODE_SPACE) && transition==ModalEvent::press) {
@@ -51,9 +54,7 @@ void Session::update(double seconds, bool focused)
     marker_.advanceScaled(seconds,160);
     state_->markerVisible=marker_.reached(1,1e-9);
 }
-}
 
-namespace original_map {
 void Session::clearInput()
 {
     keys_.clear();

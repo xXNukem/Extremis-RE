@@ -1,6 +1,4 @@
-#include <cstdint>
-#include <filesystem>
-#include <vector>
+#include "test_check.h"
 #include "extremis/gameplay/enemies/motion_detector.h"
 #include "extremis/gameplay/enemies/enemy_system.h"
 #include "extremis/gameplay/player/player_inventory.h"
@@ -8,14 +6,21 @@
 #include "extremis/ui/original_hud.h"
 #include "extremis/world/door.h"
 #include "extremis/world/original_angle_tables.h"
+
 #include "vortex/core/graphics/color.h"
+
+#include <cmath>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <optional>
-#include <stdexcept>
-#include <cmath>
+#include <vector>
+
 namespace {
-void check(bool ok,const char* message) { if(!ok) throw std::runtime_error(message); }
+using extremis_test::check;
 game_lab::EnemyRecord enemy(int dx,int dy)
 {
     return {4,2,6,0,0,std::uint16_t(3000+dx),std::uint16_t(3000+dy),0,0,0,0x8000,0,0,0};
@@ -101,6 +106,34 @@ void original(const char* path)
     for(unsigned i=0;i<257;++i) check(detector::arctangent[i]==bytes[0x3ca4+i],"Radar atan table differs from EXE");
 }
 
+void checkPixels(const hud::Resources& resources, const hud::Renderer& renderer, const detector::Reading& reading)
+{
+    const auto color=[&](unsigned index) {
+        const auto& c=resources.palette[index];
+        return vortex::packOpaqueRgb(c.r,c.g,c.b);
+    };
+    hud::State state;
+    state.detector=reading;
+    std::vector<std::uint32_t> pixels(hud::width*hud::height);
+    check(renderer.draw(pixels,state),"Native radar HUD draw failed");
+    check(reading.phase && *reading.phase < 8, "Missing or invalid sweep phase");
+    const auto& sweep = resources.casque.at(5 + *reading.phase);
+    const auto* contact = reading.count ? &reading.contacts[0] : nullptr;
+    const auto* marker = contact ? &resources.casque.at(13 + contact->intensity) : nullptr;
+    for (int y=171;y<200;++y) for (int x=0;x<46;++x) {
+        auto index=sweep.indices[(y-171)*46+x];
+        if (marker) {
+            const int sx = x - contact->x + marker->width / 2;
+            const int sy = y - contact->y + marker->height / 2;
+            if (sx >= 0 && sx < marker->width && sy >= 0 && sy < marker->height) {
+                const auto overlay = marker->indices[sy * marker->width + sx];
+                if (overlay) index = overlay;
+            }
+        }
+        check(pixels[y*hud::width+x]==color(index),"Native CASQUE marker displaced from its world projection");
+    }
+}
+
 void originalLevel(const std::filesystem::path& lab)
 {
     const auto level=game_lab::loadLevel(lab,1).level;
@@ -109,34 +142,10 @@ void originalLevel(const std::filesystem::path& lab)
     system.load(level,directory);
     const auto resources=hud::load(directory,level.palBank);
     const hud::Renderer renderer(resources);
-    const auto color=[&](unsigned index) {
-        const auto& c=resources.palette[index];
-        return vortex::packOpaqueRgb(c.r,c.g,c.b);
-    };
-    const auto checkPixels=[&](const detector::Reading& reading) {
-        hud::State state;
-        state.detector=reading;
-        std::vector<std::uint32_t> pixels(hud::width*hud::height);
-        check(renderer.draw(pixels,state),"Native radar HUD draw failed");
-        const auto& sweep=resources.casque[5+*reading.phase];
-        for (int y=171;y<200;++y) for (int x=0;x<46;++x) {
-            auto index=sweep.indices[(y-171)*46+x];
-            if (reading.count) {
-                const auto& contact=reading.contacts[0];
-                const auto& marker=resources.casque[13+contact.intensity];
-                const int sx=x-contact.x+marker.width/2, sy=y-contact.y+marker.height/2;
-                if (sx>=0 && sx<marker.width && sy>=0 && sy<marker.height &&
-                    marker.indices[sy*marker.width+sx])
-                    index=marker.indices[sy*marker.width+sx];
-            }
-            check(pixels[y*hud::width+x]==color(index),"Native CASQUE marker displaced from its world projection");
-        }
-    };
-
     // The render scene is the world-position reference. Exercise each DOS
     // cardinal from four valid viewpoints around the unmodified stock spawn.
     constexpr collision::Point forward[]{{1,0},{0,1},{-1,0},{0,-1}};
-    const auto target=system.scene().objects.at(0);
+    const auto& target = system.scene().objects.at(0);
     const std::vector<game_lab::EnemyRecord> first{system.records().at(0)};
     for (const auto offset : forward) {
         Camera camera{target.x-128*offset.x,target.y-128*offset.y,0};
@@ -157,7 +166,7 @@ void originalLevel(const std::filesystem::path& lab)
                     check(contact.x==24+2*right && contact.y==198-2*ahead && contact.intensity==fade,
                           "Native radar projection differs from the real enemy position");
                 }
-                checkPixels(reading);
+                checkPixels(resources, renderer, reading);
             }
         }
     }
@@ -188,7 +197,7 @@ void originalLevel(const std::filesystem::path& lab)
             current=reading.contacts[0];
             check(current->x==x && current->y==y,
                   "Radar differs from the rendered position of a moving enemy");
-            checkPixels(reading);
+            checkPixels(resources, renderer, reading);
         }
         if (previous && current) moved|=previous->x!=x || previous->y!=y;
         if (previousSector==11 && record.sector==10) {

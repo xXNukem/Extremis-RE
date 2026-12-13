@@ -1,9 +1,12 @@
-#include <string>
 #include "platform/sdl/audio/audio_player.h"
+
 #include <SDL3/SDL.h>
+
 #include <cmath>
+#include <exception>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 
 int main(int argc, char* argv[])
 {
@@ -23,7 +26,7 @@ int main(int argc, char* argv[])
         if (!player.open(argv[1],error,single)) throw std::runtime_error(error);
         if (!player.play(id)) throw std::runtime_error("Invalid sound ID or unavailable voice");
         std::cout << "Playing original " << argv[1] << " ID=" << id << " (5000 Hz mono)\n";
-        SDL_Delay(Uint32(seconds*1000));
+        SDL_Delay(static_cast<Uint32>(seconds * 1000));
         player.stop(id);
         SDL_Delay(30); // Let the release ramp reach silence before destroying the stream.
         if (const auto stats = player.statistics(id)) {

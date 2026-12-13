@@ -1,10 +1,11 @@
-#include <cstddef>
-#include <cstdint>
 #include "extremis/resources/game_lab.h"
 
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
 #include <iomanip>
 #include <iostream>
-#include <cmath>
 
 int main(int argc, char* argv[])
 {
@@ -19,8 +20,8 @@ int main(int argc, char* argv[])
             const auto& sector = data.level.sectors[i];
             for (std::size_t j = 0; j < sector.walls.size(); ++j) {
                 const auto& wall = sector.walls[j];
-                const auto& a = sector.vertices[wall.vertexA];
-                const auto& b = sector.vertices[wall.vertexB];
+                const auto& a = sector.vertices.at(wall.vertexA);
+                const auto& b = sector.vertices.at(wall.vertexB);
                 std::cout << i << ',' << j << ',' << wall.vertexA << ',' << wall.vertexB
                           << ",0x" << std::hex << std::setw(4) << std::setfill('0')
                           << wall.type << std::dec << std::setfill(' ') << ','
