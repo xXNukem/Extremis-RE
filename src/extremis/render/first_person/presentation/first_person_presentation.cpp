@@ -1,81 +1,45 @@
-#include <cstddef>
-#include <cstdint>
-#include <utility>
-#include <vector>
 #include "extremis/render/first_person/presentation/first_person_view.h"
-#include "extremis/ui/frame_composition.h"
 #ifdef EXTREMIS_DEBUG_MENU
 #include "platform/sdl/video/frame_profiler.h"
 #endif
-
 #include <SDL3/SDL.h>
-#include <cmath>
-#include <vortex/core/graphics/overlay_layout.h>
 
-bool FirstPersonRenderer::resizeFrame(int width, int height, bool withHud)
+bool FirstPersonRenderer::presentFrame(int outputWidth,int outputHeight,const hud::Renderer* hud,
+                                       extremis::PaletteTint tint)
 {
-    const bool nativeView=withHud && video_.mode.nativeMax;
-    if (uploadTexture_ && width == width_ && height == height_ && withHud == withHud_ && nativeView==nativeComposed_) {
-        return true;
-    }
-    const vortex::OverlayLayout layout{width,height,hud::width,hud::viewHeight,hud::height,nativeView};
-    if (!layout.valid()) return false;
-    const int outputRows=withHud ? layout.rows() : height;
-    auto texture=platform::sdl::createFrameTexture(renderer_,width,outputRows);
-    if (!texture) return false;
-    frameReady_=false; showingMap_=false;
-    pixels_.resize(std::size_t(width) * height);
-    composed_.resize(withHud ? hud::width * hud::height : 0);
-    const bool wideOverlay=withHud && (height>hud::viewHeight || width>hud::width);
-    wideComposed_.resize(wideOverlay ? std::size_t(width)*outputRows : 0);
-    uploadTexture_ = std::move(texture);
-    width_ = width;
-    height_ = height;
-    withHud_ = withHud;
-    nativeComposed_ = nativeView;
-    if (withHud) {
-        int drawableWidth=0,drawableHeight=0;
-        SDL_GetRenderOutputSize(renderer_,&drawableWidth,&drawableHeight);
-        SDL_Log("VORTEX VIDEO: salida SDL=%dx%d; selector=%dx%d; mundo 3D=%dx%d; HUD DOS=320x200",
-                drawableWidth,drawableHeight,
-                video_.mode.requestedSize.width,video_.mode.requestedSize.height,width_,height_);
-    }
-    return true;
-}
-
-bool FirstPersonRenderer::presentFrame(bool withHud, int outputWidth, int outputHeight,
-                                       const hud::Renderer* hudRenderer, extremis::PaletteTint tint)
-{
+    const auto& request=overlay_.request();
+    const auto extent=request.layout.output(hud!=nullptr,false,4.f/3);
+    const auto* upload=[&] {
 #ifdef EXTREMIS_DEBUG_MENU
-    const auto compositionStart=SDL_GetTicksNS();
+        using namespace platform::sdl::video_profiling;
+        FrameProfiler::Scope timer(profiler_,Composition);
 #endif
-
-    const auto frame=extremis::composeFrame(pixels_,composed_,wideComposed_,
-        width_,height_,withHud,nativeComposed_,hudRenderer,&overlayCoordinates_);
-    if (frame.error) return SDL_SetError("%s",frame.error);
-    const auto* upload = frame.pixels;
-    if (tint.percent || tint.optics) {
-        const auto count = frame.pixels == composed_.data() ? composed_.size() :
-                           frame.pixels == pixels_.data() ? pixels_.size() : wideComposed_.size();
-        tinted_.resize(count);
-        extremis::tintFrame(frame.pixels,tinted_.data(),count,tint);
-        upload = tinted_.data();
-    }
+        vortex::ChannelTables tables;
+        const bool filter=tint.percent || tint.optics;
+        if (filter) tables=extremis::tintChannels(tint,false,0);
+        return compositor_.compose(request.layout,overlay_.world(),hud ? &overlay_.image() : nullptr,
+            vortex::OverlayKey::capturedWorld,hud ? &hud->border() : nullptr,filter ? &tables : nullptr);
+    }();
+    if (!upload) return SDL_SetError("Invalid HUD composition");
 #ifdef EXTREMIS_DEBUG_MENU
     using namespace platform::sdl::video_profiling;
-    FrameProfiler::addSample(profiler_,Composition,SDL_GetTicksNS()-compositionStart);
     FrameProfiler::Scope queueTimer(profiler_,Queue);
 #endif
-    return platform::sdl::queueFrameTexture(renderer_,uploadTexture_.get(),upload,
-                                          width_,outputWidth,outputHeight,frame.displayAspect);
+    const auto* previous=uploadTexture_.texture();
+    if (!uploadTexture_.prepare(renderer_,extent.width,extent.height)) return false;
+    if (hud && previous!=uploadTexture_.texture())
+        SDL_Log("VORTEX VIDEO: salida SDL=%dx%d; selector=%dx%d; mundo 3D=%dx%d; HUD DOS=320x200",
+                outputWidth,outputHeight,video_.mode.requestedSize.width,video_.mode.requestedSize.height,
+                request.layout.width,request.layout.height);
+    return uploadTexture_.queue(upload,outputWidth,outputHeight,extent.aspect);
 }
 
 bool FirstPersonRenderer::drawFrame(const std::vector<std::uint32_t>& pixels)
 {
-    if(pixels.size()!=64000) return SDL_SetError("Invalid presentation framebuffer");
-    if(!resizeFrame(320,150,true)) return false;
-    residentFrame_=false;
-    composed_=pixels;
+    if (pixels.size()!=hud::width*hud::height) return SDL_SetError("Invalid presentation framebuffer");
+    if (!pickupTexture_.prepare(renderer_,hud::width,hud::height)) return false;
+    auto& image=overlay_.canvas(hud::width,hud::height);
+    image=pixels;
     int width,height;
-    return SDL_GetRenderOutputSize(renderer_,&width,&height) && presentFrame(true,width,height);
+    return SDL_GetRenderOutputSize(renderer_,&width,&height) && pickupTexture_.queue(&image,width,height,4.f/3);
 }

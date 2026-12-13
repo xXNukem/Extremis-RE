@@ -2,7 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
-#include <vector>
+#include <vortex/core/graphics/indexed_text.h>
 namespace localization {
 struct Glyph { unsigned char base; char mark; unsigned bytes; };
 inline Glyph glyph(std::string_view text, std::size_t i) {
@@ -30,14 +30,26 @@ inline Glyph glyph(std::string_view text, std::size_t i) {
     }
     return {'?',0,2};
 }
-inline void markPixels(std::vector<std::uint32_t>& pixels,int x,int y,int w,int h,std::uint32_t color,char mark) {
-    auto dot=[&](int xx,int yy){if(xx>=0 && xx<320 && yy>=0 && yy<200) pixels[yy*320+xx]=color;};
-    const int m=x+w/2;
-    if(mark=='a') dot(m+1,y-1);
-    else if(mark=='g') dot(m-1,y-1);
-    else if(mark=='e'||mark=='t') {dot(m-1,y-1);dot(m+1,y-2);}
-    else if(mark=='u') {dot(m-1,y-1);dot(m+1,y-1);}
-    else if(mark=='c') {dot(m,y+h);dot(m-1,y+h+1);}
-    else if(mark=='i') {dot(x,y+h-1);dot(x+1,y+h-2);}
+// The port's hand-drawn accents are font data. Placement, clipping and ink
+// selection belong to the receiving bitmap canvas.
+inline vortex::GlyphMarks accents(char mark,int width,int height) {
+    static constexpr vortex::GlyphPoint acute[]{{1,-1}},grave[]{{-1,-1}},
+        circumflex[]{{-1,-1},{1,-2}},umlaut[]{{-1,-1},{1,-1}},cedilla[]{{0,0},{-1,1}};
+    switch (mark) {
+    case 'a': return {acute,1,width/2,0};
+    case 'g': return {grave,1,width/2,0};
+    case 'e': case 't': return {circumflex,2,width/2,0};
+    case 'u': return {umlaut,2,width/2,0};
+    case 'c': return {cedilla,2,width/2,height};
+    default: return {};
+    }
+}
+
+struct Letter : vortex::GlyphMetrics { unsigned char base; char mark; };
+inline auto letters(std::string_view text,int advance=1) {
+    return vortex::GlyphRun{text,[advance](std::string_view source,std::size_t offset) {
+        const auto g=glyph(source,offset);
+        return Letter{{advance,g.bytes},g.base,g.mark};
+    }};
 }
 }

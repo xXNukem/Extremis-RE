@@ -1,3 +1,4 @@
+#include <vortex/input/sdl_input.h>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -24,19 +25,18 @@
 namespace app {
 AppSession::EventBatch AppSession::pollEvents(SDL_Window*& window, SDL_Renderer*& renderer, std::optional<FirstPersonRenderer>& view,
     [[maybe_unused]] const LaunchOptions& options, const std::filesystem::path& dataDirectory,
-    UserSettings& settings, const std::filesystem::path& settingsPath, int& exitCode, std::uint64_t& previousTicks,
+    UserSettings& settings, const std::filesystem::path& settingsPath, int& exitCode, vortex::ActiveClock& sessionTime,
     PlayerInput& playerInput, GameAudio& gameAudio, const DoorControl& doorControl,
     player::DeathPresentation* deathPresentation,
     const VictorySession& victory, bool show3D, EventBatch result
 #ifdef EXTREMIS_DEBUG_MENU
     , DebugMenu& debugMenu, platform::sdl::video_profiling::FrameProfiler& profiler,
-    diagnostics::GameplayFps& fps
+    vortex::PresentRate& fps
 #endif
 )
 {
     const auto windowId=SDL_GetWindowID(window);
-    SDL_Event event;
-    while (SDL_PollEvent(&event)) {
+    const auto status=vortex::input::pollWindow(windowId,[&](const SDL_Event& event) {
         if (event.type==SDL_EVENT_RENDER_DEVICE_RESET &&
             event.render.windowID==windowId)
             applyPreferredVSync(renderer,settings);
@@ -50,7 +50,7 @@ AppSession::EventBatch AppSession::pollEvents(SDL_Window*& window, SDL_Renderer*
                 event.type==SDL_EVENT_MOUSE_BUTTON_DOWN,age);
         }
         if(deathPresentation && deathPresentation->active()) {
-            if(event.type==SDL_EVENT_QUIT || event.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED) result.running=false;
+            if(vortex::input::closeRequested(event,windowId,true)) result.running=false;
             if(event.type==SDL_EVENT_KEY_DOWN && event.key.windowID==SDL_GetWindowID(window) && !event.key.repeat) {
                 result.deathKey=true;
                 // Keep the opt-in diagnostic reset available during death.
@@ -58,7 +58,7 @@ AppSession::EventBatch AppSession::pollEvents(SDL_Window*& window, SDL_Renderer*
                     survival.handleInput(platform::sdl::survivalInput(event,SDL_GetWindowID(window)));
             }
             playerInput.handleEvent(event,false);
-            continue;
+            return true;
         }
         // The zone keypad owns Escape while it is on screen.
         const bool pressed=event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.windowID==windowId;
@@ -72,12 +72,12 @@ AppSession::EventBatch AppSession::pollEvents(SDL_Window*& window, SDL_Renderer*
         const bool keypad=panel && panel->screen==interaction::Screen::Code;
         if (pressed && ((event.key.scancode==SDL_SCANCODE_ESCAPE && !keypad) ||
             (classicGameplay && event.key.scancode==SDL_SCANCODE_P))) {
-            openMenu(window,renderer,view,dataDirectory,settings,settingsPath,exitCode,previousTicks,playerInput,gameAudio,true,result);
+            openMenu(window,renderer,view,dataDirectory,settings,settingsPath,exitCode,sessionTime,playerInput,gameAudio,true,result);
 #ifdef EXTREMIS_DEBUG_MENU
             profiler.reset();
             fps.resetInterval();
 #endif
-            break; // The old game never consumes menu keys in this frame.
+            return false; // The old game never consumes menu keys in this frame.
         }
 #ifdef EXTREMIS_DEBUG_MENU
         if(options.shuttleDebug && data && data->level.zoneIndex==21 &&
@@ -89,21 +89,21 @@ AppSession::EventBatch AppSession::pollEvents(SDL_Window*& window, SDL_Renderer*
                 survival.inventory().replaceCard(card,0);
             items.debugCompleteSecurities();
             SDL_Log("SHUTTLE DEBUG: card 0x2005 acquired and 16 securities disabled; approach the door again.");
-            continue;
+            return true;
         }
         if(options.destructionDebug && data && data->level.zoneIndex==21 &&
            event.type==SDL_EVENT_KEY_DOWN && event.key.windowID==SDL_GetWindowID(window) &&
            event.key.scancode==SDL_SCANCODE_F12 && !event.key.repeat) {
             items.debugShortenDestruction();
             SDL_Log("SELF-DESTRUCTION DEBUG: remaining %d units",items.selfDestruction().remaining());
-            continue;
+            return true;
         }
-        if (data && event.type!=SDL_EVENT_QUIT && event.type!=SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
+        if (data && !vortex::input::closeRequested(event,windowId,true) &&
             !((event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_KEY_UP) && event.key.windowID!=SDL_GetWindowID(window)) &&
             debugMenu.event(event,survival.inventory(),data->level.zoneIndex)) {
             items.clearInput(); playerInput.handleEvent(event,false); playerInput.invalidateContext();
             result.activeEnemies=debugMenu.enemiesEnabled() && enemySystem?&*enemySystem:nullptr;
-            continue;
+            return true;
         }
 #endif
 #ifdef EXTREMIS_DEBUG_MENU
@@ -115,7 +115,7 @@ AppSession::EventBatch AppSession::pollEvents(SDL_Window*& window, SDL_Renderer*
                     result.activeEnemies->hit(i,4,0);
             result.activeEnemies->takeSounds();
             SDL_Log("Debug: lethal MONS9 hit; waiting for normal death completion");
-            continue;
+            return true;
         }
 #endif
         const bool wasMap=mapSession.modal();
@@ -136,9 +136,9 @@ AppSession::EventBatch AppSession::pollEvents(SDL_Window*& window, SDL_Renderer*
         if (playerInput.handleEvent(event,gameplay) && classicGameplay && camera &&
             items.requestContextualAction(*camera,doorControl.movementWorld()))
             playerInput.suppressClassicFire();
-        if (modalEvent) continue;
+        if (modalEvent) return true;
         if ((event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_KEY_UP) &&
-            event.key.windowID!=SDL_GetWindowID(window)) continue;
+            event.key.windowID!=SDL_GetWindowID(window)) return true;
         // The extra arsenal is a gameplay-only option; modal UI and focus loss block selection.
         if (pressed && gameplay && !items.busy() && SDL_GetKeyboardFocus()==window &&
             settings.enableMultipleWeaponSlots
@@ -150,7 +150,7 @@ AppSession::EventBatch AppSession::pollEvents(SDL_Window*& window, SDL_Renderer*
             const unsigned slot=unsigned(event.key.scancode>=SDL_SCANCODE_KP_1 && event.key.scancode<=SDL_SCANCODE_KP_6
                 ? event.key.scancode-SDL_SCANCODE_KP_1 : event.key.scancode-SDL_SCANCODE_1);
             survival.inventory().selectWeapon(slot);
-            continue;
+            return true;
         }
         survival.handleInput(platform::sdl::survivalInput(event,SDL_GetWindowID(window)));
         if (pressed && event.key.scancode==SDL_SCANCODE_F) {
@@ -173,23 +173,20 @@ AppSession::EventBatch AppSession::pollEvents(SDL_Window*& window, SDL_Renderer*
             SDL_Log("Polygon contours: %s", result.showPolygons ? "on" : "off");
         }
 #endif
-        if (event.type == SDL_EVENT_QUIT ||
-            (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID==windowId)) {
-            result.running = false;
-        }
-    }
+        return true;
+    },false,vortex::input::CloseDelivery::forward);
+    if (status==vortex::input::PumpStatus::quit) result.running=false;
     return result;
 }
 
 void AppSession::openMenu(SDL_Window*& window, SDL_Renderer*& renderer, std::optional<FirstPersonRenderer>& view,
     const std::filesystem::path& dataDirectory, UserSettings& settings, const std::filesystem::path& settingsPath,
-    int& exitCode, std::uint64_t& previousTicks, PlayerInput& playerInput,
+    int& exitCode, vortex::ActiveClock& sessionTime, PlayerInput& playerInput,
     GameAudio& gameAudio, bool canResume, EventBatch& result)
 {
     if (!canResume) {
         gameAudio.stopEffects();
-        SDL_ResetKeyboard();
-        SDL_FlushEvents(SDL_EVENT_KEY_DOWN,SDL_EVENT_KEY_UP);
+        vortex::input::resetKeyboard(vortex::input::Discard::keys);
     }
     gameAudio.pause(true);
     playerInput.releaseRelativeMouse();
@@ -202,9 +199,8 @@ void AppSession::openMenu(SDL_Window*& window, SDL_Renderer*& renderer, std::opt
     playerInput.setClassicControls(settings.classicControls);
     survival.inventory().setMultipleWeaponSlots(settings.enableMultipleWeaponSlots);
     items.clearInput();mapSession.clearInput();playerInput.invalidateContext();
-    SDL_ResetKeyboard();
-    SDL_FlushEvents(SDL_EVENT_KEY_DOWN,SDL_EVENT_KEY_UP);
-    previousTicks=SDL_GetTicks(); // Never simulate time spent in the menu.
+    vortex::input::resetKeyboard(vortex::input::Discard::keys);
+    sessionTime.sample(SDL_GetTicks()); // Never simulate time spent in the menu.
     if (choice==PortMenuChoice::Exit || choice==PortMenuChoice::Error) {
         if (choice==PortMenuChoice::Error) exitCode=1;
         result.running=false;
@@ -220,9 +216,8 @@ void AppSession::openMenu(SDL_Window*& window, SDL_Renderer*& renderer, std::opt
             if (intro==StartupCreditsResult::Error) exitCode=1;
             result.running=false;
         } else result.restartRequested=true;
-        previousTicks=SDL_GetTicks();
-        SDL_ResetKeyboard();
-        SDL_FlushEvents(SDL_EVENT_KEY_DOWN,SDL_EVENT_KEY_UP);
+        sessionTime.sample(SDL_GetTicks());
+        vortex::input::resetKeyboard(vortex::input::Discard::keys);
     }
 }
 }

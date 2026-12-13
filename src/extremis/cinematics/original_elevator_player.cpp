@@ -13,7 +13,7 @@ namespace {
 struct ElevatorSession {
     vortex::presentation::RenderState presentation;
     GameAudio& audio;
-    ~ElevatorSession() { audio.stopEffects(); SDL_ResetKeyboard(); }
+    ~ElevatorSession() { audio.stopEffects(); vortex::input::resetKeyboard(); }
 
 };
 }
@@ -22,35 +22,27 @@ StartupCreditsResult showOriginalElevator(SDL_Window* window,SDL_Renderer* rende
     try {
         original_elevator::Presentation presentation(original_elevator::loadResources(directory),delta);
         ElevatorSession restore{vortex::presentation::RenderState(renderer),audio};
-        auto texture=vortex::presentation::createFrameTexture(renderer,320,200,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_STREAMING,SDL_SCALEMODE_NEAREST,std::nullopt);
-        if(!texture ||
-           !SDL_SetRenderLogicalPresentation(renderer,320,200,SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
-           !SDL_SetRenderScale(renderer,1,1)) throw std::runtime_error(SDL_GetError());
+        vortex::presentation::FrameTarget output;
+        if(!output.prepareLogical(renderer,320,200)) throw std::runtime_error(SDL_GetError());
         audio.stopEffects();
         const auto id=SDL_GetWindowID(window);
         vortex::input::WindowClock clock(id,SDL_GetKeyboardFocus()==window,SDL_GetTicksNS());
         bool motor=false;
-        while(presentation.phase()!=original_elevator::Phase::Done) {
-            SDL_Event event;
-            while(SDL_PollEvent(&event)) {
-                if(event.type==SDL_EVENT_QUIT || (event.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID==id))
-                    return StartupCreditsResult::Quit;
-                // Consume all keyboard/mouse events. Escape cannot skip or commit travel.
-                clock.handle(event,SDL_GetTicksNS(),[&](bool focused) {
-                    if (!focused) { audio.stopEffects(); motor=false; }
-                });
-            }
-            // Nominal 70 Hz with a full period after every procedural draw.
-            if(!clock.ready(SDL_GetTicksNS(),1000000000/70)) {SDL_Delay(1);continue;}
-            presentation.step();
-            if(presentation.motor()!=motor) {
-                motor=presentation.motor();
-                if(motor) audio.elevatorMotor(); else audio.stopEffects();
-            }
-            if(!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
-               !vortex::presentation::drawFrame(renderer,texture.get(),presentation.pixels().data(),320*sizeof(std::uint32_t)) || !SDL_RenderPresent(renderer))
-                throw std::runtime_error(SDL_GetError());
-        }
+        // Nominal 70 Hz. Escape cannot skip or commit travel.
+        const auto status=clock.play({1000000000/70},
+            [&] {return presentation.phase()==original_elevator::Phase::Done;},
+            [](const SDL_Event&) {return true;},
+            [&](double) {
+                presentation.step();
+                if (presentation.motor()!=motor) {
+                    motor=presentation.motor();
+                    if (motor) audio.elevatorMotor(); else audio.stopEffects();
+                }
+            },
+            [&] {return output.present(&presentation.pixels());},
+            [&](bool focused) {if (!focused) { audio.stopEffects(); motor=false; }});
+        if (status==vortex::input::PumpStatus::quit) return StartupCreditsResult::Quit;
+        if (status==vortex::input::PumpStatus::failed) throw std::runtime_error(SDL_GetError());
         return StartupCreditsResult::Continue;
     } catch(const std::exception& error) {
         SDL_Log("Original elevator failed: %s",error.what());

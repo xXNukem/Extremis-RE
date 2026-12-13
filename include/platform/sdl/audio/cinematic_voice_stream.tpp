@@ -6,8 +6,12 @@ namespace platform::sdl {
 template<class Cue>
 void CinematicVoiceStream::cues(const std::vector<Cue>& cues)
 {
-    stream_.control(cues,[&](const auto& cue) {
-        setCue(cue.voice, static_cast<unsigned>(cue.sound), cue.volume);
+    player_.cues(cues,[](const auto& cue) {
+        const auto sound=static_cast<unsigned>(cue.sound);
+        auto options=audio::playbackOptions(false,audio::Playback::Native);
+        options.gain=static_cast<std::uint8_t>(cue.volume)/64.f;
+        return vortex::audio::ChannelCue{static_cast<unsigned>(cue.voice),
+            sound ? std::optional<std::size_t>(sound) : std::nullopt,options};
     });
 }
 

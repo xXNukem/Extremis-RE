@@ -556,6 +556,7 @@ void originals(const std::filesystem::path& directory)
     check(view.draw(level,initialCamera(level),nullptr,&materials,&doors,&planes,&scene,&hudRenderer,
                     preview,&interfaces,&modal) && SDL_RenderPresent(renderer.get()),
           "Original modal/3D/HUD integration failed");
+    std::filesystem::create_directories("build/panel-debug");
     check(SDL_SaveBMP(surface.get(),"build/panel-debug/level1-code-interface.bmp"),
           "Cannot save original interaction integrated frame");
     std::cout << "Original CASQUE pixels/PAL1 and level 1 integration verified.\n";

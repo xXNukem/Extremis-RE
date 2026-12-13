@@ -1,4 +1,5 @@
 #include <filesystem>
+#include "credits_timeline.h"
 #include "app/startup/startup_credits.h"
 #include "extremis/cinematics/original_intro_player.h"
 #include "platform/sdl/input/startup_skip.h"
@@ -37,6 +38,14 @@ extern "C" bool SDLCALL startupTestPoll(SDL_Event* event) {
 }
 int main(int argc,char** argv) {
     try {
+        // Each effect carries its own data. The final blackout has no
+        // displaced copy, even while the title is still visible at 27.6 s.
+        const auto last=startup_credits::titleRupture(4.6);
+        check(startup_credits::titleRupture(1.5).offset==0 &&
+              startup_credits::titleRupture(2.5).offset==13 &&
+              startup_credits::titleRupture(3.5).offset==-7 &&
+              last.phase==3 && last.strength>0 && !last.offset &&
+              !startup_credits::titleRupture(5.2).strength,"Title cue bindings");
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");
         SDL_SetHint(SDL_HINT_AUDIO_DRIVER,"dummy");
         check(SDL_Init(SDL_INIT_VIDEO),SDL_GetError());

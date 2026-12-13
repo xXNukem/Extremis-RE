@@ -1,7 +1,9 @@
 #pragma once
 
 #include "vortex/core/math/constants.h"
-#include <algorithm>
+#include <vortex/core/timeline.h>
+#include <cmath>
+#include <optional>
 #include <array>
 
 namespace startup_credits {
@@ -19,11 +21,23 @@ inline constexpr std::array<Sweep,15> sweeps{{
     {18.46,.71,.98f,13}, {19.24,.66,1.00f,14}
 }};
 
-// Shared by the animation timeline and per-sample audio envelopes.
-constexpr float fade(double t, double seconds)
+// The fourth blackout only erases two strips. Earlier cards repaint
+// displaced glyphs. Keep each offset with the event that uses it.
+struct TitleRupture { float strength{}; unsigned phase{}; std::optional<int> offset{}; };
+inline TitleRupture titleRupture(double local)
 {
-    const double v=std::clamp(t/seconds,0.0,1.0);
-    return float(v*v*(3.0-2.0*v));
+    struct Event { vortex::TimeWindow span; std::optional<int> offset; };
+    constexpr std::array<Event,4> events{{
+        {{1.18,.57},0}, {{2.09,.93},13}, {{3.33,.64},-7}, {{4.41,.71},{}}
+    }};
+    TitleRupture result;
+    vortex::visitActive(events,local,[](auto event){return event.span;},
+        [&](const auto& event,std::size_t i,double age) {
+            const float envelope=std::sin(float(pi*age/event.span.duration));
+            result={envelope*envelope,unsigned(i),event.offset};
+            return false;
+        });
+    return result;
 }
 
 }

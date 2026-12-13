@@ -18,7 +18,7 @@ void Vitals::startWith(int health, int oxygen)
 {
     health_ = health;
     oxygen_ = oxygen;
-    fractionalTicks_ = 0;
+    oxygenClock_={};
     death_ = DeathCause::None;
 }
 
@@ -31,12 +31,10 @@ void Vitals::update(double seconds, bool simulationActive, bool increasedOxygenU
     if (seconds >= double(ticksToDeath) / ticksPerSecond) {
         oxygen_ = 0;
         death_ = DeathCause::Oxygen;
-        fractionalTicks_ = 0;
+        oxygenClock_={};
         return;
     }
-    const double total = fractionalTicks_ + seconds * ticksPerSecond;
-    const int ticks = int(std::floor(total + 1e-9));
-    fractionalTicks_ = std::max(0.0,total-ticks);
+    const auto ticks=int(oxygenClock_.take(seconds*ticksPerSecond,1,1e-9));
     oxygen_ = std::max(0,oxygen_-ticks*multiplier);
     if (!oxygen_) death_ = DeathCause::Oxygen;
 }

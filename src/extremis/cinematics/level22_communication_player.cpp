@@ -12,47 +12,49 @@ namespace communication {
 StartupCreditsResult show(SDL_Window* window,const std::filesystem::path& directory,
     const std::function<bool(const std::vector<std::uint32_t>&)>& present) {
     struct ClearInput {
-        ~ClearInput() {SDL_ResetKeyboard();SDL_FlushEvents(SDL_EVENT_KEY_DOWN,SDL_EVENT_KEY_UP);}
+        ~ClearInput() {vortex::input::resetKeyboard(vortex::input::Discard::keys);}
     } clear;
     try {
         Presentation presentation(loadResources(directory));
         vortex::input::ModalKeyboard held(SDL_GetKeyboardFocus()==window);
-        const auto* keyboard=SDL_GetKeyboardState(nullptr);
-        bool blockAction=keyboard[SDL_SCANCODE_E] || keyboard[SDL_SCANCODE_SPACE];
+        using vortex::input::ReleaseGate;
+        ReleaseGate action({SDL_SCANCODE_E,SDL_SCANCODE_SPACE},ReleaseGate::Mode::onEntry);
         const auto id=SDL_GetWindowID(window);
         vortex::input::WindowClock clock(SDL_GetWindowID(window),held.focused(),SDL_GetTicksNS());
         SDL_Log("Level22 communication: nominal PIT/70 Hz presentation; DOS timing comparison pending");
-        while(presentation.phase()!=Phase::Done) {
-            bool pressed=false;int choice=0;
-            SDL_Event event;
-            while(SDL_PollEvent(&event)) {
-                if(event.type==SDL_EVENT_QUIT || (event.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID==id))
-                    return StartupCreditsResult::Quit;
-                clock.handle(event,SDL_GetTicksNS(),[&](bool focused) {
-                    held.focus(focused);
-                    if (!focused) blockAction=true;
-                });
-                if((event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_KEY_UP) && event.key.windowID==id) {
+        bool pressed=false;
+        int choice=0;
+        const auto status=clock.play({},
+            [&] {return presentation.phase()==Phase::Done;},
+            [&](const SDL_Event& event) {
+                const bool accepted=action.handle(event,id);
+                if ((event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_KEY_UP) && event.key.windowID==id) {
                     const auto k=event.key.scancode;
-                    if(held.update(k,event.type==SDL_EVENT_KEY_DOWN,event.key.repeat)) {
-                        if(k==SDL_SCANCODE_UP || k==SDL_SCANCODE_W) choice=1;
-                        if(k==SDL_SCANCODE_DOWN || k==SDL_SCANCODE_S) choice=-1;
-                        if(!blockAction && (k==SDL_SCANCODE_E || k==SDL_SCANCODE_SPACE) &&
-                           (presentation.phase()==Phase::Choice || presentation.phase()==Phase::Acknowledge)) pressed=true;
+                    if (held.update(k,event.type==SDL_EVENT_KEY_DOWN,event.key.repeat)) {
+                        if (k==SDL_SCANCODE_UP || k==SDL_SCANCODE_W) choice=1;
+                        if (k==SDL_SCANCODE_DOWN || k==SDL_SCANCODE_S) choice=-1;
+                        if (accepted && (presentation.phase()==Phase::Choice || presentation.phase()==Phase::Acknowledge))
+                            pressed=true;
                     }
-                    if(event.type==SDL_EVENT_KEY_UP && (k==SDL_SCANCODE_E || k==SDL_SCANCODE_SPACE)) blockAction=false;
                 }
-            }
-            Input input;
-            input.choice=choice?choice:(held[SDL_SCANCODE_UP] || held[SDL_SCANCODE_W])?1:
-                         (held[SDL_SCANCODE_DOWN] || held[SDL_SCANCODE_S])?-1:0;
-            input.action=pressed || (!blockAction && (held[SDL_SCANCODE_E] || held[SDL_SCANCODE_SPACE]));
-            input.escape=held[SDL_SCANCODE_ESCAPE];
-            const auto now=SDL_GetTicksNS();
-            if(held.focused()) presentation.advance(double(clock.sample(now))/1e9,input);
-            if(!present(presentation.pixels())) return StartupCreditsResult::Error;
-            SDL_Delay(1);
-        }
+                return true;
+            },
+            [&](double elapsed) {
+                Input input;
+                input.choice=choice?choice:held.any({SDL_SCANCODE_UP,SDL_SCANCODE_W})?1:
+                             held.any({SDL_SCANCODE_DOWN,SDL_SCANCODE_S})?-1:0;
+                input.action=pressed || action.held(held);
+                input.escape=held[SDL_SCANCODE_ESCAPE];
+                presentation.advance(elapsed,input);
+            },
+            [&] {
+                choice=0;
+                pressed=false;
+                return present(presentation.pixels());
+            },
+            [&](bool focused) {held.focus(focused);});
+        if (status==vortex::input::PumpStatus::quit) return StartupCreditsResult::Quit;
+        if (status==vortex::input::PumpStatus::failed) return StartupCreditsResult::Error;
         return StartupCreditsResult::Continue;
     } catch(const std::exception& error) {
         SDL_Log("Level22 communication failed: %s",error.what());return StartupCreditsResult::Error;

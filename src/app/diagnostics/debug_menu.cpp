@@ -1,3 +1,4 @@
+#include <vortex/platform/sdl_presentation.h>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -102,34 +103,36 @@ std::optional<ItemSession::Travel> DebugMenu::takeTravel() { return std::exchang
 bool DebugMenu::draw(SDL_Renderer* renderer, unsigned zone) {
     refresh(zone);
     if(!open_) return true;
-    int w,h; SDL_GetRenderOutputSize(renderer,&w,&h);
-    SDL_SetRenderScale(renderer,float(w)/800,float(h)/450);
-    SDL_SetRenderDrawColor(renderer,12,18,26,255); SDL_RenderFillRect(renderer,nullptr);
-    SDL_SetRenderDrawColor(renderer,180,210,170,255);
-    SDL_RenderDebugTextFormat(renderer,16,16,"DEBUG  NIVEL %u  ENEMIGOS %s",zone+1,enemies_?"SI":"NO");
+    int w,h;
+    if (!SDL_GetRenderOutputSize(renderer,&w,&h)) return false;
+    return vortex::presentation::drawScaled(renderer,float(w)/800,float(h)/450,[&] {
+        SDL_SetRenderDrawColor(renderer,12,18,26,255); SDL_RenderFillRect(renderer,nullptr);
+        SDL_SetRenderDrawColor(renderer,180,210,170,255);
+        SDL_RenderDebugTextFormat(renderer,16,16,"DEBUG  NIVEL %u  ENEMIGOS %s",zone+1,enemies_?"SI":"NO");
 
-    // Display the current level's locker access code in the debug header.
-    if (zone < levels_.size() && zone < interaction::original::codes.size()) {
-        const auto& level = levels_[zone];
-        const std::string code(interaction::original::codes[zone].letters);
+        // Display the current level's locker access code in the debug header.
+        if (zone < levels_.size() && zone < interaction::original::codes.size()) {
+            const auto& level = levels_[zone];
+            const std::string code(interaction::original::codes[zone].letters);
 
-        if (level.accessCode && interaction::codeChecksum(code) == level.accessCode)
-            SDL_RenderDebugTextFormat(renderer,16,28,"CLAVE TAQUILLA: %s",code.c_str());
-        else
-            SDL_RenderDebugText(renderer,16,28,"CLAVE TAQUILLA: SIN VERIFICAR");
-    }
-    constexpr const char* names[]={"NIVELES","ARMAS","ENEMIGOS","OBJETOS","TARJETAS","CLAVES"};
-    for(unsigned c=0;c<6;++c) SDL_RenderDebugTextFormat(renderer,16+c*130,44,"%c%s",c==category_?'>':' ',names[c]);
-    const auto& list=entries_[category_];
-    const unsigned start=row_/19*19;
-    for(unsigned i=start;i<list.size() && i<start+19;++i)
-        SDL_RenderDebugTextFormat(renderer,24,72+(i-start)*16,"%c %s",i==row_?'>':' ',list[i].label.c_str());
-    if(list.empty()) SDL_RenderDebugText(renderer,24,72,"SIN ENTRADAS ORIGINALES");
-    SDL_RenderDebugText(renderer,16,388,notice_.c_str());
-    if(replacement_) SDL_RenderDebugTextFormat(renderer,16,406,"CAMBIAR %u: %s POR %s (ARRIBA/ABAJO, ENTER, ESC)",slot_+1,interaction::cardName(cards_[slot_]).c_str(),interaction::cardName(*replacement_-0x3000).c_str());
-    else SDL_RenderDebugText(renderer,16,406,"FLECHAS: CATEGORIA/FILA  ENTER: APLICAR  F8/ESC: CERRAR");
-    SDL_RenderDebugTextFormat(renderer,16,428,"FILA %u/%zu - S/P: SECTOR/PARED (BASE 0)",list.empty()?0:row_+1,list.size());
-    return SDL_SetRenderScale(renderer,1,1);
+            if (level.accessCode && interaction::codeChecksum(code) == level.accessCode)
+                SDL_RenderDebugTextFormat(renderer,16,28,"CLAVE TAQUILLA: %s",code.c_str());
+            else
+                SDL_RenderDebugText(renderer,16,28,"CLAVE TAQUILLA: SIN VERIFICAR");
+        }
+        constexpr const char* names[]={"NIVELES","ARMAS","ENEMIGOS","OBJETOS","TARJETAS","CLAVES"};
+        for(unsigned c=0;c<6;++c) SDL_RenderDebugTextFormat(renderer,16+c*130,44,"%c%s",c==category_?'>':' ',names[c]);
+        const auto& list=entries_[category_];
+        const unsigned start=row_/19*19;
+        for(unsigned i=start;i<list.size() && i<start+19;++i)
+            SDL_RenderDebugTextFormat(renderer,24,72+(i-start)*16,"%c %s",i==row_?'>':' ',list[i].label.c_str());
+        if(list.empty()) SDL_RenderDebugText(renderer,24,72,"SIN ENTRADAS ORIGINALES");
+        SDL_RenderDebugText(renderer,16,388,notice_.c_str());
+        if(replacement_) SDL_RenderDebugTextFormat(renderer,16,406,"CAMBIAR %u: %s POR %s (ARRIBA/ABAJO, ENTER, ESC)",slot_+1,interaction::cardName(cards_[slot_]).c_str(),interaction::cardName(*replacement_-0x3000).c_str());
+        else SDL_RenderDebugText(renderer,16,406,"FLECHAS: CATEGORIA/FILA  ENTER: APLICAR  F8/ESC: CERRAR");
+        SDL_RenderDebugTextFormat(renderer,16,428,"FILA %u/%zu - S/P: SECTOR/PARED (BASE 0)",list.empty()?0:row_+1,list.size());
+        return true;
+    });
 }
 
 #ifdef EXTREMIS_DEBUG_MENU

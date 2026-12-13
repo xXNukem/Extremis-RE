@@ -1,5 +1,5 @@
 #pragma once
-#include <vortex/core/frame_sequence.h>
+#include <vortex/core/graphics/texture_animation.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -9,10 +9,7 @@
 
 namespace wall_animation {
 
-struct Overlay {
-    std::size_t material, image;
-    int x, y;
-};
+using Overlay=vortex::TexturePlacement;
 
 bool isAnimated(std::size_t material);
 std::array<Overlay, 10> overlays(std::uint16_t tick);
@@ -26,9 +23,10 @@ public:
     static constexpr double provisionalTickSeconds = 0.1;
     bool advance(double elapsedSeconds);
     std::uint16_t tick() const;
+    void update(double elapsedSeconds,wall_textures::Bank& materials,const wall_textures::Bank& images);
 
 private:
-    vortex::LoopClock clock_{65536,provisionalTickSeconds,1e-9};
+    vortex::TextureAnimation clock_{65536,provisionalTickSeconds,1e-9};
 };
 
 } // namespace wall_animation

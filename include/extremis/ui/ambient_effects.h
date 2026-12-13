@@ -26,7 +26,7 @@ public:
     PaletteTint tint() const;
 private:
     unsigned randomWord();
-    std::int32_t remaining_ = 9600;
+    vortex::Countdown surge_{9600,vortex::Expiry::belowZero};
     std::uint32_t random_ = 0x7481c5d3u;
     unsigned darkness_ = 0;
     vortex::FixedFrameClock pit_;

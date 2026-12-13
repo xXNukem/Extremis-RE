@@ -1,21 +1,19 @@
 #include <vortex/core/frame_sequence.h>
+#include <vortex/world/region_actor.h>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <vector>
 #include "extremis/gameplay/enemies/enemy_system.h"
-#include "extremis/world/door_control.h"
-#include "vortex/core/math/constants.h"
 #include "extremis/gameplay/enemies/enemy_navigation.h"
-#include "extremis/world/objet_collision.h"
 #include "extremis/gameplay/enemies/enemy_profiles.h"
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace enemies {
 namespace {
-using vortex::math::pi;
-int signedPhase(std::uint16_t phase) { return phase<0x8000 ? int(phase) : int(phase)-65536; }
+using original::signedPhase;
 void pose(game_lab::EnemyRecord& e, bool attack)
 {
     // EXE 0xec08 / 0xf0cc: signed angular phase, not a sprite counter.
@@ -25,20 +23,9 @@ void pose(game_lab::EnemyRecord& e, bool attack)
         (phase<120 ? 3 : phase<240 ? 4 : phase<360 ? 3 : phase<400 ? 2 : 1);
     e.sprite=std::uint16_t(0x8000|(e.sprite&0x2000)|image);
     const int angle=std::clamp(phase,0,360);
-    e.elevation=std::uint16_t((e.elevation&0xff00)|original::elevation5[angle<=180 ? angle : 360-angle]);
+    constexpr vortex::FrameSequence jump{std::size(original::elevation5),vortex::Playback::reflect};
+    e.elevation=std::uint16_t((e.elevation&0xff00)|original::elevation5[jump.sample(angle).frame]);
 }
-}
-void System::displace5(std::size_t i, const game_lab::Level& level,
-                       const collision::World& walls, double distance, bool crossSector, bool connectionMode,
-                       const std::vector<doors::Door>& dynamicDoors, const sprites::Scene* objets)
-{
-    auto& e=records_[i];
-    const collision::Point p{origins_[i].x+e.x,origins_[i].y+e.y};
-    const double angle=e.angle*pi/360;
-    // MONS5 uses its own displacement routine, but the same real-move gate.
-    if (connectionMode && distance>0) doorRequestCandidates_.push_back({e,distance});
-    placeEnemy(i,level,walls,p,{distance*std::cos(angle),distance*std::sin(angle)},
-               crossSector,false,connectionMode,dynamicDoors,objets);
 }
 void System::advance5(std::size_t i, const game_lab::Level& level, const Camera& camera,
                       const collision::World& walls, std::optional<collision::Location> playerLocation,
@@ -60,7 +47,7 @@ void System::advance5(std::size_t i, const game_lab::Level& level, const Camera&
         if (!dying) ++e.phase;
         e.sprite=std::uint16_t(0x8000|(dying ? 0 : e.sprite&0x2000)|((e.phase&1)?9:5));
         e.elevation=std::uint16_t((e.elevation&255)/2);
-        if (e.behavior) displace5(i,level,walls,-double(recoil5_[i]),true,false,dynamicDoors,objets);
+        if (e.behavior) move(i,level,{-double(recoil5_[i])},walls,false,dynamicDoors,objets);
         if (dying && vortex::stepUntil(e.phase,8)) {
             e.health=0xffff; sounds_.push_back(17);
             effects_.begin({origins_[i].x+e.x,origins_[i].y+e.y},e.elevation&255,
@@ -120,15 +107,7 @@ void System::advance5(std::size_t i, const game_lab::Level& level, const Camera&
                 }
                 return;
             }
-        } else if (!close && e.behavior>=1) {
-            const double turn=std::remainder(std::atan2(dy,dx)*360/pi-e.angle,720);
-            if (std::abs(turn)>1e-6) {
-                const double amount=std::max(4.0,std::floor(std::abs(turn)/2));
-                e.angle=std::uint16_t((int(std::lround(e.angle+std::copysign(amount,turn)))+720)%720);
-            }
-            // f3c5 tests the HALF turn against 180; it is not the common port gate.
-            travel=true;
-        }
+        } else if (!close && e.behavior>=1) travel=true;
     }
     if (!travel && !(e.elevation&255)) {
         e.state=6; e.phase=vortex::FrameSequence{32,vortex::Playback::loop}.sample(e.phase+1).frame;
@@ -136,18 +115,17 @@ void System::advance5(std::size_t i, const game_lab::Level& level, const Camera&
         e.sprite=std::uint16_t(0x8000|(e.sprite&0x2000)|original::waiting5[e.phase]);
         return;
     }
+    // 0xf062..0xf156 advances in flight even on a veto or without a target.
+    vortex::RegionActorOrder order{};
+    order.cycle={vortex::PhaseTrigger::tick,-120,440,40,camera.angle,vortex::MirrorOnWrap::both};
+    const bool connectionMode=travel && e.behavior>=3 && playerLocation && e.sector!=playerLocation->sector;
     if (travel) {
         const int phase=signedPhase(e.phase);
-        const bool connectionMode=e.behavior>=3 && playerLocation && e.sector!=playerLocation->sector;
-        displace5(i,level,walls,phase>=0 && phase<360 ? speed_ : speed_/2,
-                  connectionMode || (e.behavior>=3 && !playerLocation),
-                  connectionMode,dynamicDoors,objets);
+        order.distance=phase>=0 && phase<360 ? speed_ : speed_/2;
+        order.target=destination;
+        order.allowCross=connectionMode || (e.behavior>=3 && !playerLocation);
     }
-    // 0xf062..0xf156 advances even if collision prevented horizontal displacement.
-    int phase=signedPhase(e.phase)+
-        (std::abs(std::remainder(camera.angle*360/pi-e.angle,720))<180 ? -40 : 40);
-    if (phase<-120) { phase+=560; e.sprite^=0x2000; }
-    else if (phase>=440) { phase-=560; e.sprite^=0x2000; }
-    e.phase=std::uint16_t(phase); pose(e,false); e.state=0;
+    move(i,level,order,walls,connectionMode,dynamicDoors,objets);
+    pose(e,false);
 }
 } // namespace enemies

@@ -1,5 +1,6 @@
 #pragma once
 #include <vortex/input/sdl_input.h>
+#include <vortex/core/frame_sequence.h>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -22,8 +23,8 @@ public:
 private:
     std::optional<State> state_;
     unsigned zone_=0;
-    double ticks_=0;
+    vortex::LoopClock marker_{2,21,0};
     bool transitioned_=false;
-    vortex::input::ModalKeyboard keys_{true};
+    vortex::input::ModalKeyboard keys_{true,vortex::input::ModalKeyboard::Focus::external};
 };
 }

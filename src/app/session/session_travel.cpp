@@ -1,3 +1,4 @@
+#include <vortex/input/sdl_input.h>
 #include <filesystem>
 #include "app_session.h"
 #include "destination_level.h"
@@ -43,8 +44,7 @@ void AppSession::transferLevel(SDL_Window* window, SDL_Renderer* renderer,
         pendingDisclosure=disclosures.arrive(travel.zone,travel.arrival.sector);
         if (pendingDisclosure) {
             playerInput.releaseRelativeMouse();
-            SDL_ResetKeyboard();
-            SDL_FlushEvents(SDL_EVENT_KEY_DOWN,SDL_EVENT_KEY_UP);
+            vortex::input::resetKeyboard(vortex::input::Discard::keys);
         }
     };
     // An elevator travelling within the same level must not reload the world.
@@ -104,9 +104,7 @@ void AppSession::transferLevel(SDL_Window* window, SDL_Renderer* renderer,
         }
         items.load(destination.levelData.level); // New game resets plans; elevator travel keeps them.
         if(arrivingByShuttle) {
-            SDL_ResetKeyboard();
-            SDL_FlushEvents(SDL_EVENT_KEY_DOWN,SDL_EVENT_KEY_UP);
-            SDL_FlushEvents(SDL_EVENT_MOUSE_MOTION,SDL_EVENT_MOUSE_WHEEL);
+            vortex::input::resetKeyboard(vortex::input::Discard::keysAndPointer);
             items.clearInput();
         }
         // Assign into engaged storage: DoorControl borrows data->level.

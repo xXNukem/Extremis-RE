@@ -49,13 +49,14 @@ struct Session {
         enemies.load(level,directory);enemies.update(level,camera,walls,vitals,0,true);
     }
     void frame(double dt,player::Input input={},bool active=true) {
+        const player::MovementConstraint bodies=[&](const Camera& before,Camera& after) {
+            enemies.constrainPlayer(level,before,after,walls);
+        };
         enemies.update(level,camera,walls,vitals,dt,active,[&](double seconds){
-            const auto before=camera;input.blockMovement=enemies.reacting();
-            player::update(camera,input,seconds,{},&walls);input.mouseX=0;
-            enemies.constrainPlayer(level,before,camera,walls);
+            input.blockMovement=enemies.reacting();
+            player::update(camera,input,seconds,{},&walls,true,bodies);input.mouseX=0;
         },[&]{
-            const auto before=camera;player::recoil(camera,walls);
-            enemies.constrainPlayer(level,before,camera,walls);++pushes;
+            player::recoil(camera,walls,{},{},bodies);++pushes;
         });
     }
     void run(double duration,int fps,player::Input input={}) {

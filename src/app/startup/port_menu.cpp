@@ -1,3 +1,5 @@
+#include <vortex/core/math/random.h>
+#include <vortex/input/sdl_input.h>
 #include <vortex/audio/mixer.h>
 #include <vortex/platform/sdl_presentation.h>
 #include <vortex/audio/sdl_player.h>
@@ -30,7 +32,7 @@
 #include <vector>
 
 namespace {
-using app::menu_detail::hash32;
+using vortex::math::hash32;
 using app::menu_detail::renderPortMenu;
 
 #include "port_menu_data_pulse.inc"
@@ -38,9 +40,7 @@ using app::menu_detail::renderPortMenu;
 
 struct InputReset {
     ~InputReset() {
-        SDL_ResetKeyboard();
-        SDL_FlushEvents(SDL_EVENT_KEY_DOWN,SDL_EVENT_KEY_UP);
-        SDL_FlushEvents(SDL_EVENT_MOUSE_MOTION,SDL_EVENT_MOUSE_WHEEL);
+        vortex::input::resetKeyboard(vortex::input::Discard::keysAndPointer);
     }
 };
 
@@ -48,17 +48,14 @@ struct InputReset {
 // Read it from the player's own DATA directory; never embed copyrighted game audio.
 // The previously approved menu hover cue uses its independent 48 kHz stream.
 class MenuAudio {
-    struct OriginalSound {
-        std::vector<float> pcm;
-        vortex::audio::OutputStream stream;
-    };
 public:
-    MenuAudio(const std::filesystem::path& dataDirectory, float gain) {
+    MenuAudio(const std::filesystem::path& dataDirectory, float gain) : sounds_(gain) {
         std::string error;
-        if (stream_.openQueue(48000, gain, error) && !stream_.resume()) stream_.close();
+        static const auto pcm=vortex::audio::pcm16ToFloat(dataPulse);
+        sounds_.load(0,48000,{pcm.begin(),pcm.end()},1.f,0,error);
         if (dataDirectory.empty()) return;
         try {
-            const auto bank=audio::loadBank(dataDirectory/"BANK.DSS");
+            auto bank=audio::loadBank(dataDirectory/"BANK.DSS");
             // Both effects belong to the original DOS cabinet interface:
             // 28 = code-entry key, 12 = cabinet selection confirmation.
             constexpr std::array<std::size_t,2> effectIds{{28,12}};
@@ -68,146 +65,69 @@ public:
                     SDL_Log("Port menu: BANK.DSS lacks original effect %zu",id);
                     continue;
                 }
-                const auto& effect=bank[id];
-                auto& sound=originalSounds_[index];
-                const auto& pcm=effect.sample.pcm;
-                vortex::audio::prepareOneShot(pcm,sound.pcm,float(effect.volume)/256.f,32);
-                if (!sound.stream.openQueue(int(effect.sample.rate), gain, error) || !sound.stream.resume()) {
-                    SDL_Log("Port menu original BANK[%zu] failed: %s", id,
-                            error.empty() ? SDL_GetError() : error.c_str());
-                    sound.stream.close();
-                }
+                auto& effect=bank[id];
+                if (!sounds_.load(index+1,int(effect.sample.rate),std::move(effect.sample.pcm),
+                                  float(effect.volume)/256.f,32,error))
+                    SDL_Log("Port menu original BANK[%zu] failed: %s",id,error.c_str());
             }
         } catch (const std::exception& e) {
             SDL_Log("Port menu original BANK.DSS key unavailable: %s",e.what());
         }
     }
-    void setVolume(float gain) {
-        stream_.setGain(gain);
-        for (auto& sound : originalSounds_)
-            sound.stream.setGain(gain);
-    }
+    void setVolume(float gain) { sounds_.setGain(gain); }
     void hover() {
         if (SDL_GetTicksNS() < transitionProtectedUntil_) return;
-        if (!stream_.ready()) return;
-        static const auto pcm=vortex::audio::pcm16ToFloat(dataPulse);
-        if (!stream_.replace(pcm.data(), pcm.size()))
+        if (sounds_.ready(0) && !sounds_.play(0))
             SDL_Log("Port menu hover audio failed: %s",SDL_GetError());
     }
     // DOS interfaceKey() uses BANK[28] for both code-entry and delete keys.
-    void enter() { transitionProtectedUntil_=SDL_GetTicksNS()+180000000ULL; playOriginal(0); }
-    void back() { transitionProtectedUntil_=SDL_GetTicksNS()+180000000ULL; playOriginal(0); }
+    void enter() { playOriginal(1); }
+    void back() { playOriginal(1); }
     // Cabinet confirmation BANK[12]: a value actually changed, not just a row selection.
-    void adjust() {
-        transitionProtectedUntil_=SDL_GetTicksNS()+180000000ULL;
-        stream_.clearQueue(); // Do not mask the adjustment with hover.
-        playOriginal(1);
-    }
+    void adjust() { playOriginal(2,true); }
 
 private:
-    void playOriginal(std::size_t index) {
-        auto& sound=originalSounds_[index];
-        if (!sound.stream.ready() || sound.pcm.empty()) return;
-        if (!sound.stream.replace(sound.pcm.data(), sound.pcm.size()))
+    void playOriginal(std::size_t index,bool interruptHover=false) {
+        transitionProtectedUntil_=SDL_GetTicksNS()+180000000ULL;
+        if (interruptHover) sounds_.stop(0);
+        if (sounds_.ready(index) && !sounds_.play(index))
             SDL_Log("Port menu original BANK sound failed: %s",SDL_GetError());
     }
-    vortex::audio::OutputStream stream_;
-    std::array<OriginalSound,2> originalSounds_{};
+    vortex::audio::QueuedSounds<3> sounds_;
     Uint64 transitionProtectedUntil_=0;
 
 };
 
 } // namespace
 
-// Returns physical pixels; SDL3 desktop modes use logical size plus
-// pixel_density on Retina / high-DPI screens.
-static std::pair<int,int> activeDisplaySize(SDL_Window* window)
+// The port offers integer DOS presets plus the maximum physical display
+// size. Only an existing exclusive mode needs a window change.
+static bool applyVideoWindowSize(SDL_Window* window,PortMenuState& state,VideoRenderMode& output)
 {
-    const SDL_DisplayID display=SDL_GetDisplayForWindow(window);
-    const SDL_DisplayMode* mode=display?SDL_GetDesktopDisplayMode(display):nullptr;
-    if(mode && mode->w>0 && mode->h>0) {
-        const float density=mode->pixel_density>0.f?mode->pixel_density:1.f;
-        return {int(std::lround(mode->w*density)),int(std::lround(mode->h*density))};
+    if (!vortex::presentation::useDesktopFullscreen(window)) {
+        SDL_Log("VIDEO: cannot return to desktop fullscreen: %s",SDL_GetError());
+        return false;
     }
-    int w=0,h=0;
-    if(SDL_GetWindowSizeInPixels(window,&w,&h) && w>0 && h>0)
-        return {w,h};
-    return {1920,1080};
-}
-
-// Read real display modes every time a menu is opened, including Retina density.
-// Do not cache SDL_DisplayMode pointers, which belong to temporary SDL arrays.
-// Pixel dimensions are taken from the display currently containing the
-// window, not the primary monitor. SDL Retina density is applied exactly once.
-static std::vector<PortVideoMode> availableVideoModes(SDL_Window* window,unsigned aspectChoice)
-{
-    const SDL_DisplayID display=SDL_GetDisplayForWindow(window);
-    auto [maxW,maxH]=activeDisplaySize(window);
-    if(display) {
-        int count=0;
-        SDL_DisplayMode** modes=SDL_GetFullscreenDisplayModes(display,&count);
-        if(modes) {
-            for(int i=0;i<count;++i) {
-                const auto* m=modes[i];
-                if(!m || m->w<=0 || m->h<=0) continue;
-                const double density=m->pixel_density>0.f ? m->pixel_density:1.f;
-                const int w=int(std::lround(m->w*density));
-                const int h=int(std::lround(m->h*density));
-                if(w>0 && h>0 &&
-                   std::uint64_t(w)*h>std::uint64_t(maxW)*maxH) {
-                    maxW=w; maxH=h;
-                }
-            }
-            SDL_free(modes);
-        }
-    }
-    const double aspect = extremis::selectedAspect(aspectChoice, maxW, maxH);
-    // A DOS framebuffer of 320x200 corresponds to 4:3 after CRT pixel
-    // correction. n x DOS uses 240*n physical lines at 4:3 on screen.
-    const double fittingHeight=std::min(double(maxH),double(maxW)/aspect);
-    const int integerMaximum=std::clamp(int(fittingHeight/240.0),1,maxDosResolutionScale);
-    std::vector<PortVideoMode> result;
-    for(int scale=2;scale<=integerMaximum;++scale)
-        result.push_back({320*scale,200*scale,1.f,false,true});
-    // Final entry is EXACTLY the maximum current display mode, including
-    // fractional DOS scaling where needed (e.g. 1920x1080 at 16:9).
-    result.push_back({maxW,maxH,1.f,true});
-    return result;
-}
-
-// The monitor stays in desktop fullscreen. The selected value controls
-// CPU-rendered 3D detail, not the physical scanout mode.
-// Internal resolution is intentionally NOT a hardware display-mode switch.
-// Even 320x200 runs in desktop fullscreen; only CPU scene detail changes.
-static bool applyVideoWindowSize(SDL_Window* window,PortMenuState& state,
-                          VideoRenderMode& output)
-{
-    if(SDL_GetWindowFullscreenMode(window)) {
-        if(!SDL_SetWindowFullscreenMode(window,nullptr) ||
-           !SDL_SetWindowFullscreen(window,true) || !SDL_SyncWindow(window)) {
-            SDL_Log("VIDEO: cannot return to desktop fullscreen: %s",SDL_GetError());
-            return false;
-        }
-    }
-    int outputWidth=0,outputHeight=0;
-    if (SDL_GetWindowSizeInPixels(window,&outputWidth,&outputHeight))
-        state.setAppliedVideoSize(outputWidth,outputHeight);
+    const auto display=vortex::presentation::displayInfo(window,{1920,1080},false);
+    state.setAppliedVideoSize(display.drawable.width,display.drawable.height);
     output=state.selectedRenderMode();
-    const auto [displayW,displayH]=activeDisplaySize(window);
     SDL_Log("VORTEX VIDEO: selected %d x %d %s; renderer scale=%d; display max=%d x %d",
             output.requestedSize.width,output.requestedSize.height,
-            output.nativeMax?"(MAX)":"(DOS pixels)",output.renderScale,displayW,displayH);
+            output.nativeMax?"(MAX)":"(DOS pixels)",output.renderScale,display.desktop.width,display.desktop.height);
     return true;
 }
 
-static void configureVideoModes(SDL_Window* window, PortMenuState& state)
+static void configureVideoModes(SDL_Window* window,PortMenuState& state)
 {
-    const auto [width,height]=activeDisplaySize(window);
-    state.setDisplaySize(width,height);
-    int outputWidth=0,outputHeight=0;
-    if (SDL_GetWindowSizeInPixels(window,&outputWidth,&outputHeight))
-        state.setAppliedVideoSize(outputWidth,outputHeight);
-    state.setAvailableVideoModes(availableVideoModes(window,state.aspectChoice()));
+    const auto display=vortex::presentation::displayInfo(window,{1920,1080});
+    state.setDisplaySize(display.desktop.width,display.desktop.height);
+    state.setAppliedVideoSize(display.drawable.width,display.drawable.height);
+    const auto aspect=extremis::selectedAspect(state.aspectChoice(),display.maximum.width,display.maximum.height);
+    std::vector<PortVideoMode> modes;
+    extremis::displayProfile.modes(display.maximum,aspect,maxDosResolutionScale,[&](auto size,bool native) {
+        modes.push_back({size.width,size.height,1.f,native,!native});
+    });
+    state.setAvailableVideoModes(std::move(modes));
     state.restoreResolution();
 }
 
@@ -249,13 +169,12 @@ PortMenuResult showPortMenu(SDL_Window*& window, SDL_Renderer*& renderer,
                             UserSettings& settings, const std::filesystem::path& settingsPath,
                             const std::function<void(float)>& onVolumeChanged,
                             const std::function<void()>& releaseScene,
-                            [[maybe_unused]] const std::function<void(SDL_Window*)>& rebindInput)
+                            const std::function<void(SDL_Window*)>& rebindInput)
 {
     if (!window || !renderer) return PortMenuChoice::Error;
     vortex::presentation::RenderState restore(renderer,vortex::presentation::BlendState::Preserve);
     const auto configureMenu=[&] { return restore.valid() &&
-        SDL_SetRenderLogicalPresentation(renderer,640,400,SDL_LOGICAL_PRESENTATION_LETTERBOX) &&
-        SDL_SetRenderScale(renderer,1.f,1.f) &&
+        vortex::presentation::logicalCanvas(renderer,640,400) &&
         SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND); };
     if (!configureMenu())
         return PortMenuChoice::Error;
@@ -290,6 +209,7 @@ PortMenuResult showPortMenu(SDL_Window*& window, SDL_Renderer*& renderer,
         }
         return labels;
     };
+    vortex::input::TextInput passwordInput(window);
     auto appliedPreference=settings.backend;
     bool rendererReady=true;
     const auto selectionChanged=[&](PortMenuPage previousPage,unsigned previousSelection,
@@ -319,7 +239,7 @@ PortMenuResult showPortMenu(SDL_Window*& window, SDL_Renderer*& renderer,
             saveUserSettings(settingsPath,settings);
             if (settings.backend!=appliedPreference) {
                 const auto* overrideValue=SDL_getenv("EXTREMIS_RENDER_BACKEND");
-                [[maybe_unused]] const auto previousPreference=appliedPreference;
+                const auto previousPreference=appliedPreference;
                 const auto oldRequest=platform::sdl::requestedBackend(appliedPreference,overrideValue);
                 const auto request=platform::sdl::requestedBackend(settings.backend,overrideValue);
                 appliedPreference=settings.backend;
@@ -331,48 +251,40 @@ PortMenuResult showPortMenu(SDL_Window*& window, SDL_Renderer*& renderer,
                     };
                     traceSwitch("switch: release menu font");
 #endif
-#if defined(SDL_PLATFORM_WINDOWS) && defined(EXTREMIS_VORTEX_GPU)
-                    // DXGI flip presentation permanently excludes GDI on the same HWND.
-                    SDL_Window* replacement=nullptr;
-                    SDL_Renderer* software=nullptr;
-                    if (!wantsGpu && std::string_view(state.activeApi())=="D3D12") {
-                        replacement=vortex::gpu::createSoftwarePresentationWindow(window,&software);
-                        if (!replacement) {
-                            SDL_LogError(SDL_LOG_CATEGORY_VIDEO,"Software window creation failed: %s",SDL_GetError());
-                            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,SDL_GetWindowTitle(window),SDL_GetError(),window);
-                            appliedPreference=settings.backend=previousPreference;
-                            saveUserSettings(settingsPath,settings);
-                            return;
-                        }
-                    }
-#endif
-                    font.reset();
+                    using namespace vortex::presentation;
+                    WindowFactory factory=nullptr;
 #ifdef EXTREMIS_VORTEX_GPU
-                    traceSwitch("switch: release scene");
+                    if (!wantsGpu && vortex::gpu::requiresSoftwareWindow(renderer))
+                        factory=vortex::gpu::createSoftwarePresentationWindow;
 #endif
-                    if (releaseScene) releaseScene();
+                    const auto change=replaceRenderer(window,renderer,restore,[&] {
+                        font.reset();
 #ifdef EXTREMIS_VORTEX_GPU
-                    traceSwitch("switch: destroy SDL renderer");
+                        traceSwitch("switch: release scene");
 #endif
-                    restore.rebind(nullptr);
-                    SDL_DestroyRenderer(renderer);
+                        if (releaseScene) releaseScene();
 #ifdef EXTREMIS_VORTEX_GPU
-                    vortex::gpu::traceOperation("switch: renderer destroyed; recreate");
+                        traceSwitch("switch: destroy SDL renderer");
 #endif
-#if defined(SDL_PLATFORM_WINDOWS) && defined(EXTREMIS_VORTEX_GPU)
-                    if (replacement) {
-                        auto* retired=window;
-                        window=replacement;
-                        renderer=software;
-                        if (rebindInput) rebindInput(window);
-                        SDL_DestroyWindow(retired);
+                    },[&](SDL_Window* target) {
+#ifdef EXTREMIS_VORTEX_GPU
+                        vortex::gpu::traceOperation("switch: renderer destroyed; recreate");
+#endif
+                        return createPortRenderer(target,settings);
+                    },[&](SDL_Window* target) {
+                        passwordInput.rebindWindow(target);
+                        if (rebindInput) rebindInput(target);
                         SDL_Log("Vortex renderer: CPU (CPU)");
-                    } else
-#endif
-                    renderer=createPortRenderer(window,settings);
-                    restore.rebind(renderer);
+                    },factory);
+                    if (change==RendererChange::rejected) {
+                        SDL_LogError(SDL_LOG_CATEGORY_VIDEO,"Software window creation failed: %s",SDL_GetError());
+                        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,SDL_GetWindowTitle(window),SDL_GetError(),window);
+                        appliedPreference=settings.backend=previousPreference;
+                        saveUserSettings(settingsPath,settings);
+                        return;
+                    }
                     state.setRenderer(renderer);
-                    rendererReady=renderer && configureMenu();
+                    rendererReady=change==RendererChange::ready && configureMenu();
 #ifdef EXTREMIS_VORTEX_GPU
                     vortex::gpu::traceOperation("switch: configure replacement",vortex::gpu::presenterDevice(renderer),
                                                 rendererReady ? nullptr : SDL_GetError());
@@ -397,83 +309,74 @@ PortMenuResult showPortMenu(SDL_Window*& window, SDL_Renderer*& renderer,
         } else if (changedValue) audio.adjust();
         else audio.hover();
     };
-    struct PasswordInput {
-        SDL_Window*& window;
-        bool active = false;
-        void set(bool enabled) {
-            if (enabled==active) return;
-            active=enabled;
-            if (enabled) SDL_StartTextInput(window);
-            else SDL_StopTextInput(window);
-        }
-        ~PasswordInput() { set(false); }
-    } passwordInput{window};
     std::optional<Uint64> responseStarted;
-    bool focused=(SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)!=0;
-    auto previous=SDL_GetTicksNS();
-    while (true) {
-        SDL_Event event;
-        while (SDL_PollEvent(&event)) {
-            const auto windowId=SDL_GetWindowID(window);
-            if (event.type==SDL_EVENT_QUIT ||
-                (event.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID==windowId))
-                return PortMenuChoice::Exit;
-            if (event.type==SDL_EVENT_WINDOW_FOCUS_LOST && event.window.windowID==windowId)
-                focused=false;
-            if (event.type==SDL_EVENT_WINDOW_FOCUS_GAINED && event.window.windowID==windowId)
-                focused=true;
-            if (event.type==SDL_EVENT_RENDER_DEVICE_RESET && event.render.windowID==windowId)
-                applyPreferredVSync(renderer,settings);
-            if (!focused) continue;
-            if (event.type==SDL_EVENT_KEY_DOWN && event.key.windowID==windowId) {
+    vortex::input::WindowClock clock(SDL_GetWindowID(window),
+        (SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)!=0,SDL_GetTicksNS());
+    PortMenuResult result=PortMenuChoice::None;
+    const auto handle=[&](SDL_Event& event) {
+        const auto windowId=SDL_GetWindowID(window);
+        if (event.type==SDL_EVENT_RENDER_DEVICE_RESET && event.render.windowID==windowId)
+            applyPreferredVSync(renderer,settings);
+        if (!clock.active()) return true;
+        if (event.type==SDL_EVENT_KEY_DOWN && event.key.windowID==windowId) {
+            const auto old=state.selection();
+            const auto oldPage=state.page();
+            const auto oldValues=valuesOnPage();
+            const auto choice=state.key(event.key.scancode,event.key.repeat);
+            if (choice!=PortMenuChoice::None) { result=choice;return false; }
+            selectionChanged(oldPage,old,oldValues);
+            passwordInput.set(state.page()==PortMenuPage::Password && !state.passwordSubmitted());
+        } else if (event.type==SDL_EVENT_TEXT_INPUT && event.text.windowID==windowId) {
+            state.typePassword(event.text.text);
+        } else if (event.type==SDL_EVENT_MOUSE_MOTION && event.motion.windowID==windowId) {
+            if (SDL_ConvertEventToRenderCoordinates(renderer,&event)) {
+                const auto oldPage=state.page();
+                const auto oldSelection=state.selection();
+                const auto oldValues=valuesOnPage();
+                if (state.pointerMove(event.motion.x,event.motion.y))
+                    selectionChanged(oldPage,oldSelection,oldValues);
+            }
+        } else if (event.type==SDL_EVENT_MOUSE_BUTTON_DOWN &&
+                   event.button.windowID==windowId && event.button.button==SDL_BUTTON_LEFT) {
+            if (SDL_ConvertEventToRenderCoordinates(renderer,&event)) {
                 const auto old=state.selection();
                 const auto oldPage=state.page();
                 const auto oldValues=valuesOnPage();
-                const auto choice=state.key(event.key.scancode,event.key.repeat);
-                if (choice!=PortMenuChoice::None) return choice;
+                const auto choice=state.pointerClick(event.button.x,event.button.y);
                 selectionChanged(oldPage,old,oldValues);
+                if (choice!=PortMenuChoice::None) { result=choice;return false; }
                 passwordInput.set(state.page()==PortMenuPage::Password && !state.passwordSubmitted());
-            } else if (event.type==SDL_EVENT_TEXT_INPUT && event.text.windowID==windowId) {
-                state.typePassword(event.text.text);
-            } else if (event.type==SDL_EVENT_MOUSE_MOTION && event.motion.windowID==windowId) {
-                if (SDL_ConvertEventToRenderCoordinates(renderer,&event)) {
-                    const auto oldPage=state.page();
-                    const auto oldSelection=state.selection();
-                    const auto oldValues=valuesOnPage();
-                    if (state.pointerMove(event.motion.x,event.motion.y))
-                        selectionChanged(oldPage,oldSelection,oldValues);
-                }
-            } else if (event.type==SDL_EVENT_MOUSE_BUTTON_DOWN &&
-                       event.button.windowID==windowId && event.button.button==SDL_BUTTON_LEFT) {
-                if (SDL_ConvertEventToRenderCoordinates(renderer,&event)) {
-                    const auto old=state.selection();
-                    const auto oldPage=state.page();
-                    const auto oldValues=valuesOnPage();
-                    const auto choice=state.pointerClick(event.button.x,event.button.y);
-                    selectionChanged(oldPage,old,oldValues);
-                    if (choice!=PortMenuChoice::None) return choice;
-                    passwordInput.set(state.page()==PortMenuPage::Password && !state.passwordSubmitted());
-                }
             }
-            if (!rendererReady) return PortMenuChoice::Error;
         }
-        const auto now=SDL_GetTicksNS();
+        // The Windows renderer switch can replace the window mid-batch.
+        clock.rebindWindow(SDL_GetWindowID(window));
+        return rendererReady;
+    };
+    const auto advance=[&](Uint64 elapsed,Uint64 now) {
         if (state.passwordSubmitted()) {
             if (!responseStarted) responseStarted=now;
             // Approximate the DOS hold of 140 VGA retraces at 70 Hz.
             if (now-*responseStarted>=2000000000ull) {
                 if (const auto* checkpoint=state.finishPasswordResponse())
-                    return {PortMenuChoice::Continue,checkpoint};
+                    result={PortMenuChoice::Continue,checkpoint};
                 responseStarted.reset();
             }
         }
-        if (focused) seconds+=std::min(double(now-previous)*1e-9,.06);
-        previous=now;
-        if (!renderPortMenu(renderer,font.get(),state,seconds,seconds-selectionChangedAt,
-                    effectSeed,selectionSeed)) {
-            SDL_Log("Port menu rendering failed: %s",SDL_GetError());
-            return PortMenuChoice::Error;
-        }
-        SDL_Delay(16);
+        seconds+=std::min(double(elapsed)*1e-9,.06);
+    };
+    vortex::input::ModalTiming timing;
+    timing.focus=vortex::input::FocusTiming::sampled;
+    timing.delayMs=16;
+    timing.advancePaused=true; // Password confirmation runs on wall time.
+    timing.drawLast=false;
+    const auto status=clock.play(timing,[&]{ return result.choice!=PortMenuChoice::None; },
+        handle,advance,[&] {
+            return renderPortMenu(renderer,font.get(),state,seconds,seconds-selectionChangedAt,effectSeed,selectionSeed);
+        },[](bool){});
+    if (status==vortex::input::PumpStatus::quit) return PortMenuChoice::Exit;
+    if (status==vortex::input::PumpStatus::failed) {
+        SDL_Log("Port menu rendering failed: %s",SDL_GetError());
+        return PortMenuChoice::Error;
     }
+    return rendererReady ? result : PortMenuResult{PortMenuChoice::Error};
 }

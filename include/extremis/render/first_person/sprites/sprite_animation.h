@@ -1,5 +1,5 @@
 #pragma once
-#include <vortex/core/frame_sequence.h>
+#include <vortex/render/first_person/sprites/image_animation.h>
 
 #include "extremis/render/first_person/sprites/sprite_scene.h"
 
@@ -12,7 +12,9 @@ public:
     void update(Scene& scene, double elapsedSeconds);
 
 private:
-    vortex::FixedFrameClock clock_;
+    // SUB 20 / JNS / ADD 256. The 64-step cycle preserves the authored
+    // initial z=256 until the first simulation update.
+    vortex::sprites::WrappedHeights heights_{provisionalStepSeconds,-20,256,64,1e-9};
 };
 
 } // namespace sprites

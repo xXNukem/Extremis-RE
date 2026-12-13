@@ -1,3 +1,5 @@
+#include <vortex/core/math/random.h>
+#include <vortex/core/graphics/channel_fade.h>
 #include <vortex/core/graphics/frame_operations.h>
 #include <vortex/core/graphics/indexed_light_grid.h>
 #include <vortex/core/geometry/point.h>
@@ -30,16 +32,12 @@ PaletteTint lampTint(const game_lab::Level& level, unsigned index, double x, dou
 }
 
 vortex::ChannelTables tintChannels(PaletteTint tint,bool quantize,unsigned fade) {
-    const auto amount = std::min(tint.percent, 100u);
-    const auto scale = ((100 - amount) * 65536u) / 100;
-    return vortex::makeChannelTables([&](unsigned channel,unsigned value) {
-        const auto target=tint.dac[channel]*amount/100;
-        auto dac=(value*63+127)/255;
-        if (tint.optics) dac=channel==1 ? std::min(63u,dac*2) : 0;
-        const auto mixed=((dac*scale)>>16)+target;
-        const auto byte=amount || tint.optics || quantize ? (mixed*255+31)/63 : value;
-        return byte*(100-std::min(fade,100u))/100;
-    });
+    const auto output=100-std::min(fade,100u);
+    if (!tint.percent && !tint.optics && !quantize)
+        return vortex::makeChannelTables(vortex::ChannelTransfer::brightness(output));
+    const std::array<unsigned,3> gain=tint.optics ? std::array<unsigned,3>{0,2,0}
+                                                  : std::array<unsigned,3>{1,1,1};
+    return vortex::makeChannelTables(vortex::ChannelTransfer::tint(tint.percent,tint.dac,gain,output));
 }
 
 void tintFrame(const std::uint32_t* source, std::uint32_t* output, std::size_t count, PaletteTint tint)
@@ -55,18 +53,15 @@ void tintFrame(const std::uint32_t* source, std::uint32_t* output, std::size_t c
 unsigned PowerSurge::randomWord()
 {
     // Independent host PRNG. The DOS executable shares its RNG with other systems.
-    random_ ^= random_ << 13;
-    random_ ^= random_ >> 17;
-    random_ ^= random_ << 5;
-    return random_ & 65535u;
+    return vortex::math::xorShift32(random_) & 65535u;
 }
 
 bool PowerSurge::update(std::uint16_t ticks, bool higherPriorityEffect)
 {
-    remaining_ -= ticks;
-    const bool active = remaining_ < 0;
+    surge_.advance(ticks);
+    const bool active=surge_.expired();
     darkness_ = active && !higherPriorityEffect ? (randomWord() & 63u) + 30u : 0;
-    if (remaining_ < -640) remaining_ = 9600 + randomWord();
+    if (surge_.overrun()>640) surge_.restart(9600+randomWord());
     return active;
 }
 

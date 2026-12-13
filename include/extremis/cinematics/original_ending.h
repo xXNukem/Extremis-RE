@@ -1,5 +1,6 @@
 #pragma once
-#include <vortex/core/frame_sequence.h>
+#include <vortex/core/timeline.h>
+#include "extremis/world/pit_clock.h"
 #include <cstdint>
 #include <filesystem>
 #include <vector>
@@ -50,16 +51,18 @@ private:
     void colors(bool blend=false, bool gold=false);
     void sprite(unsigned bank,unsigned number,int x,int y);
     unsigned visual() const;
-    unsigned interval() const;
+    bool poses() const;
     void cue(unsigned voice,Sound sound=Sound::None,unsigned volume=0);
     std::vector<std::uint32_t> entryPixels_;
     Resources resources_;
     Scene scene_=Scene::Gold;
-    Phase phase_=Phase::Tint;
-    unsigned frame_=0,pass_=1,pose_=0,amount_=0,retraces_=0;
+    vortex::PulsedFrames<std::uint16_t> playback_;
+    bool cut_=false;
+    unsigned amount_=0,retraces_=0;
     std::uint16_t ticks_=0,motionTime_=0;
     unsigned entryTint_=0;
-    vortex::FixedFrameClock pit_,retracesClock_;
+    vortex::PresentationClock clock_{extremis::pit::rate,70,vortex::CounterMode::wrap,65535,
+                                      vortex::PulseMode::carry,1};
     std::array<std::uint32_t,256> palette_{};
     std::vector<std::uint8_t> canvas_;
     std::vector<std::uint32_t> pixels_=std::vector<std::uint32_t>(64000,255);

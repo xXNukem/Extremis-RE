@@ -1,12 +1,12 @@
+#include <vortex/core/graphics/channel_fade.h>
 #include <vortex/core/graphics/frame_operations.h>
-#include <vortex/core/graphics/indexed_blit.h>
+#include <vortex/core/graphics/frame_tween.h>
 #include <vortex/core/graphics/indexed_material.h>
 #include <cstddef>
 #include <array>
 #include <cstdint>
 #include <filesystem>
 #include <vector>
-#include "extremis/world/pit_clock.h"
 #include "extremis/cinematics/original_ending.h"
 #include <algorithm>
 #include <cmath>
@@ -16,6 +16,7 @@
 namespace original_ending {
 namespace {
 constexpr unsigned counts[]{16,1,12,1,52,12};
+constexpr unsigned firstPasses=4;
 // EXE 0x21823..0x21856, DOS sprites 1..13.
 constexpr int positions[][2]{{77,24},{78,24},{78,24},{79,23},{81,23},{82,23},{85,23},
     {87,22},{90,22},{84,22},{77,21},{69,21},{62,21}};
@@ -62,19 +63,29 @@ unsigned Presentation::visual() const {
     default:return 5;
     }
 }
-unsigned Presentation::interval() const { return scene_==Scene::Fseq1?10:scene_==Scene::Fseq5?12:13; }
+bool Presentation::poses() const { return scene_==Scene::Fseq2 || scene_==Scene::Fseq4Poses; }
 void Presentation::cue(unsigned voice,Sound sound,unsigned volume) { cues_.push_back({voice,sound,volume}); }
 std::vector<Cue> Presentation::takeCues() { auto result=std::move(cues_);cues_.clear();return result; }
 void Presentation::enter(Scene scene) {
-    scene_=scene;ticks_=0;frame_=0;pose_=0;retraces_=0;motionTime_=0;
-    if(scene==Scene::Hold) {phase_=Phase::Hold;cue(1,Sound::Radar,48);return;}
-    if(scene==Scene::Fade) {phase_=Phase::Fade;amount_=100;return;}
+    scene_=scene;ticks_=0;retraces_=0;motionTime_=0;
+    cut_=false;
+    playback_.reset();
+    if(scene==Scene::Hold) {cue(1,Sound::Radar,48);return;}
+    if(scene==Scene::Fade) {amount_=100;return;}
     if(scene==Scene::Done) {
-        phase_=Phase::Done;cue(1);cue(0);canvas_.assign(64000,0);pixels_.assign(64000,255);return;
+        cue(1);cue(0);canvas_.assign(64000,0);pixels_.assign(64000,255);return;
     }
-    if(scene==Scene::Fseq4Poses) {phase_=Phase::Wait;compose();return;}
+    if(scene!=Scene::Fseq4Move) {
+        const auto frames=poses()?(scene==Scene::Fseq2?48u:13u):counts[visual()];
+        const std::uint16_t period=scene==Scene::Fseq1 || scene==Scene::Fseq2?11:
+            scene==Scene::Fseq4Poses?32:scene==Scene::Fseq5?13:14;
+        // The DOS signed comparison also counts time spent awaiting retrace and revealing.
+        playback_.start({frames,period,vortex::IntervalOrigin::selection,scene==Scene::Fseq1?firstPasses:1u,
+                         scene==Scene::Fseq1 || scene==Scene::Fseq6?26u:0u,32767});
+    }
+    if(scene==Scene::Fseq4Poses) {playback_.advance(0,true);compose();return;}
     if(scene==Scene::Fseq1) {
-        cue(0,Sound::Monster,64);phase_=Phase::Frame;return; // Retain gold DAC until reveal.
+        cue(0,Sound::Monster,64);return; // Retain gold DAC until reveal.
     }
     cue(0);
     switch(scene) {
@@ -86,16 +97,12 @@ void Presentation::enter(Scene scene) {
     default:break;
     }
     // Explicit black boundary, but no invented DOS disk-loading duration.
-    phase_=Phase::Cut;canvas_.assign(64000,0);pixels_.assign(64000,255);
+    cut_=true;canvas_.assign(64000,0);pixels_.assign(64000,255);
 }
 void Presentation::colors(bool blend,bool gold) {
-    const unsigned target[]{gold?63u:0u,gold?48u:0u,0};
-    const auto channel=[&](unsigned index,unsigned byte) {
-        const unsigned c=(byte*63+127)/255;
-        const unsigned dac=blend ? target[index]*amount_/100+
-            (amount_==0 ? c : (c*((65536u*(100-amount_))/100))>>16) : c*amount_/100;
-        return (dac*255+31)/63;
-    };
+    const auto channel=blend ?
+        vortex::ChannelTransfer::tint(amount_,{gold?63u:0u,gold?48u:0u,0}) :
+        vortex::ChannelTransfer::brightness(amount_,vortex::ChannelEncoding::nearestSixBits);
     if(scene_==Scene::Gold) entryTint_=amount_;
     if(scene_==Scene::Gold && !entryPixels_.empty()) {
         vortex::applyChannelTables(entryPixels_.data(),pixels_.data(),64000,vortex::makeChannelTables(channel),true);
@@ -112,81 +119,62 @@ void Presentation::sprite(unsigned bank,unsigned number,int x,int y) {
 void Presentation::compose() {
     const auto& a=resources_.visuals[visual()];palette_=a.palette;canvas_=a.frames[0];amount_=100;
     if(scene_==Scene::Fseq2) {
-        const unsigned p=pose_%12;
-        sprite(0,p<=6?p+1:13-p,154,102+int(pose_));
-    } else if(scene_==Scene::Fseq4Move) sprite(1,1,274-197*signedWord(motionTime_)/320,24);
-    else sprite(1,pose_+1,positions[pose_][0],positions[pose_][1]);
+        constexpr vortex::FrameSequence descent{7,vortex::Playback::reflect};
+        sprite(0,1+descent.sample(pose()).frame,154,102+int(pose()));
+    } else if(scene_==Scene::Fseq4Move) sprite(1,1,vortex::FrameTween{signedWord(motionTime_),320}.between(274,77),24);
+    else sprite(1,pose()+1,positions[pose()][0],positions[pose()][1]);
     colors();
 }
 void Presentation::presentFrame() {
-    const auto& a=resources_.visuals[visual()];canvas_=a.frames[frame_];palette_=a.palette;
-    if(frame_==0 && ((scene_==Scene::Fseq1 && pass_==1) || scene_==Scene::Fseq6)) {
-        phase_=Phase::Reveal;amount_=100;colors(true,scene_==Scene::Fseq1);
-    } else {phase_=Phase::Wait;amount_=100;colors();}
+    const auto& a=resources_.visuals[visual()];
+    canvas_=a.frames[frame()];palette_=a.palette;amount_=100;
+    colors(playback_.revealing(),scene_==Scene::Fseq1);
 }
 void Presentation::advance(double seconds,bool /*escape*/) {
     if(!std::isfinite(seconds) || seconds<0 || scene_==Scene::Done) return;
-    constexpr double rate=extremis::pit::rate;
-    const auto whole=pit_.take(std::fmod(seconds,65536.0/rate)*rate,1);
-    const bool retrace=retracesClock_.take(std::min(seconds,1.0)*70,1)!=0;
+    const auto [whole,retrace]=clock_.advance(seconds);
     step(std::uint16_t(whole),retrace);
 }
 void Presentation::step(std::uint16_t elapsedTicks,bool retrace) {
     if(scene_==Scene::Done) return;
-    ticks_=std::uint16_t(ticks_+elapsedTicks);
-    if(phase_==Phase::Tint) {
+    if(scene_==Scene::Gold) {
         if(!retrace) return;
         colors(true,true);
-        if(amount_==100) enter(Scene::Fseq1);else amount_+=4;
+        if(!vortex::advanceToFrame(amount_,100,4)) enter(Scene::Fseq1);
         return;
     }
-    if(phase_==Phase::Cut) {
-        ticks_=0;
-        if(scene_==Scene::Fseq2) {phase_=Phase::Wait;compose();return;}
-        phase_=scene_==Scene::Fseq4Move?Phase::Move:Phase::Frame;
-    }
-    if(phase_==Phase::Frame) {if(retrace) presentFrame();return;}
-    if(phase_==Phase::Reveal) {
-        if(!retrace) return;
-        colors(true,scene_==Scene::Fseq1);
-        if(amount_==0) phase_=Phase::Wait;else amount_-=4;
-        return; // Reveal shares the movie's initial counter, never resets it.
-    }
-    if(phase_==Phase::Hold) {
-        if(retrace && ++retraces_==350) enter(Scene::Fade);
+    if(cut_) {cut_=false;elapsedTicks=0;}
+    if(scene_==Scene::Hold) {
+        if(retrace && vortex::stepUntil(retraces_,350)) enter(Scene::Fade);
         return;
     }
-    if(phase_==Phase::Fade) {
+    if(scene_==Scene::Fade) {
         if(!retrace) return;
         colors();
-        if(amount_==0) enter(Scene::Done);else --amount_;
+        if(!vortex::advanceToFrame(amount_,0)) enter(Scene::Done);
         return;
     }
-    if(phase_==Phase::Move) {
+    if(scene_==Scene::Fseq4Move) {
+        ticks_=std::uint16_t(ticks_+elapsedTicks);
         if(!retrace) return;
         compose(); // Draw at previous t, then accumulate the time spent awaiting retrace.
         motionTime_=std::uint16_t(motionTime_+ticks_);ticks_=0;
         if(signedWord(motionTime_)>=320) enter(Scene::Fseq4Poses);
         return;
     }
-    if(scene_==Scene::Fseq2 || scene_==Scene::Fseq4Poses) {
-        if(scene_==Scene::Fseq2?signedWord(ticks_)<=10:signedWord(ticks_)<32) return;
-        ticks_=0;++pose_;
-        if(pose_==(scene_==Scene::Fseq2?48u:13u)) enter(scene_==Scene::Fseq2?Scene::Fseq3:Scene::Fseq5);
-        else compose();
-        return;
+    switch(playback_.advance(elapsedTicks,poses() || retrace)) {
+    case vortex::FrameAction::publish:
+        if(poses()) compose(); else presentFrame();
+        break;
+    case vortex::FrameAction::reveal:
+        colors(true,scene_==Scene::Fseq1);
+        vortex::advanceToFrame(amount_,0,4);
+        break;
+    case vortex::FrameAction::complete:
+        enter(static_cast<Scene>(unsigned(scene_)+1));
+        break;
+    default: break;
     }
-    if(signedWord(ticks_)<=int(interval())) return;
-    ticks_=0;
-    if(vortex::stepUntil(frame_,resources_.visuals[visual()].frames.size())) {
-        if(scene_==Scene::Fseq1 && pass_<4) {++pass_;frame_=0;phase_=Phase::Frame;}
-        else {
-            enter(scene_==Scene::Fseq1?Scene::Fseq2:scene_==Scene::Fseq3?Scene::Fseq4Move:
-                  scene_==Scene::Fseq5?Scene::Fseq6:Scene::Hold);
-            return;
-        }
-    } else phase_=Phase::Frame;
-    if(retrace) presentFrame();
 }
 }
 
@@ -198,22 +186,32 @@ Scene Presentation::scene() const
 
 Phase Presentation::phase() const
 {
-    return phase_;
+    if(cut_) return Phase::Cut;
+    switch(scene_) {
+    case Scene::Gold:return Phase::Tint;
+    case Scene::Hold:return Phase::Hold;
+    case Scene::Fade:return Phase::Fade;
+    case Scene::Done:return Phase::Done;
+    case Scene::Fseq4Move:return Phase::Move;
+    default:
+        if(playback_.pending()) return Phase::Frame;
+        return playback_.revealing()?Phase::Reveal:Phase::Wait;
+    }
 }
 
 unsigned Presentation::frame() const
 {
-    return frame_;
+    return poses()?0:playback_.frame();
 }
 
 unsigned Presentation::pass() const
 {
-    return pass_;
+    return scene_==Scene::Gold?1:scene_==Scene::Fseq1?playback_.pass()+1:firstPasses;
 }
 
 unsigned Presentation::pose() const
 {
-    return pose_;
+    return poses()?playback_.frame():0;
 }
 
 unsigned Presentation::amount() const

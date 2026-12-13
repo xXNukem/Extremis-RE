@@ -1,3 +1,5 @@
+#include <vortex/core/math/random.h>
+#include <vortex/core/graphics/channel_fade.h>
 #include <vortex/core/frame_sequence.h>
 #include "extremis/resources/executable_text.h"
 #include <vortex/core/graphics/indexed_material.h>
@@ -7,7 +9,6 @@
 #include <filesystem>
 #include <string>
 #include <vector>
-#include "extremis/world/pit_clock.h"
 #include "extremis/cinematics/original_shuttle.h"
 #include "extremis/ui/localization.h"
 #include "extremis/ui/cinematic_text.h"
@@ -27,13 +28,6 @@ constexpr Stage stages[]{
 constexpr int records[9][6]={{40,11,73,16,5,1},{216,10,71,18,18,8},{88,110,22,14,10,26},
     {120,110,22,14,8,36},{152,114,4,6,13,44},{161,114,4,6,13,57},
     {170,114,4,6,13,44},{188,109,3,15,13,70},{203,110,30,14,6,83}};
-int glyph(unsigned char c) {
-    if(c>='0' && c<='9') return c-'0'+1;
-    if(c>='A' && c<='Z') return c-'A'+11;
-    if(c>='a' && c<='z') return c-'a'+37;
-    const std::string punctuation=":-?!',.\x85\x82\x8a\x88\x93\x96\x97";
-    auto p=punctuation.find(char(c));return p==std::string::npos?0:int(p)+63;
-}
 bool movie(Scene s) { return stages[unsigned(s)].frames>1; }
 }
 const Stage& stage(Scene s) {return stages[unsigned(s)];}
@@ -62,7 +56,7 @@ Presentation::Presentation(Resources r,bool inherited):resources_(std::move(r)),
             s.anchorX || s.anchorY || s.indices.size()!=std::size_t(s.width*s.height)) throw std::runtime_error("Invalid shuttle sprite");
         if(resources_.text[i].empty() || resources_.text[i].size()>1024) throw std::runtime_error("Invalid shuttle script");
     }
-    states_.fill(-1);states_[0]=0x8000;enter(Scene::Startup);
+    enter(Scene::Startup);
 }
 std::vector<int> Presentation::takeCues() {auto result=std::move(cues_);cues_.clear();return result;}
 void Presentation::sprite(unsigned bank,int n,int x,int y,int w,int h) {
@@ -73,19 +67,18 @@ void Presentation::sprite(unsigned bank,int n,int x,int y,int w,int h) {
                         canvas_.data(),320,200,320,{x,y,w,h},0);
 }
 void Presentation::callback() {
-    for(unsigned i=0;i<9;++i) {
-        auto& state=states_[i];const auto& r=records[i];
-        if(state==-1) continue;
-        if(state&0x8000) {
-            int h=state&0x7fff;sprite(1,i==1?7:r[5],r[0],r[1]+r[3]-h,r[2],2*h);
-            if(++h==r[3]) {state=0;if(i<8) states_[i+1]=0x8000;} else state=h|0x8000;
-        } else {
+    instruments_.advance(tick_,[](std::size_t i) {
+        return vortex::RevealTrack{unsigned(records[i][3]),unsigned(records[i][4])};
+    },[&](std::size_t i,bool revealing,unsigned ordinal) {
+        const auto& r=records[i];
+        const int frame=int(ordinal);
+        if(revealing) sprite(1,i==1?7:r[5],r[0],r[1]+r[3]-frame,r[2],2*frame);
+        else {
             if(i==1) sprite(1,7,r[0],r[1]);
-            sprite(1,r[5]+state,r[0]+(i==1?35:0),r[1]+(i==1?2:0));
-            state+=tick_;if(state==r[4]) state=0;
+            sprite(1,r[5]+frame,r[0]+(i==1?35:0),r[1]+(i==1?2:0));
         }
-    }
-    sprite(1,6,121,0);int x=125,y=5;
+    });
+    sprite(1,6,121,0);
     const auto& text=resources_.text[script_];
     const std::string key="shuttle.script.0"+std::to_string(script_+1);
     const auto localized=localization::cinematicById(key,localization::current());
@@ -97,27 +90,25 @@ void Presentation::callback() {
         }
         framed+="\r-------------------";
         localization::drawIndexed(canvas_,resources_.sprites[0],framed,characters_,unsigned(text.size()),
-            125,5,310,90,5,[](unsigned char c){return glyph(c)-1;});
-    } else for(unsigned i=0;i<std::min<unsigned>(characters_,text.size());++i) {
-        unsigned char ch=text[i];if(ch=='\r') {x=125;y+=5;continue;}
-        if(ch==' ') {x+=4;continue;}
-        int n=glyph(ch);if(n>0 && unsigned(n)<=resources_.sprites[0].size()) {
-            sprite(0,n,x,y);x+=resources_.sprites[0][n-1].width+1;
-        }
+            125,5,310,90,5,localization::movieGlyph);
+    } else {
+        const auto run=localization::nativeRun(resources_.sprites[0],text,localization::movieGlyph,{1,0,0,true});
+        vortex::TextLayout box{125,5,5};
+        box.prefix=characters_;
+        vortex::TextCanvas<std::uint8_t>{canvas_.data(),320,200,320}.draw(run,box);
     }
     textDone_=characters_>=text.size();if(!textDone_) ++characters_;
 }
 void Presentation::colors(unsigned brightness) {
     vortex::IndexedMaterial{canvas_.data(),320,200,palette_.data()}.writeChannels(
-        pixels_.data(),320,[&](unsigned,unsigned value) {
-            if (brightness==100) return value;
-            const auto v=(value>>2)*brightness/100;
-            return (v<<2)|(v>>4);
-        });
+        pixels_.data(),320,vortex::ChannelTransfer::brightness(brightness,vortex::ChannelEncoding::upperSixBits));
 }
 void Presentation::enter(Scene s) {
-    scene_=s;ticks_=0;frame_=0;waiting_=false;cut_=false;
+    scene_=s;ticks_=0;waiting_=false;cut_=false;
+    movie_.reset();
     if(s==Scene::Done) return;
+    if (movie(s)) movie_.start({stage(s).frames,std::uint16_t(stage(s).interval+1)});
+    if (s==Scene::Hangar) hangar_.start({{s,36,vortex::StageGate::intervalOnPulse,27}},Scene::Nav3);
     cues_.push_back(-1);cues_.push_back(int(s));
     palette_=resources_.visuals[unsigned(s)].palette;palette_[0]=255;
     canvas_=resources_.visuals[unsigned(s)].frames[0];
@@ -126,7 +117,8 @@ void Presentation::enter(Scene s) {
         script_=2;characters_=1;textDone_=false;tick_=true;total_=0;
         callback();background_=canvas_;
         // Host deterministic RNG adaptation; original seed/state remains uncalibrated.
-        std::uint32_t rng=0x22;auto next=[&](){rng=rng*1664525u+1013904223u;return rng>>8;};
+        std::uint32_t rng=0x22;
+        const auto next=[&](){return vortex::math::lcg32(rng)>>8;};
         stars_.reset(200,[&](unsigned i) {
             int x=next()&2047;
             if ((200-i)&1) x=-x;
@@ -137,13 +129,15 @@ void Presentation::enter(Scene s) {
     cut_=true;std::fill(pixels_.begin(),pixels_.end(),255);
 }
 void Presentation::draw() {
-    if(movie(scene_)) {canvas_=resources_.visuals[unsigned(scene_)].frames[frame_];if(scene_==Scene::Nav3) {tick_=true;callback();}}
+    if(movie(scene_)) {canvas_=resources_.visuals[unsigned(scene_)].frames[frame()];if(scene_==Scene::Nav3) {tick_=true;callback();}}
     else if(scene_==Scene::Startup) {
         if(textDone_ && script_==0) {script_=1;characters_=1;textDone_=false;}
         canvas_=background_;callback();
     } else if(scene_==Scene::Hangar) {
-        canvas_=background_;sprite(2,c_+1,91,145);
-        if(hangarStep_>=12 && hangarStep_<24) sprite(2,int(hangarStep_%12)+5,16,21);
+        const auto step=hangar_.frame();
+        canvas_=background_;
+        sprite(2,step<2?step+1:3+step%2,91,145);
+        if(step>=12 && step<24) sprite(2,int(step%12)+5,16,21);
         background_=canvas_;
     } else if(scene_==Scene::Cruise) {
         if(textDone_) {characters_=1;if(total_>3200) script_=3;}
@@ -160,41 +154,40 @@ void Presentation::draw() {
 }
 void Presentation::step(unsigned ticks,bool retrace,bool compose,bool escape) {
     if(scene_==Scene::Done) return;
-    ticks_=(ticks_+ticks)&65535;
     auto next=[&](){enter(static_cast<Scene>(unsigned(scene_)+1));};
-    if(cut_) {cut_=false;ticks_=0;return;}
-    if(movie(scene_)) {
-        if(waiting_) {
-            if(escape_ && escape) {next();return;}
-            if(ticks_<=stage(scene_).interval) return;
-            ticks_=0;waiting_=false;
-            if(vortex::stepUntil(frame_,stage(scene_).frames)) {escape_=false;next();return;}
-        }
-        if(retrace) {draw();waiting_=true;ticks_=0;} return;
+    if(cut_) {cut_=false;return;}
+    if(movie_.playing()) {
+        if(!movie_.pending() && escape_ && escape) {next();return;}
+        const auto event=movie_.advance(std::uint16_t(ticks),retrace);
+        if(event==vortex::FrameAction::publish) draw();
+        if(event==vortex::FrameAction::complete) {escape_=false;next();}
+        return;
     }
+    if(scene_==Scene::Hangar) {
+        if(compose) draw();
+        if(hangar_.advance(std::uint16_t(ticks),compose).complete) enter(hangar_.stage());
+        return;
+    }
+    ticks_=(ticks_+ticks)&65535;
     if(scene_==Scene::Base) {
         if(fade_) {
-            if(retrace) {colors(brightness_);if(brightness_==0) next();else brightness_-=2;}return;
+            if(retrace) {colors(brightness_);if(!vortex::advanceToFrame(brightness_,0,2)) next();}return;
         }
         if(!waiting_) {draw();waiting_=true;ticks_=0;return;}
-        if(ticks_<=10) return;
-        ticks_=0;constexpr int deltas[]{-1,-3,-2,-1,0,0,-2,-2,-1,-1,-1,-1};
+        if(!vortex::consumeSampleInterval(ticks_,11)) return;
+        constexpr int deltas[]{-1,-3,-2,-1,0,0,-2,-2,-1,-1,-1,-1};
         y_+=deltas[delta_++%12];
         if(y_<=100) {cues_.push_back(-1);fade_=true;brightness_=100;} else {draw();}return;
     }
     if(!compose) return;
     draw();
-    if(scene_==Scene::Hangar) {
-        if(ticks_>26) {ticks_=0;++hangarStep_;if(++c_==4) c_=2;if(hangarStep_==36) next();}
-    } else {
-        tick_=false;if(ticks_>20) {if(scene_==Scene::Cruise) total_=(total_+ticks_)&65535;ticks_=0;tick_=true;}
-        if(textDone_ && ((scene_==Scene::Startup && script_==1) || (scene_==Scene::Cruise && total_>4800))) next();
-    }
+    const auto age=ticks_;
+    tick_=vortex::consumeSampleInterval(ticks_,21);
+    if(tick_ && scene_==Scene::Cruise) total_=(total_+age)&65535;
+    if(textDone_ && ((scene_==Scene::Startup && script_==1) || (scene_==Scene::Cruise && total_>4800))) next();
 }
 void Presentation::advance(double seconds,bool escape) {
-    const auto elapsed=std::max(0.0,seconds);
-    const auto ticks=pit_.take(elapsed*extremis::pit::rate,1);
-    const bool sample=retrace_.pulse(elapsed*70);
+    const auto [ticks,sample]=clock_.advance(std::max(0.0,seconds));
     step(static_cast<unsigned>(ticks),sample,sample,escape);
 }
 }
@@ -207,7 +200,7 @@ Scene Presentation::scene() const
 
 unsigned Presentation::frame() const
 {
-    return frame_;
+    return movie_.frame();
 }
 
 bool Presentation::escapeEnabled() const

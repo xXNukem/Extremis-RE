@@ -14,13 +14,12 @@
 #ifdef EXTREMIS_DEBUG_MENU
 #include "platform/sdl/video/frame_profiler.h" // VORTEX_DEBUG_PROFILER_V1
 #endif
-#include "extremis/ui/frame_composition.h"
+#include "extremis/render/first_person/presentation/view_scale.h"
 #include "extremis/diagnostics/shot_trace.h"
 #include "view_layout.h"
 #include "../scene/ray_scene.h"
 #include "../materials/wall_columns.h"
 #include "vortex/render/first_person/render_workers.h"
-#include "vortex/render/first_person/sprites/sprite_renderer.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
@@ -28,15 +27,14 @@
 #include <new>
 #include <string_view>
 #include <system_error>
-#include <thread>
+#include <optional>
 
 namespace {
 namespace cpu = vortex::first_person;
 namespace profiling = platform::sdl::video_profiling;
 using extremis::render_detail::CameraProjection;
-using extremis::render_detail::StaticRayGrid;
+using extremis::render_detail::loadRayWorld;
 using extremis::render_detail::fov;
-using extremis::render_detail::prepareRayScene;
 using extremis::render_detail::wallBaseColor;
 using extremis::render_detail::wallHeight;
 
@@ -57,29 +55,22 @@ cpu::Timing renderTiming([[maybe_unused]] profiling::FrameProfiler* profiler)
     return {};
 }
 
-vortex::PreparedRayScene prepareProfiledScene(const game_lab::Level& level, const Camera& camera,
-                                              const std::vector<doors::Door>* doors,
-                                              cpu::Timing timing)
+cpu::View prepareProfiledScene(cpu::RayWorld& world,const game_lab::Level& level,const Camera& camera,
+                               const std::vector<doors::Door>* doors,const cpu::RayViewport& viewport,
+                               cpu::Timing timing)
 {
-    const auto start = timing.now ? timing.now() : 0;
-    auto scene = prepareRayScene(level, camera, doors);
 #ifdef EXTREMIS_DEBUG_MENU
-    if (timing.now) profiling::FrameProfiler::addSample(
-        static_cast<profiling::FrameProfiler*>(timing.context), profiling::Geometry, timing.now() - start);
+    profiling::FrameProfiler::Scope geometry(static_cast<profiling::FrameProfiler*>(timing.context),
+                                             profiling::Geometry);
 #else
-    (void)start;
+    (void)timing;
 #endif
-    return scene;
+    return world.prepare(camera.renderPose(),viewport,doors,
+        vortex::OpeningStateView{doors::dos::phases,level.connectionStates});
 }
 
-struct ShotCapture {
-    std::size_t layer;
-    std::vector<std::uint32_t> pixels;
-    std::size_t changed = 0;
-};
-
 bool drawFlatView(SDL_Renderer* renderer, const game_lab::Level& level, const Camera& camera,
-                  const std::vector<doors::Door>* doors, StaticRayGrid* grid,
+                  const std::vector<doors::Door>* doors, cpu::RayWorld& world,
                    profiling::FrameProfiler* profiler, double horizontalFov)
 {
     int width = 0, height = 0;
@@ -90,10 +81,9 @@ bool drawFlatView(SDL_Renderer* renderer, const game_lab::Level& level, const Ca
         return true;
     }
     const auto timing = renderTiming(profiler);
-    const auto scene = prepareProfiledScene(level, camera, doors, timing);
-    const auto projection = cpu::standardProjection(width,height,camera.angle,camera.viewHeight(),horizontalFov).columns;
-    return vortex::presentation::drawFlatView(renderer,
-        {camera.renderPose(),projection,wallHeight,projection.focal,scene,grid ? &grid->index : nullptr},
+    const auto view=prepareProfiledScene(world,level,camera,doors,
+        {width,height,camera.viewHeight(),wallHeight,horizontalFov},timing);
+    return vortex::presentation::drawFlatView(renderer,view,
         0x141720ff,0x2d2722ff,[](const WallHit& hit) { return wallBaseColor(hit.type); },timing);
 }
 
@@ -102,7 +92,9 @@ bool drawFlatView(SDL_Renderer* renderer, const game_lab::Level& level, const Ca
 bool drawFirstPerson(SDL_Renderer* renderer, const game_lab::Level& level,
                      const Camera& camera, const std::vector<doors::Door>* doors)
 {
-    return drawFlatView(renderer, level, camera, doors, nullptr, nullptr, fov);
+    cpu::RayWorld world;
+    loadRayWorld(world,level,cpu::RayIndex::scan);
+    return drawFlatView(renderer, level, camera, doors, world, nullptr, fov);
 }
 
 FirstPersonRenderer::FirstPersonRenderer(SDL_Renderer* renderer,
@@ -141,9 +133,7 @@ void FirstPersonRenderer::enableRenderWorkers()
         }
     }
     if (renderWorkers_) {
-        // The public API does not expose a count. Report its documented auto policy.
-        const auto threads = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
-        SDL_Log("VORTEX RenderWorkers: auto, %u render threads including the caller", threads);
+        SDL_Log("VORTEX RenderWorkers: auto, %u render threads including the caller",renderWorkers_->threadCount());
     } else {
         SDL_Log("VORTEX CPU: serial, 1 render thread");
     }
@@ -158,14 +148,9 @@ void FirstPersonRenderer::setRaycastLevel(const game_lab::Level& level)
         SDL_Log("Vortex GPU: %s",platform::sdl::activeGpuApi(renderer_));
     }
 #endif
-    residentFrame_=frameReady_=showingMap_=false;
-    rayGrid_.reset();
-    try {
-        auto grid = std::make_unique<StaticRayGrid>(level);
-        if (grid->valid()) rayGrid_ = std::move(grid);
-    } catch (const std::bad_alloc&) {
-        // The renderer can still use the prepared scan without an index.
-    }
+    overlay_.invalidate();
+    loadRayWorld(rayWorld_,level,cpu::RayIndex::automatic);
+    rayLevel_=&level;
 }
 
 bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camera,
@@ -183,10 +168,13 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
                                const vortex::effects::ParticleVisuals* particleVisuals)
 {
     const bool enhancedMap=enhancedMapPreference_ && *enhancedMapPreference_;
-    auto* grid = rayGrid_ && rayGrid_->matches(level) ? rayGrid_.get() : nullptr;
+    // Unbound levels may be edited in place between frames.
+    cpu::RayWorld live;
+    auto& world=rayLevel_==&level ? rayWorld_ : live;
+    if (&world==&live) loadRayWorld(live,level,cpu::RayIndex::scan);
     const double horizontalFov=video_.preferences.fovDegrees*vortex::math::pi/180.0;
     if (!provisionalTexture && !materials && !planes && !spriteScene && !projectileScene && !hudRenderer) {
-        return drawFlatView(renderer_, level, camera, doors, grid, profiler_, horizontalFov);
+        return drawFlatView(renderer_, level, camera, doors, world, profiler_, horizontalFov);
     }
     if (provisionalTexture && !vortex::validTexture(*provisionalTexture)) {
         return SDL_SetError("Invalid wall texture dimensions or pixel count");
@@ -199,32 +187,19 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
         return true;
     }
     const int outputWidth = width, outputHeight = height;
-    // Enhanced map is a complete modal 320x200 screen, not HUD ink. Present it
-    // through the existing full-frame SDL path (used by pickup cinematics) so
-    // neither CPU's helmet margins nor GPU's overlay shader can clip corners.
-    if (enhancedMap && hudRenderer && map && mapState) {
-        if (!pickupTexture_) pickupTexture_=platform::sdl::createFrameTexture(renderer_,hud::width,hud::height);
-        if (!pickupTexture_) return false;
-        composed_.resize(hud::width*hud::height);
-        if (!enhanced_map::Renderer{}.draw(composed_,level,*mapState,map->interfaceFont()))
-            return SDL_SetError("Invalid enhanced map framebuffer");
-        residentFrame_=frameReady_=showingMap_=false;
-        return platform::sdl::queueFrameTexture(renderer_,pickupTexture_.get(),composed_.data(),
-                                                hud::width,outputWidth,outputHeight,4.f/3.f);
-    }
-    if (hudRenderer && interactionRenderer && interactionState &&
-        interaction::isPickupMovie(interactionState->phase)) {
-        // A_ARME replaces the entire DOS canvas, including the HUD rows.
-        if (!pickupTexture_)
-            pickupTexture_ = platform::sdl::createFrameTexture(renderer_, hud::width, hud::height);
-        if (!pickupTexture_) return false;
-        composed_.resize(hud::width * hud::height);
-        if (!interactionRenderer->draw(composed_, *interactionState))
+    // Both screens replace the entire original canvas, including the corners.
+    const bool fullMap=enhancedMap && hudRenderer && map && mapState;
+    const bool pickup=hudRenderer && interactionRenderer && interactionState &&
+                      interaction::isPickupMovie(interactionState->phase);
+    if (fullMap || pickup) {
+        if (!pickupTexture_.prepare(renderer_,hud::width,hud::height)) return false;
+        auto& canvas=overlay_.canvas(hud::width,hud::height);
+        if (fullMap) {
+            if (!enhanced_map::Renderer{}.draw(canvas,level,*mapState,map->interfaceFont()))
+                return SDL_SetError("Invalid enhanced map framebuffer");
+        } else if (!interactionRenderer->draw(canvas,*interactionState))
             return SDL_SetError("Invalid original interaction framebuffer");
-        residentFrame_=frameReady_ = false;
-        showingMap_ = false;
-        return platform::sdl::queueFrameTexture(renderer_, pickupTexture_.get(), composed_.data(),
-                                                 hud::width, outputWidth, outputHeight, 4.f/3.f);
+        return pickupTexture_.queue(&canvas,outputWidth,outputHeight,4.f/3);
     }
     const auto layout = extremis::render_detail::viewLayout(outputWidth, outputHeight,
                                                             hudRenderer != nullptr, video_);
@@ -235,39 +210,16 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
     height = layout.height;
     const int projectionReferenceWidth = layout.projectionReferenceWidth;
 #ifdef EXTREMIS_VORTEX_GPU
-    if(gpu_) {
-        if(width!=width_ || height!=height_ || nativeComposed_!=layout.nativeMax || withHud_!=(hudRenderer!=nullptr))
-            frameReady_=showingMap_=false;
-        width_=width;height_=height;nativeComposed_=layout.nativeMax;withHud_=hudRenderer!=nullptr;
-        composed_.resize(withHud_?hud::width*hud::height:0);
-        uploadTexture_.reset();
-    } else
+    const bool resident=bool(gpu_);
+#else
+    constexpr bool resident=false;
 #endif
-    if (!resizeFrame(width, height, hudRenderer != nullptr)) {
-        return false;
-    }
-    if (hudRenderer && map && mapState && frameReady_) {
-        if (!showingMap_) mapBackground_=composed_;
-        showingMap_=true;
-        composed_=mapBackground_;
-        if (!map->draw(composed_,*mapState,residentFrame_)) return SDL_SetError("Invalid original map framebuffer");
-#ifdef EXTREMIS_VORTEX_GPU
-        if(gpu_) return gpu_->present(composed_,hudRenderer,{},outputWidth,outputHeight,layout.nativeMax,map);
-#endif
-        return presentFrame(true,outputWidth,outputHeight,hudRenderer);
-    }
-    showingMap_=false;
-    const auto timing = renderTiming(profiler_);
-    const auto scene = prepareProfiledScene(level, camera, doors, timing);
-    const auto projection = cpu::standardProjection(width,height,camera.angle,camera.viewHeight(),horizontalFov,
-        hudRenderer ? projectionReferenceWidth : 0,projectionReferenceWidth);
-    const cpu::View view{camera.renderPose(), projection.columns, wallHeight, projection.planeAndSpriteFocal,
-                         scene, grid ? &grid->index : nullptr};
-
-    const extremis::render_detail::WallMaterials walls{materials, provisionalTexture};
+    const auto key=resident ? vortex::OverlayKey::zero : vortex::OverlayKey::capturedWorld;
+    const vortex::OverlayRequest request{extremis::displayProfile.overlay(layout),
+        hudRenderer ? std::optional{key} : std::nullopt,bool(hudRenderer && map && mapState),layout.renderScale};
+    const cpu::WallCatalog walls{materials,provisionalTexture,extremis::render_detail::originalWalls};
     cpu::SceneStyle style;
-    style.wallMaterial = extremis::render_detail::resolveWallSample;
-    style.wallContext = &walls;
+    walls.bind(style);
     style.ceilingColor = vortex::packOpaqueRgb(20, 23, 32);
     style.floorColor = vortex::packOpaqueRgb(45, 39, 34);
     style.planes = video_.preferences.floorAndCeiling ? planes : nullptr;
@@ -296,142 +248,93 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
         style.decalMaterialCount=slime.size();
     }
 
-    struct EnemyCapture { std::vector<std::uint32_t> before; std::size_t changed=0; } enemyCapture;
-    static unsigned enemyTraceFrame=0;
-    const bool traceEnemies=SDL_getenv("EXTREMIS_ENEMY_TRACE") &&
-        (++enemyTraceFrame<=120 || enemyTraceFrame%120==0);
-    if (traceEnemies) {
-        style.observeLayer=[](void* context,std::size_t layer,bool after,const auto& colors) {
-            if (layer!=1) return;
-            auto& capture=*static_cast<EnemyCapture*>(context);
-            if (!after) capture.before=colors;
-            else for (std::size_t i=0;i<colors.size();++i)
-                capture.changed+=capture.before[i]!=colors[i];
-        };
-        style.layerContext=&enemyCapture;
-    }
-    ShotCapture capture{layers.size() - 1, {}};
-    const bool traceShots = !traceEnemies && extremis::shot_trace::pixels && projectileScene &&
-                            !projectileScene->objects.empty() && !mapState;
-    if (traceShots) {
-        style.observeLayer = [](void* context, std::size_t layer, bool after, const auto& pixels) {
-            auto& capture = *static_cast<ShotCapture*>(context);
-            if (layer != capture.layer) return;
-            if (!after) {
-                capture.pixels = pixels;
-                return;
-            }
-            for (std::size_t i = 0; i < pixels.size(); ++i)
-                capture.changed += capture.pixels[i] != pixels[i];
-        };
-        style.layerContext = &capture;
-    }
     if (video_.preferences.fisheyeEnabled) style.fisheye = &fisheye_;
+    cpu::LayerCapture capture;
+    bool traceShots=false;
+#ifdef EXTREMIS_DEBUG_MENU
+    std::optional<profiling::FrameProfiler::Scope> hudTimer;
+#endif
+    const auto renderWorld=[&](auto& pixels) {
+        const auto timing=renderTiming(profiler_);
+        const auto view=prepareProfiledScene(world,level,camera,doors,
+            {width,height,camera.viewHeight(),wallHeight,horizontalFov,
+             hudRenderer ? projectionReferenceWidth : 0,projectionReferenceWidth},timing);
 #ifdef EXTREMIS_VORTEX_GPU
-    if(gpu_) {
-        if(!gpu_->world(view,style,walls)) return false;
-        if(hudRenderer) {
-            std::fill(composed_.begin(),composed_.end(),0);
-            if(!hudRenderer->draw(composed_,hudState)) return false;
-            if(interactionRenderer && interactionState && !interactionRenderer->draw(composed_,*interactionState)) return false;
-            if(map && mapState) {
-                mapBackground_=composed_; showingMap_=true;
-                if(!map->draw(composed_,*mapState,true)) return false;
-            }
-        }
-        frameReady_=true;
-        residentFrame_=hudRenderer!=nullptr;
-        return gpu_->present(composed_,hudRenderer,tint,outputWidth,outputHeight,layout.nativeMax,mapState?map:nullptr);
-    }
+        if (gpu_) return gpu_->world(view,style,walls);
 #endif
-    bool rendered;
-    if (renderWorkers_) {
+        static unsigned enemyTraceFrame=0;
+        const bool traceEnemies=SDL_getenv("EXTREMIS_ENEMY_TRACE") &&
+            (++enemyTraceFrame<=120 || enemyTraceFrame%120==0);
+        traceShots=!traceEnemies && extremis::shot_trace::pixels && projectileScene &&
+                   !projectileScene->objects.empty() && !mapState;
+        if (traceEnemies || traceShots) capture.bind(style,traceEnemies ? 1 : layers.size()-1);
+        bool rendered;
+        if (renderWorkers_) {
 #ifdef EXTREMIS_DEBUG_MENU
-        profiling::FrameProfiler::Scope worldTimer(profiler_, profiling::WorkerWorld);
+            profiling::FrameProfiler::Scope workerTimer(profiler_,profiling::WorkerWorld);
 #endif
-        rendered = renderWorkers_->render(view, style, pixels_, worldBuffers_);
-    } else {
-        rendered = cpu::render(view, style, pixels_, worldBuffers_, timing);
-    }
-    if (!rendered)
-        return SDL_SetError("Invalid fisheye world framebuffer");
-    if (traceEnemies) {
-        std::size_t projected=0;
-        if (enemyScene) {
-            const vortex::sprites::Projection spriteProjection{
-                width,height,view.planeAndSpriteFocal,projection.columns.eyeHeight};
-            for (const auto& object:enemyScene->objects) {
-                if (object.image>=enemyScene->bank.images.size()) continue;
-                const auto rectangle=vortex::sprites::project(object,
-                    enemyScene->bank.images[object.image],view.camera,spriteProjection);
-                if (rectangle && rectangle->left<width && rectangle->left+rectangle->width>0 &&
-                    rectangle->top<height && rectangle->top+rectangle->height>0) ++projected;
-            }
+            rendered=renderWorkers_->render(view,style,pixels,worldBuffers_);
+        } else rendered=cpu::render(view,style,pixels,worldBuffers_,timing);
+        if (!rendered) return SDL_SetError("Invalid fisheye world framebuffer");
+        if (traceEnemies) {
+            SDL_Log("ENEMY TRACE: frame=%u world=%dx%d fisheye=%d workers=%d bank_images=%zu instances=%zu projected=%zu changed_pixels=%zu",
+                enemyTraceFrame,width,height,video_.preferences.fisheyeEnabled,renderWorkers_!=nullptr,
+                enemyScene?enemyScene->bank.images.size():0,enemyScene?enemyScene->objects.size():0,
+                cpu::LayerCapture::projected(view,layers[1]),capture.changed);
         }
-        SDL_Log("ENEMY TRACE: frame=%u world=%dx%d fisheye=%d workers=%d bank_images=%zu instances=%zu projected=%zu changed_pixels=%zu",
-            enemyTraceFrame,width,height,video_.preferences.fisheyeEnabled,renderWorkers_!=nullptr,
-            enemyScene?enemyScene->bank.images.size():0,enemyScene?enemyScene->objects.size():0,
-            projected,enemyCapture.changed);
-    }
-
-    auto& withoutShots = capture.pixels;
 #ifdef EXTREMIS_DEBUG_MENU
-    const auto hudBegin=SDL_GetTicksNS();
+        hudTimer.emplace(profiler_,profiling::Hud);
 #endif
-    if (hudRenderer) {
-        extremis::copyHudView(pixels_, composed_, width, height, layout.nativeMax, layout.renderScale);
-        if (!hudRenderer->draw(composed_,hudState)) return SDL_SetError("Invalid HUD framebuffer");
-        if (interactionRenderer && interactionState && !interactionRenderer->draw(composed_,*interactionState))
+        return true;
+    };
+    const auto paintHud=[&](auto& image) {
+        if (!hudRenderer->draw(image,hudState)) return SDL_SetError("Invalid HUD framebuffer");
+        if (interactionRenderer && interactionState && !interactionRenderer->draw(image,*interactionState))
             return SDL_SetError("Invalid original interaction framebuffer");
-        if (map && mapState) {
-            mapBackground_=composed_; showingMap_=true;
-            if (!map->draw(composed_,*mapState)) return SDL_SetError("Invalid original map framebuffer");
-        }
-    }
+        return true;
+    };
+    if (!overlay_.draw(request,renderWorld,paintHud,[&](auto& image) {
+        return map->draw(image,*mapState,resident) || SDL_SetError("Invalid original map framebuffer");
+    })) return false;
 #ifdef EXTREMIS_DEBUG_MENU
-    profiling::FrameProfiler::addSample(profiler_,profiling::Hud,SDL_GetTicksNS()-hudBegin);
+    hudTimer.reset();
 #endif
-    if (!withoutShots.empty()) {
-        // Apply the same downstream transformations with the projectile layer absent.
-        // The actual frame, texture upload and SDL presentation remain on their normal path.
-        bool ok=!video_.preferences.fisheyeEnabled || fisheye_.apply(withoutShots,width,height);
-        auto baselineHud=composed_;
-        if (ok && hudRenderer) {
-            extremis::copyHudView(withoutShots,baselineHud,width,height,layout.nativeMax,layout.renderScale);
-            ok=hudRenderer->draw(baselineHud,hudState) &&
-                (!interactionRenderer || !interactionState ||
-                 interactionRenderer->draw(baselineHud,*interactionState));
-        }
-        if (ok) {
-            std::vector<std::uint32_t> baselineWide(wideComposed_.size());
-            const auto baseline=extremis::composeFrame(withoutShots,baselineHud,baselineWide,
-                width,height,hudRenderer!=nullptr,layout.nativeMax,hudRenderer,&overlayCoordinates_);
-            const auto actual=extremis::composeFrame(pixels_,composed_,wideComposed_,
-                width,height,hudRenderer!=nullptr,layout.nativeMax,hudRenderer,&overlayCoordinates_);
-            if (!baseline.error && !actual.error) {
-                const auto count=!wideComposed_.empty() ? wideComposed_.size()
-                    : hudRenderer ? composed_.size() : pixels_.size();
-                std::size_t composedChanged=0;
-                for (std::size_t i=0;i<count;++i) composedChanged+=baseline.pixels[i]!=actual.pixels[i];
-                extremis::shot_trace::event("coverage", "world=%zu composed=%zu",capture.changed,composedChanged);
-            }
+    // A resumed map uses the original, untinted base on either renderer.
+    if (overlay_.retainedBase()) tint={};
+#ifdef EXTREMIS_VORTEX_GPU
+    if (gpu_) return gpu_->present(overlay_,hudRenderer,tint,outputWidth,outputHeight,mapState ? map : nullptr);
+#endif
+    if (traceShots && !capture.before.empty()) {
+        // Compare both downstream images without touching the displayed one.
+        vortex::OverlayFrame baseline;
+        if (baseline.draw(request,[&](auto& pixels) {
+            pixels=std::move(capture.before);
+            return !style.fisheye || style.fisheye->apply(pixels,width,height);
+        },paintHud,[](auto&){return true;})) {
+            const auto* border=hudRenderer ? &hudRenderer->border() : nullptr;
+            vortex::OverlayComposer comparison;
+            const auto* a=comparison.compose(request.layout,baseline.world(),
+                hudRenderer ? &baseline.image() : nullptr,key,border);
+            const auto* b=compositor_.compose(request.layout,overlay_.world(),
+                hudRenderer ? &overlay_.image() : nullptr,key,border);
+            if (a && b) extremis::shot_trace::event("coverage", "world=%zu composed=%zu",
+                capture.changed,cpu::LayerCapture::differences(*a,*b));
         }
     }
-    frameReady_=true;
-    return presentFrame(hudRenderer != nullptr,outputWidth,outputHeight,hudRenderer,tint);
+    return presentFrame(outputWidth,outputHeight,hudRenderer,tint);
 }
 
 const std::vector<std::uint32_t>& FirstPersonRenderer::frame() const
 {
-    return composed_;
+    return overlay_.image();
 }
 
 bool FirstPersonRenderer::drawResidentEntry(extremis::PaletteTint tint,unsigned fade,bool logical)
 {
 #ifdef EXTREMIS_VORTEX_GPU
     int w{},h{};
-    return residentFrame_ && SDL_GetRenderOutputSize(renderer_,&w,&h) &&
-           gpu_->present(composed_,nullptr,tint,w,h,nativeComposed_,nullptr,true,fade,logical);
+    return hasResidentFrame() && SDL_GetRenderOutputSize(renderer_,&w,&h) &&
+           gpu_->present(overlay_,nullptr,tint,w,h,nullptr,true,fade,logical);
 #else
     (void)tint;(void)fade;(void)logical;
     return false;

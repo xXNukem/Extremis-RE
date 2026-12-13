@@ -1,5 +1,6 @@
 #pragma once
 
+#include <vortex/core/graphics/overlay_frame.h>
 #include <cstdint>
 #include <filesystem>
 #include <vector>
@@ -56,9 +57,10 @@ public:
     // One untouched background pixel per scanline, directly from CASQUE[1].
     // Never sample the composed HUD: its edges can contain radar/other overlays.
     std::uint32_t panelBackgroundEdge(int row, bool right) const;
+    const vortex::OverlayBorder& border() const { return border_; }
 private:
     void image(std::vector<std::uint32_t>& pixels, const spr_format::Image& sprite,
-               int x, int y, bool transparent = false, int columns = -1) const;
+               int x, int y, bool transparent = false) const;
     void slime(std::vector<std::uint32_t>& pixels, unsigned phase) const;
     void corners(std::vector<std::uint32_t>& pixels) const;
     void bar(std::vector<std::uint32_t>& pixels, int value, int maximum, int y) const;
@@ -67,6 +69,7 @@ private:
     int message(std::vector<std::uint32_t>& pixels, std::string_view text, int y = 16) const;
     void equipment(std::vector<std::uint32_t>& pixels, const State& state) const;
     Resources resources_;
+    vortex::OverlayBorder border_;
     std::array<std::uint32_t, 256> colors_{};
 };
 } // namespace hud

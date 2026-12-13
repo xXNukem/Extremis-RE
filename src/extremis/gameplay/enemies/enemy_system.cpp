@@ -1,4 +1,5 @@
-#include <vortex/world/actor_motion.h>
+#include <vortex/world/region_actor.h>
+#include <vortex/render/first_person/sprites/actor_poses.h>
 #include <vortex/core/frame_sequence.h>
 #include <vortex/core/geometry/box_contact.h>
 #include <vortex/render/first_person/sprites/billboard_query.h>
@@ -26,7 +27,6 @@
 
 namespace enemies {
 namespace {
-using vortex::math::pi;
 // Port normalization at the movement reference rate used in EXE 0xe02c.
 // DOS animation counters were iteration-based, not an original fixed 18 Hz clock.
 constexpr double stepSeconds=1.0/18;
@@ -65,7 +65,7 @@ void System::load(const game_lab::Level& level, const std::filesystem::path& dir
     recoil5_.assign(level.enemies.size(),0);
     records_=level.enemies; origins_=std::move(origins); masks_=std::move(assets.masks);
     doorRequestCandidates_.clear();
-    scene_.bank=std::move(bank); accumulator_=0; reaction_=attackSound_=ticks_=0; wasActive_=false;
+    scene_.bank=std::move(bank); accumulator_=0; reaction_=attackSound_=ticks_=0; intervals_.suspend();
     sounds_.clear(); effects_.reset(); gore_.clear();
     goreWorld_=collision::staticWorld(level);
     gore_.configure(gore::particleMaterials());
@@ -73,19 +73,15 @@ void System::load(const game_lab::Level& level, const std::filesystem::path& dir
 }
 void System::syncGoreSurfaces(const game_lab::Level& level, const std::vector<doors::Door>& doors)
 {
-    if (!enhancedGore_ || gore_.decals().empty()) return;
-    const gore::DoorEnvironment environment{&level,&doors};
-    gore_.updateSurfaces({gore::resolveDoor,&environment});
+    const auto environment=gore::world(level,goreWorld_,&doors);
+    gore_.updateSurfaces(environment.attachments());
 }
 void System::setEnhancedGore(bool enabled)
 {
-    if (enhancedGore_==enabled) return;
-    enhancedGore_=enabled;
-    if (!enabled) gore_.clear();
+    gore_.setEnabled(enabled);
 }
 void System::spawnEnhancedGore(std::size_t index, const Camera& camera)
 {
-    if (!enhancedGore_) return;
     const auto& enemy=records_[index];
     const collision::Point origin{origins_[index].x+enemy.x,origins_[index].y+enemy.y};
     gore_.emissionBatch([&](auto& emitter) {
@@ -97,9 +93,9 @@ void System::rebuildScene()
 {
     scene_.objects.clear();
     objectRecords_.clear();
-    for (std::size_t i=0;i<records_.size();++i) {
+    vortex::sprites::appendActorSprites(scene_.bank,records_.size(),[&](std::size_t i)->std::optional<sprites::Instance> {
         const auto& e=records_[i];
-        if (e.health==0xffff) continue;
+        if (e.health==0xffff) return {};
         const auto image=std::size_t(e.sprite&255);
         if (image >= scene_.bank.images.size()) throw std::runtime_error(
             "Invalid monster scene frame: MONS" + std::to_string(bank_) +
@@ -109,11 +105,9 @@ void System::rebuildScene()
             " state=" + std::to_string(e.state) +
             " phase=" + std::to_string(e.phase) +
             " sprite=" + std::to_string(e.sprite));
-        const double height=baseHeight_*scene_.bank.images[image].texture.height/scene_.bank.images[0].texture.height;
-        scene_.objects.push_back({origins_[i].x+e.x,origins_[i].y+e.y,baseElevation_+double(e.elevation&255),
-            height,image,(e.sprite&0x2000)!=0});
-        objectRecords_.push_back(std::uint16_t(i));
-    }
+        return sprites::Instance{origins_[i].x+e.x,origins_[i].y+e.y,baseElevation_+double(e.elevation&255),
+                                 baseHeight_,image,(e.sprite&0x2000)!=0};
+    },scene_.objects,0,&objectRecords_);
 }
 void System::update(const game_lab::Level& level, const Camera& camera, const collision::World& walls,
                     player::Vitals& vitals, double seconds, bool active,
@@ -123,9 +117,9 @@ void System::update(const game_lab::Level& level, const Camera& camera, const co
 {
     doorRequestCandidates_.clear();
     if (!active || !vitals.alive() || !std::isfinite(seconds) || seconds<0) {
-        wasActive_=false; accumulator_=0; return;
+        intervals_.suspend(); accumulator_=0; return;
     }
-    if (!wasActive_) { wasActive_=true; return; } // Discard modal/focus resume interval.
+    if (!intervals_.beginFrame(true)) return; // Discard modal/focus resume interval.
     vortex::advanceTimedMotion(accumulator_,std::min(seconds,.25),stepSeconds,1e-12,
         [&]{return vitals.alive() && !terminalDefeated_;},
         [&](double interval){if (movePlayer) movePlayer(interval);},
@@ -137,10 +131,8 @@ void System::step(const game_lab::Level& level, const Camera& camera, const coll
                     const std::vector<doors::Door>& dynamicDoors, const sprites::Scene* objets)
 {
     ++ticks_; effects_.step(camera,walls);
-    if (enhancedGore_ && !gore_.particles().empty()) {
-        gore::Environment env{&level,&goreWorld_,&dynamicDoors};
-        gore_.update(stepSeconds,{gore::trace,&env});
-    }
+    auto environment=gore::world(level,goreWorld_,&dynamicDoors);
+    gore_.update(stepSeconds,environment.collision());
     const auto location=collision::locate(level,{camera.x,camera.y},camera.sector);
     const auto visible=doors::connectedSectors(level,camera.sector.value_or(location ? location->sector : level.sectors.size()));
     for (std::size_t i=0;i<records_.size();++i) {
@@ -234,80 +226,76 @@ void System::advance(std::size_t i, const game_lab::Level& level, const Camera& 
         frame(e,waiting[e.phase]); return;
     }
     const bool connectionMode=e.behavior>=3 && playerLocation && e.sector!=playerLocation->sector;
-    move(i,level,*destination,camera,walls,connectionMode,dynamicDoors,objets);
+    // MONS1 keeps forward-only playback. The other walking banks use the
+    // direction-dependent cycle of EXE 0xe696, including blocked attempts.
+    vortex::MovementCycle walk{vortex::PhaseTrigger::attempt,0,5};
+    if (directionalCycle_) walk.viewAngle=camera.angle;
+    walk.mirror=vortex::MirrorOnWrap::forward;
+    move(i,level,{speed_,destination,true,walk},walls,connectionMode,dynamicDoors,objets);
 }
-void System::placeEnemy(std::size_t i,const game_lab::Level& level,const collision::World& walls,
-                        collision::Point start,collision::Point motion,bool crossSector,bool roundLocal,
-                        bool connectionMode,const std::vector<doors::Door>& doors,const sprites::Scene* objets)
+void System::move(std::size_t i,const game_lab::Level& level,const vortex::RegionActorOrder& order,
+                  const collision::World& walls,bool connectionMode,
+                  const std::vector<doors::Door>& dynamicDoors,const sprites::Scene* objets)
 {
     auto& e=records_[i];
-    const doors::EnemyClearance portals{level,doors,e.sector,start,connectionMode};
+    const bool jump=bank_==5;
+    const int phase=jump ? original::signedPhase(e.phase)
+                         : (e.state==0 && e.phase<5 ? e.phase : 0);
+    vortex::RegionActorPose pose{{origins_[i].x+e.x,origins_[i].y+e.y},
+                                  e.sector,e.polygon,e.angle,phase,(e.sprite&0x2000)!=0};
     const collision::Settings settings;
-    vortex::moveInRegions(walls,start,motion,{settings.radius,settings.skin,settings.maxContacts},
-        portals.count(),portals,e.sector,crossSector,[&](auto p) {
-            return roundLocal ? p : collision::Point{std::round(p.x),std::round(p.y)};
-        },
-        [&](auto position,auto sector){ return collision::locate(level,position,sector); },
-        [&](auto position,auto sector){ return collision::constrainEnemyObjets(level,sector,e,position,objets); },
-        [&](auto position,const auto& location) {
-            const auto& sector=level.sectors[location.sector];
-            e.sector=std::uint16_t(location.sector);
-            e.polygon=std::uint16_t(location.polygon);
-            origins_[i]={double(sector.gx),double(sector.gy)};
-            const auto local=[&](double value) {
-                return roundLocal ? std::uint16_t(std::lround(value)) : std::uint16_t(value);
-            };
-            e.x=local(position.x-sector.gx);
-            e.y=local(position.y-sector.gy);
+    const vortex::RegionActorMotion motion{walls,settings.slide(),720,
+        jump ? vortex::PoseSampling::roundedBeforeLookup : vortex::PoseSampling::roundedLocalOnCommit};
+    const doors::EnemyClearance portals{level,dynamicDoors,e.sector,pose.position,connectionMode};
+    const auto result=motion.advance(pose,order,
+        [&](auto position,std::size_t sector)->std::optional<vortex::ActorRegion> {
+            const auto location=collision::locate(level,position,unsigned(sector));
+            if (!location) return {};
+            const auto& s=level.sectors[location->sector];
+            return vortex::ActorRegion{location->sector,location->polygon,{double(s.gx),double(s.gy)}};
+        },[jump](double arc) {
+            // MONS5 truncates its half-turn and does not use the walking gate.
+            const double half=jump ? std::floor(arc/2) : arc*.5;
+            return vortex::ActorTurn{arc>1e-6 ? std::max(4.,half) : 0.,jump || arc<180};
+        },portals,[&](auto position,std::size_t sector,unsigned& heading) {
+            auto record=e;
+            record.angle=std::uint16_t(heading);
+            position=collision::constrainEnemyObjets(level,unsigned(sector),record,position,objets);
+            heading=record.angle;
+            return position;
+        },[&](const auto& attempt) {
+            if (!connectionMode || *order.distance<=0) return;
+            auto record=e;
+            record.angle=std::uint16_t(attempt.heading);
+            doorRequestCandidates_.push_back({record,*order.distance});
         });
-}
-void System::move(std::size_t i, const game_lab::Level& level, collision::Point destination,
-                  const Camera& camera, const collision::World& walls, bool connectionMode,
-                  const std::vector<doors::Door>& dynamicDoors, const sprites::Scene* objets)
-{
-    auto& e=records_[i];
-    const collision::Point p{origins_[i].x+e.x,origins_[i].y+e.y};
-    const double dx=destination.x-p.x,dy=destination.y-p.y;
-    const double target=std::atan2(dy,dx)*360/pi;
-    double turn=std::remainder(target-e.angle,720);
-    if (std::abs(turn)>1e-6) {
-        const double amount=std::max(4.0,std::abs(turn)*.5);
-        e.angle=std::uint16_t((int(std::lround(e.angle+std::copysign(amount,turn)))+720)%720);
+    e.angle=std::uint16_t(pose.heading);
+    if (result.motion.committed) {
+        const auto& s=level.sectors[pose.sector];
+        e.sector=std::uint16_t(pose.sector);
+        e.polygon=std::uint16_t(pose.polygon);
+        origins_[i]={double(s.gx),double(s.gy)};
+        e.x=std::uint16_t(int(pose.position.x-s.gx));
+        e.y=std::uint16_t(int(pose.position.y-s.gy));
     }
-    if (std::abs(turn)<180) {
-        const double angle=e.angle*pi/360;
-        // Request an ordinary door only when the AI actually attempts this pursuit step.
-        if (connectionMode) doorRequestCandidates_.push_back({e,speed_});
-        placeEnemy(i,level,walls,p,{speed_*std::cos(angle),speed_*std::sin(angle)},
-                   true,true,connectionMode,dynamicDoors,objets);
-        // EXE 0xe696: MONS3 follows the original direction-dependent cycle.
-        // Keep MONS1's established forward-only animation unchanged.
-        const bool reverse=directionalCycle_ &&
-            std::abs(std::remainder(camera.angle*360/pi-e.angle,720))<180;
-        if (e.state!=0 || e.phase>=5) e.phase=0;
-        e.phase=vortex::stepLoop(e.phase,5,reverse);
-        if (!reverse && !e.phase) e.sprite^=0x2000;
-        frame(e,e.phase); e.state=0;
+    if (result.advanced) {
+        e.phase=std::uint16_t(pose.phase);
+        e.sprite=std::uint16_t(pose.mirrored ? 0x2000 : 0);
+        e.state=0;
+        if (!jump) frame(e,e.phase);
     }
 }
 std::optional<ShotHit> System::trace(const Camera& view, collision::Point origin,
                                     collision::Point direction, double range) const
 {
-    const double c=std::cos(view.angle),s=std::sin(view.angle);
-    std::optional<ShotHit> best;
-    for (std::size_t i = 0; i < scene_.objects.size(); ++i) {
-        const auto& object = scene_.objects[i];
-        if (object.image >= scene_.bank.images.size() || object.image >= masks_.size())
-            throw std::runtime_error("Invalid monster mask index");
-        const auto& image=scene_.bank.images[object.image];
-        const auto hit=vortex::sprites::intersectBillboard(object,image,origin,direction,{c,s},view.viewHeight(),range);
-        if (!hit) continue;
-        const auto [distance,u,v]=*hit;
-        const unsigned column=unsigned(u*8/image.texture.width),row=unsigned(v*8/image.texture.height);
-        if (masks_[object.image][row]&(1u<<column)) continue; // Native bit1 means MISS.
-        best=ShotHit{objectRecords_[i],distance}; range=distance;
-    }
-    return best;
+    const auto hit=vortex::sprites::nearestBillboard(scene_.objects,scene_.bank,origin,direction,
+        {std::cos(view.angle),std::sin(view.angle)},view.viewHeight(),range,
+        [&](const auto& object,const auto& image,const auto& sample) {
+            const auto [column,row]=sample.maskCell(image,8,8);
+            return !(masks_.at(object.image)[row]&(1u<<column)); // SPT bit 1 means MISS.
+        });
+    if (!hit) return {};
+    return ShotHit{objectRecords_[hit->instance],hit->hit.distance};
 }
 void System::hit(std::size_t index, unsigned weapon, double angle,
                  std::optional<vortex::effects::Vec3> impact)
@@ -317,22 +305,20 @@ void System::hit(std::size_t index, unsigned weapon, double angle,
     if (e.health==0xffff) return;
     sounds_.push_back(16);
     if (e.state==5) return;
-    e.angle=std::uint16_t((int(std::lround(std::remainder(angle,2*pi)*360/pi))+360+720)%720);
+    e.angle=std::uint16_t((vortex::quantizedHeading(angle,720)+360)%720);
     // MONS5 0xeaa9: (weapon descriptor +30 - 2)*10. The port retains the
     // impacting weapon; DOS rereads the selected weapon during hurt/death.
     if (bank_==5) recoil5_[index]=damage[weapon]>2 ? (damage[weapon]-2)*10 : 0;
     // Visual-only damage response, separate from the native DOS hit state.
     // The bullet provides a world-space point; synthetic callers fall back to
     // the enemy's approximate centre without changing gameplay semantics.
-    if (enhancedGore_) {
+    gore_.emissionBatch([&](auto& emitter) {
         const vortex::effects::Vec3 point=impact.value_or(vortex::effects::Vec3{
             origins_[index].x+e.x,origins_[index].y+e.y,
             baseElevation_+(e.elevation&255)+baseHeight_*.50});
-        gore_.emissionBatch([&](auto& emitter) {
-            gore::emitHit(emitter,point,angle,damage[weapon],e.health,
-                std::max<unsigned>(e.health,damage[weapon]),bank_,ticks_,index);
-        });
-    }
+        gore::emitHit(emitter,point,angle,damage[weapon],e.health,
+            std::max<unsigned>(e.health,damage[weapon]),bank_,ticks_,index);
+    });
     e.phase=0; e.health=std::uint16_t(std::max(0,int(e.health)-int(damage[weapon])));
     e.state=e.health?4:5; frame(e,5);
     if (e.behavior==2) e.behavior=3;
@@ -343,20 +329,16 @@ void System::constrainPlayer(const game_lab::Level& level, const Camera& before,
 {
     const auto location=collision::locate(level,{before.x,before.y});
     if (!location) return;
-    const auto skin=collision::Settings{}.skin;
-    const collision::Point proposed{after.x,after.y};
-    // EXE 0x11029..0x11173: same-sector enemy boxes, half-extent100.
-    // Keep dying bodies until the original removed sentinel, with numeric skin.
-    for (std::size_t i = 0; i < scene_.objects.size(); ++i) {
-        const auto& object = scene_.objects[i];
-        if (records_[objectRecords_[i]].sector!=location->sector) continue;
-        collision::Point next{after.x,after.y};
-        vortex::resolveBoxEntry({before.x,before.y},next,{object.x-100,object.y-100},
-            {object.x+100,object.y+100},vortex::BoxBoundary::closed,skin);
-        after.x=next.x; after.y=next.y;
-    }
-    if (after.x==proposed.x && after.y==proposed.y) return;
-    const auto corrected=collision::move(walls,{before.x,before.y},{after.x-before.x,after.y-before.y});
+    // EXE 0x11029..0x11173: same-sector boxes with half-extent 100.
+    // Dying bodies remain in the scene until the removed sentinel.
+    const collision::Settings settings;
+    const auto corrected=vortex::resolveActorBoxes(walls,{before.x,before.y},{after.x,after.y},
+        settings.slide(),scene_.objects.size(),vortex::BoxBoundary::closed,
+        [&](std::size_t i)->std::optional<vortex::BoxBounds> {
+            if (records_[objectRecords_[i]].sector!=location->sector) return {};
+            const auto& object=scene_.objects[i];
+            return vortex::BoxBounds{{object.x-100,object.y-100},{object.x+100,object.y+100}};
+        });
     after.x=corrected.x; after.y=corrected.y;
 }
 bool System::blocksInterface(const game_lab::Level& level, const Camera& camera,

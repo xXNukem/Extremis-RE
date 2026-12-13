@@ -1,7 +1,7 @@
 #include <vortex/core/math/tabulated_angle.h>
 #include <vector>
 #include "extremis/gameplay/enemies/motion_detector.h"
-#include "vortex/core/math/constants.h"
+#include <vortex/core/math/heading.h>
 #include "extremis/world/original_angle_tables.h"
 #include "extremis/resources/game_lab.h"
 #include <algorithm>
@@ -14,7 +14,7 @@ Reading scan(const game_lab::Level& level, const std::vector<game_lab::EnemyReco
     Reading result;
     if (!enabled || !std::isfinite(camera.angle) || !std::isfinite(camera.x) || !std::isfinite(camera.y)) return result;
     result.phase=phase&7;
-    const int heading=int(std::lround(std::remainder(camera.angle,2*vortex::math::pi)*360/vortex::math::pi));
+    const int heading=int(vortex::quantizedHeading(camera.angle,720));
     const unsigned rotation=unsigned((180-heading+1440)%720);
     const auto c=cosine[rotation],s=cosine[(rotation+540)%720];
     unsigned eligible=0;

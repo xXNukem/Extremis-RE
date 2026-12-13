@@ -23,7 +23,7 @@ unsigned frames(Phase phase)
     case Phase::CardCheck: case Phase::CardResult: return 60;
     case Phase::CardWithdraw: return 10; // y52..132, step 8.
     case Phase::MovieIn: return 26;
-    case Phase::Movie: return 73; // Five frames at 33 ticks / 160 Hz; handled below.
+    case Phase::Movie: return 0; // Timed by the pickup clip.
     case Phase::MovieOut: return 51;
     case Phase::Ready: return 0;
     }
@@ -59,7 +59,7 @@ void ItemSession::finishPhase(SurvivalSession& player, GameAudio& audio, DoorCon
     case Phase::HandOut: showContents(player); startPhase(Phase::PanelSlide); audio.interfaceMotor(); break;
     case Phase::PanelSlide: startPhase(Phase::PanelZoom); break;
     case Phase::PanelZoom:
-        startPhase(Phase::Shutters); s.transfer=100; planTicks_=0;
+        startPhase(Phase::Shutters); s.transfer=100; planClock_={};
         audio.interfaceShutters(); break;
     case Phase::Shutters:
         startPhase(s.screen==interaction::Screen::Plan?Phase::Ready:Phase::ContentExpand); break;
@@ -84,7 +84,7 @@ void ItemSession::finishPhase(SurvivalSession& player, GameAudio& audio, DoorCon
         if(s.contentTaken) { startPhase(Phase::MovieIn); audio.pickupTransfer(); }
         else { interface_.reset(); pendingCard_.reset(); }
         break;
-    case Phase::MovieIn: startPhase(Phase::Movie); s.movieSeconds=33.0/160; break;
+    case Phase::MovieIn: startPhase(Phase::Movie); s.movieSeconds=double(interaction::pickupClip.ticksPerFrame)/interaction::pickupClip.ticksPerSecond; break;
     case Phase::Movie: startPhase(Phase::MovieOut); break;
     case Phase::MovieOut: interface_.reset(); break;
     case Phase::Ready: break;
@@ -98,17 +98,15 @@ bool ItemSession::animate(double seconds, SurvivalSession& player, GameAudio& au
     if (!std::isfinite(seconds) || seconds<0) seconds=0;
     if (timedPlan) {
         // EXE 0x1a54b..0x1a564: strict >8 on the 160 Hz clock, decrement ONE.
-        planTicks_+=seconds*160;
-        const unsigned steps=unsigned(std::min(100.0,std::floor((planTicks_+1e-9)/9)));
-        planTicks_-=steps*9; s.transfer-=std::min(steps,s.transfer);
+        const unsigned steps=planClock_.takeBounded(seconds*160,100,9,1e-9);
+        if(steps) vortex::advanceToFrame(s.transfer,0,steps);
         if (!s.transfer && s.phase==Phase::Ready) {
             plans_[zone_]=true; closePanel(audio); return true;
         }
     }
     if (s.phase==Phase::Ready) return timedPlan;
     if (s.phase==Phase::Movie) {
-        s.movieSeconds+=seconds;
-        if(s.movieSeconds>=5*33.0/160) finishPhase(player,audio,security);
+        if(interaction::pickupClip.advance(s.movieSeconds,seconds)) finishPhase(player,audio,security);
         return true;
     }
     // Geometry loops have no recovered universal tick duration. A nominal VGA

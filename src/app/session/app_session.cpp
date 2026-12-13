@@ -1,3 +1,4 @@
+#include <vortex/input/sdl_input.h>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -5,6 +6,7 @@
 #include "app_session.h"
 
 #include <SDL3/SDL.h>
+#include <vortex/platform/sdl_presentation.h>
 
 #include "extremis/render/first_person/presentation/first_person_view.h"
 #include "vortex/render/first_person/decals/decal_material.h"
@@ -84,17 +86,16 @@ void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchO
         vortex::decals::warmupMasks(); goreMasksPrepared=true;
     }
     bool lastSurgeActive=false;
-    Uint64 previousTicks = SDL_GetTicks();
+    vortex::ActiveClock sessionTime(true,SDL_GetTicks());
 #ifdef EXTREMIS_DEBUG_MENU
     // VORTEX_DEBUG_FPS_V1: FPS of actually presented gameplay frames.
-    diagnostics::GameplayFps fps;
+    vortex::PresentRate fps{500000000ULL};
 #endif
     if (extremis::shot_trace::mode) {
-        int vsync=0;
-        const bool known=SDL_GetRenderVSync(renderer,&vsync);
-        const auto* display=SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+        const auto vsync=vortex::presentation::syncInterval(renderer);
+        const auto display=vortex::presentation::displayInfo(window,{},false);
         extremis::shot_trace::event("renderer", "name=%s vsync=%d known=%d refresh_hz=%.3f",
-                                    SDL_GetRendererName(renderer),vsync,known,display?display->refresh_rate:0.0);
+                                    SDL_GetRendererName(renderer),vsync.value_or(0),bool(vsync),display.refreshHz);
     }
     while (running) {
         if (extremis::shot_trace::mode) ++extremis::shot_trace::frame;
@@ -112,23 +113,22 @@ void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchO
                 break;
             }
             bool dismiss=false;
-            SDL_Event event;
-            while (SDL_PollEvent(&event)) {
-                if (event.type==SDL_EVENT_QUIT ||
-                    (event.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
-                     event.window.windowID==SDL_GetWindowID(window))) running=false;
-                if (event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat &&
-                    event.key.windowID==SDL_GetWindowID(window)) dismiss=true;
-            }
+            const auto id=SDL_GetWindowID(window);
+            const auto status=vortex::input::pollWindow(id,[&](const SDL_Event& event) {
+                if (event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.windowID==id)
+                    dismiss=true;
+                return true;
+            },true);
+            if (status==vortex::input::PumpStatus::quit) running=false;
             if (!running) break;
             if (dismiss) {
                 pendingDisclosure=nullptr;
                 gameAudio.confirmItemSelection();
-                SDL_ResetKeyboard();
+                vortex::input::resetKeyboard();
                 playerInput.invalidateContext();
                 items.clearInput();
                 doorControl.beginFrame(false);
-                previousTicks=SDL_GetTicks();
+                sessionTime.sample(SDL_GetTicks());
                 continue;
             }
             SDL_Delay(16);
@@ -149,14 +149,14 @@ void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchO
             events.checkpoint=std::exchange(checkpoint,nullptr);
             events.restartRequested=true;
         } else if (terminalMenu) {
-            openMenu(window,renderer,view,dataDirectory,settings,settingsPath,exitCode,previousTicks,playerInput,gameAudio,false,events);
+            openMenu(window,renderer,view,dataDirectory,settings,settingsPath,exitCode,sessionTime,playerInput,gameAudio,false,events);
             terminalMenu=false;
 #ifdef EXTREMIS_DEBUG_MENU
             profiler.reset();
             fps.resetInterval();
 #endif
         } else if (!shuttleTravel) {
-            events=pollEvents(window,renderer,view,options,dataDirectory,settings,settingsPath,exitCode,previousTicks,
+            events=pollEvents(window,renderer,view,options,dataDirectory,settings,settingsPath,exitCode,sessionTime,
                 playerInput,gameAudio,doorControl,deathPresentation ? &*deathPresentation : nullptr,
                 victory,show3D,events
 #ifdef EXTREMIS_DEBUG_MENU
@@ -174,9 +174,7 @@ void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchO
         }
 
         if (!view) buildView();
-        const Uint64 ticks = SDL_GetTicks();
-        const double elapsedSeconds = double(ticks - previousTicks) / 1000.0;
-        previousTicks = ticks;
+        const double elapsedSeconds = double(sessionTime.sample(SDL_GetTicks())) / 1000.0;
         if (deathPresentation && deathPresentation->active() && !restartRequested) {
             const auto death=advanceDeathPresentation(window,renderer,*view,*deathPresentation,
                 gameAudio,playerInput,doorControl,victory,elapsedSeconds,events.deathKey);
@@ -234,7 +232,7 @@ void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchO
             // DOS codes define the equipped gun; add earlier guns only for enabled multi-slots.
             if (running && restartRequested && events.checkpoint && settings.enableMultipleWeaponSlots)
                 survival.inventory().populatePreviousWeaponSlots();
-            previousTicks=SDL_GetTicks();
+            sessionTime.sample(SDL_GetTicks());
             continue; // Never simulate with elapsed time or input from the old world.
         }
         const bool itemTransition=wasItemModal!=items.modal();
@@ -279,20 +277,17 @@ void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchO
         const auto gameplayTicks=doorReady?doorControl.gameplayTicks():std::uint16_t(0);
         if (doorReady && activeEnemies && camera && data)
             activeEnemies->updateGenerators(data->level,*camera,gameplayTicks,generatorTicks);
-        if (activeEnemies && camera && data)
+        if (activeEnemies && camera && data) {
+            const player::MovementConstraint avoidEnemies=[&](const Camera& before, Camera& after) {
+                activeEnemies->constrainPlayer(data->level,before,after,doorControl.staticWorld());
+            };
             activeEnemies->update(data->level,*camera,doorControl.movementWorld(),survival.vitals(),
                 elapsedSeconds,simulationActive && survival.alive(),
                 [&](double seconds) {
-                    playerInput.move(*camera,seconds,activeEnemies->reacting(),
-                        [&](const Camera& before, Camera& after) {
-                            activeEnemies->constrainPlayer(data->level,before,after,doorControl.staticWorld());
-                        });
+                    playerInput.move(*camera,seconds,activeEnemies->reacting(),avoidEnemies);
                 },
-                [&]() {
-                    const auto before=*camera;
-                    playerInput.recoil(*camera);
-                    activeEnemies->constrainPlayer(data->level,before,*camera,doorControl.staticWorld());
-                },levelDoors,spriteScene ? &*spriteScene : nullptr);
+                [&]() {playerInput.recoil(*camera,avoidEnemies);},levelDoors,spriteScene ? &*spriteScene : nullptr);
+        }
         if (doorReady && activeEnemies && camera)
             doorControl.requestEnemyDoors(activeEnemies->doorRequestCandidates(),*camera);
         if(activeEnemies && activeEnemies->terminalDefeated()) {
@@ -300,8 +295,8 @@ void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchO
                 return playVictory(window,renderer,options.labPath,*view,
                     gameAudio,playerInput,doorControl,*activeEnemies);
             },[&]() { terminalMenu=true; });
-            previousTicks=SDL_GetTicks();
-            SDL_ResetKeyboard(); items.clearInput(); playerInput.invalidateContext();
+            sessionTime.sample(SDL_GetTicks());
+            vortex::input::resetKeyboard(); items.clearInput(); playerInput.invalidateContext();
             if(result!=StartupCreditsResult::Continue) {
                 if(result==StartupCreditsResult::Error) exitCode=1;
                 break;
@@ -344,7 +339,7 @@ void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchO
         if(simulationActive && survival.alive() && !items.busy() && data && camera &&
            communication::trigger(data->level,camera->sector.value_or(~0u))) {
             const auto result=playCommunication(window,renderer,options.labPath,
-                *view,gameAudio,playerInput,doorControl,previousTicks);
+                *view,gameAudio,playerInput,doorControl,sessionTime);
             if(result!=StartupCreditsResult::Continue) {
                 if(result==StartupCreditsResult::Error) exitCode=1;
                 break;
@@ -355,7 +350,7 @@ void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchO
            shuttle::trigger(data->level,camera->sector.value_or(~0u))) {
             const auto result=playShuttle(window,renderer,options.labPath,
                 gameAudio,playerInput,doorControl,shuttleTravel);
-            doorControl.resetLevel();previousTicks=SDL_GetTicks();
+            doorControl.resetLevel();sessionTime.sample(SDL_GetTicks());
             if(result!=StartupCreditsResult::Continue) {
                 if(result==StartupCreditsResult::Error) exitCode=1;
                 break;

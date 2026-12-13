@@ -2,7 +2,7 @@
 #include "../materials/wall_columns.h"
 #include "extremis/ui/ambient_effects.h"
 #include "extremis/ui/original_hud.h"
-#include "platform/sdl/video/frame_texture.h"
+#include <vortex/platform/sdl_presentation.h>
 #include "vortex/gpu/scene_materials.h"
 #include "vortex/gpu/scene_renderer.h"
 #include "vortex/gpu/sprites.h"
@@ -18,7 +18,7 @@ public:
     static bool validate(SDL_Renderer*);
     void clearPaint() { scene.clearPaint(); }
     bool world(const vortex::first_person::View&, const vortex::first_person::SceneStyle&, const WallMaterials&);
-    bool present(const std::vector<Uint32>& overlay,const hud::Renderer*,PaletteTint,int outW,int outH,bool native,const original_map::Renderer* map=nullptr,bool entry=false,unsigned fade=0,bool logical=false);
+    bool present(const vortex::OverlayFrame& frame,const hud::Renderer*,PaletteTint,int outW,int outH,const original_map::Renderer* map=nullptr,bool entry=false,unsigned fade=0,bool logical=false);
 private:
     bool init();
     SDL_Renderer* renderer;
@@ -26,9 +26,6 @@ private:
     vortex::gpu::SceneRenderer scene{device,SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM};
     vortex::gpu::SceneMaterials catalog_;
     vortex::gpu::OverlayPass compositor{device};
-    std::vector<int> margins;
-    std::vector<Uint32> panelEdges;
-    platform::sdl::FrameTexture output;
-    int width{},height{},fullHeight{},outputWidth{};
+    vortex::presentation::FrameTarget output;
 };
 }

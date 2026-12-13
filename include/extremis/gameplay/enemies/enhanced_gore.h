@@ -3,15 +3,26 @@
 #include "extremis/world/player_collision.h"
 #include "extremis/world/door.h"
 #include "vortex/effects/effect_system.h"
+#include <vortex/effects/surface_query.h>
 
 #include <cstddef>
 #include <optional>
 
 namespace enemies::gore {
 
+// Use static walls for impacts. A separate set of movement barriers can be
+// closed even after the visible leaves have retracted. The level, static
+// walls and optional doors are borrowed by the returned query object.
+inline auto world(const game_lab::Level& level,const collision::World& walls,
+                  const std::vector<doors::Door>* moving=nullptr) {
+    return vortex::effects::ParticleWorld{walls,0.,256.,
+        [&level](auto point){return collision::locate(level,point).has_value();},
+        moving,2,vortex::OpeningStateView{doors::dos::phases,level.connectionStates}};
+}
+
 // Adapter between Extremis geometry and Vortex's game-independent effect API.
-// The borrowed world includes currently closed/solid doors; portal faces are
-// deliberately not synthesized here. All effects remain purely cosmetic.
+// The borrowed world separates static walls from the current visible leaves.
+// All effects remain purely cosmetic.
 struct Environment {
     const game_lab::Level* level = nullptr;
     // Static geometry only: do not mistake closed-door collision proxies for fixed walls.
@@ -30,7 +41,7 @@ std::optional<vortex::effects::SurfacePose> resolveDoor(const void* context,
 std::optional<vortex::effects::Impact> trace(void* context,
     vortex::effects::Vec3 from, vortex::effects::Vec3 to);
 
-// A directed, asymmetric pair of material bursts. Vortex owns trajectories,
+// Three directed, asymmetric bursts. Vortex owns trajectories,
 // procedural decal variation, limits, and rendering; this is a game preset.
 void emit(vortex::effects::System& system, collision::Point origin,
     double elevation, double height, collision::Point player,

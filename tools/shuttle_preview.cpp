@@ -4,6 +4,7 @@
 #include "extremis/cinematics/original_shuttle_player.h"
 #include "extremis/resources/audio_data.h"
 #include <SDL3/SDL.h>
+#include <vortex/platform/sdl_presentation.h>
 #include <iostream>
 #include <string_view>
 int main(int argc,char** argv) {
@@ -26,10 +27,10 @@ int main(int argc,char** argv) {
             return p.scene()==original_shuttle::Scene::Done?0:1;
         }
         if(!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
-        SDL_Window* w=nullptr;SDL_Renderer* r=nullptr;
-        if(!SDL_CreateWindowAndRenderer("Extremis shuttle: level 22 to 23",960,720,0,&w,&r)) throw std::runtime_error(SDL_GetError());
-        auto result=showOriginalShuttle(w,r,argv[1],argc==3);
-        SDL_DestroyRenderer(r);SDL_DestroyWindow(w);SDL_Quit();
+        vortex::presentation::Display display;
+        if(!display.open({"Extremis shuttle: level 22 to 23",960,720})) throw std::runtime_error(SDL_GetError());
+        auto result=showOriginalShuttle(display.window(),display.renderer(),argv[1],argc==3);
+        display.close();SDL_Quit();
         return result==StartupCreditsResult::Error?1:0;
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';SDL_Quit();return 1;}
 }

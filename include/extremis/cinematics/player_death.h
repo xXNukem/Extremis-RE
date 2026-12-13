@@ -6,6 +6,7 @@
 #include "extremis/resources/spr_format.h"
 #include "extremis/gameplay/player/player_vitals.h"
 #include <string>
+#include <vortex/core/timeline.h>
 
 namespace player {
 struct DeathResources {
@@ -27,20 +28,18 @@ public:
     DeathCause cause() const;
     void advance(double seconds, bool keyPressed=false, bool keyHeld=false);
     Stage stage() const;
-    unsigned tintPercent() const { return cause_==DeathCause::Oxygen?75+step_:step_*4; }
+    unsigned tintPercent() const;
     bool active() const;
     bool takeSoundStart();
     bool takeSoundStop();
     const std::vector<std::uint32_t>& pixels() const;
 private:
     void compose();
-    void enter(Stage stage);
     DeathResources resources_;
     DeathCause cause_=DeathCause::None;
-    Stage stage_=Stage::Inactive;
-    unsigned step_=0, frame_=0, characters_=0;
-    double ticks_=0;
-    bool soundStart_=false, soundStop_=false, released_=false;
+    vortex::StageSequence<Stage> playback_{Stage::Inactive};
+    unsigned textLength_{};
+    bool soundStart_=false, soundStop_=false;
     std::vector<std::uint32_t> background_,pixels_;
 };
 }

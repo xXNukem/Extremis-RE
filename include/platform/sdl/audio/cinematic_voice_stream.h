@@ -3,7 +3,6 @@
 #include "extremis/audio/audio_mixer.h"
 
 #include <vortex/audio/sdl_player.h>
-#include <vortex/audio/channel_pair.h>
 #include <vector>
 
 namespace platform::sdl {
@@ -11,15 +10,14 @@ namespace platform::sdl {
 // Owns two independently cued voices mixed to one mono SDL stream.
 class CinematicVoiceStream {
 public:
-    CinematicVoiceStream();
-    ~CinematicVoiceStream();
+    CinematicVoiceStream() = default;
     CinematicVoiceStream(const CinematicVoiceStream&) = delete;
     CinematicVoiceStream& operator=(const CinematicVoiceStream&) = delete;
 
     // Index zero is the stop sentinel. The caller opens the stream once.
     void open(audio::Bank bank, const char* title, float gain);
-    void pause(bool paused);
-    bool voice0Active();
+    void pause(bool paused) { player_.pause(paused); }
+    bool voice0Active() { return player_.active(0); }
 
     // Cue carries voice (0 or 1), sound (an index into the bank) and volume.
     // A batch is applied under one lock.
@@ -27,11 +25,7 @@ public:
     void cues(const std::vector<Cue>& cues);
 
 private:
-    void setCue(unsigned voice, unsigned sound, unsigned volume);
-    static void feed(void* user, float* buffer, int frames);
-
-    vortex::audio::ChannelPair channels_;
-    vortex::audio::OutputStream stream_;
+    vortex::audio::ChannelPlayer<2> player_{audio::mixerConfig};
 };
 
 } // namespace platform::sdl

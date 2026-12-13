@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <vortex/core/timeline.h>
 #include <filesystem>
 #include <vector>
 #include "extremis/resources/anm_format.h"
@@ -26,10 +27,10 @@ private:
     void draw(int q);
     void colors();
     Resources resources_;
-    Phase phase_=Phase::Initial;
-    int start_=0,end_=0,drawnQ_=0,brightness_=0,fade_=0,hold_=0;
+    vortex::StageSequence<Phase,unsigned> playback_{Phase::Done};
+    int start_=0,end_=0,drawnQ_=0,brightness_=0;
     std::int16_t q_=0,speed_=4;
-    bool descending_=false,motor_=false;
+    bool descending_=false;
     std::vector<std::uint8_t> canvas_;
     std::vector<std::uint32_t> pixels_;
 };

@@ -1,3 +1,4 @@
+#include <vortex/core/graphics/indexed_palette.h>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -44,12 +45,7 @@ std::array<Rgb, 256> loadPalette(const std::filesystem::path& path)
 {
     const auto bytes = readExactFile(path, 768);
     const auto decoded = vga_palette::decode(bytes.data(), "Invalid 6-bit palette component in " + path.string());
-    std::array<Rgb, 256> palette{};
-    for (std::size_t i = 0; i < palette.size(); ++i) {
-        const auto& rgb = decoded[i];
-        palette[i] = {rgb[0], rgb[1], rgb[2]};
-    }
-    return palette;
+    return vortex::palette::textureColors(decoded);
 }
 Bank loadWallOverlays(const std::filesystem::path& dataDirectory, std::uint16_t palBank)
 {
@@ -60,14 +56,14 @@ Bank loadWallOverlays(const std::filesystem::path& dataDirectory, std::uint16_t 
         throw std::runtime_error("Unsupported ADALLE offset table");
     }
     Bank bank;
-    for (std::size_t i = 0; i < 20; ++i) {
+    bank.replaceIndexed(images.size(),palette,[&](std::size_t i) {
         const int w = i < 4 ? 38 : i < 12 ? 24 : i < 18 ? 15 : 37;
         const int h = i < 4 ? 31 : i < 18 ? 17 : 3;
         if (images[i].width != w || images[i].height != h) {
             throw std::runtime_error("Unsupported ADALLE image dimensions");
         }
-        bank.textures.push_back(vortex::expandIndexedTexture(images[i].indices.data(),w,h,1,w,w,h,palette));
-    }
+        return vortex::IndexedTextureSource{images[i].indices.data(),images[i].indices.size(),w,h};
+    });
     return bank;
 }
 
@@ -76,9 +72,10 @@ PlaneBank loadPlanes(const std::filesystem::path& dataDirectory, std::uint16_t s
 {
     const auto palette = loadPalette(dataDirectory / ("PAL" + std::to_string(palBank) + ".PAL"));
     const auto bytes = readExactFile(dataDirectory / ("SOL" + std::to_string(solBank) + ".DAS"), 32768);
-    PlaneBank bank{vortex::expandIndexedTexture(bytes.data(),128,128,1,256,128,128,palette),
-                   vortex::expandIndexedTexture(bytes.data()+128,128,128,1,256,128,128,palette)};
-    return bank;
+    const auto plane=[&](std::size_t offset) {
+        return vortex::IndexedTextureSource{bytes.data()+offset,bytes.size()-offset,128,128,1,256}.expand(palette);
+    };
+    return {plane(0),plane(128)};
 }
 
 Bank load(const std::filesystem::path& dataDirectory, std::uint16_t dalleBank,
@@ -91,12 +88,10 @@ Bank load(const std::filesystem::path& dataDirectory, std::uint16_t dalleBank,
     // DALLE5 contains 35 records; the other original banks contain 54.
     const auto bytes = readExactFile(dalPath, dalleBank == 5 ? 35 * imageBytes : bankBytes);
     Bank bank;
-    bank.textures.reserve(bytes.size() / imageBytes);
-    for (std::size_t start = 0; start < bytes.size(); start += imageBytes) {
+    bank.replaceIndexed(bytes.size()/imageBytes,palette,[&](std::size_t i) {
         // Original DAL stores complete top-to-bottom columns.
-        bank.textures.push_back(vortex::expandIndexedTexture(bytes.data()+start,width,height,
-            height,1,width,height,palette));
-    }
+        return vortex::IndexedTextureSource{bytes.data()+i*imageBytes,imageBytes,width,height,height,1};
+    });
     return bank;
 }
 } // namespace wall_textures

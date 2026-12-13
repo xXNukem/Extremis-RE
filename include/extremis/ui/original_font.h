@@ -1,7 +1,7 @@
 #pragma once
 
 #include <SDL3/SDL.h>
-#include <array>
+#include <vortex/platform/sdl_presentation.h>
 #include <filesystem>
 #include <string_view>
 
@@ -9,12 +9,17 @@
 // No original game assets are embedded or redistributed with the source port.
 // Reusable by introductory credits and future SDL menu screens.
 namespace original_font {
+enum class Ink { shaded, solid };
+bool loadCasque(vortex::presentation::GlyphTextures& glyphs,SDL_Renderer* renderer,
+                const std::filesystem::path& path,Ink ink);
+int casqueIndex(unsigned char c);
+
 // Draws the decoded accent above or below a glyph using the current ink color.
 bool drawAccent(SDL_Renderer* renderer, char mark, float middle, float y, float scale);
 class Font {
 public:
     explicit Font(SDL_Renderer* renderer, const std::filesystem::path& casqueSpr);
-    ~Font();
+    ~Font() = default;
     Font(const Font&) = delete;
     Font& operator=(const Font&) = delete;
 
@@ -26,7 +31,6 @@ public:
                       float y, float scale, SDL_Color tint, float opacity = 1.f) const;
 
 private:
-    struct Glyph { SDL_Texture* texture = nullptr; int width = 0; };
-    std::array<Glyph, 44> glyphs_{}; // CASQUE sprite indices 42..85.
+    vortex::presentation::GlyphTextures glyphs_;
 };
 }

@@ -2,9 +2,13 @@
 #include <array>
 #include <cstdint>
 
+namespace vortex::sprites { struct SpriteProgram; }
+
 // EXTREMIS.EXE SHA256 7b2883d5fccdd75d75e4832cf55a82a46358ffb25d7c037b2fa12551ba32f397.
 // Bank dispatch 0x7d00..0x7db4; projection reads these words at 0x11f83.
 namespace sprites::original {
+const vortex::sprites::SpriteProgram& animation(unsigned bank);
+
 inline constexpr std::array<unsigned,10> counts{22,21,29,30,14,31,27,23,27,19};
 inline constexpr std::array<std::array<std::uint16_t,31>,10> heights{{
     {{100,80,50,50,255,255,150,80,60,165,255,255,50,35,10,255,255,255,150,255,150,150}}, // 0x5d23

@@ -1,3 +1,7 @@
+#include <vortex/core/graphics/color.h>
+#include <vortex/core/math/random.h>
+#include <vortex/platform/sdl_presentation.h>
+#include <vortex/core/graphics/indexed_text.h>
 #include <cstddef>
 #include <cstdint>
 #include "port_menu_view.h"
@@ -16,6 +20,7 @@
 
 namespace app::menu_detail {
 namespace {
+using vortex::math::hash32;
 constexpr SDL_Color phosphor{183,255,90,255};
 constexpr SDL_Color pale{214,255,171,255};
 constexpr SDL_Color dim{93,125,77,255};
@@ -48,36 +53,28 @@ bool textAt(SDL_Renderer* r, const original_font::Font* font, std::string_view t
 {
     if (font) return font->draw(r,text,x,y,scale,tint,opacity);
     // SDL's debug font draws ASCII. Use the same UTF-8 decoder and accent strokes as CASQUE.
-    if (!ink(r,tint,Uint8(std::clamp(opacity,0.f,1.f)*255.f)) ||
-        !SDL_SetRenderScale(r,scale,scale)) return false;
-    x/=scale;
-    y/=scale;
-    std::string base;
-    base.reserve(text.size());
-    bool drawn=true;
-    for (std::size_t i=0;i<text.size() && drawn;) {
-        const auto glyph=localization::glyph(text,i);
-        i+=glyph.bytes;
-        if (glyph.mark)
-            drawn=original_font::drawAccent(r,glyph.mark,x+8.f*float(base.size())+4.f,y,1.f);
-        base.push_back(char(glyph.base));
-    }
-    drawn=drawn && SDL_RenderDebugText(r,x,y,base.c_str());
-    return SDL_SetRenderScale(r,1.f,1.f) && drawn;
+    if (!ink(r,tint,vortex::opacity(opacity))) return false;
+    return vortex::presentation::drawScaled(r,scale,scale,[&] {
+        x/=scale;
+        y/=scale;
+        std::string base;
+        base.reserve(text.size());
+        const bool drawn=localization::letters(text,8).visit(x,y,1,0,[&](const auto& glyph,float left,float top) {
+            base.push_back(char(glyph.base));
+            return !glyph.mark || original_font::drawAccent(r,glyph.mark,left+4.f,top,1.f);
+        });
+        return drawn && SDL_RenderDebugText(r,x,y,base.c_str());
+    });
 }
 
 float textWidth(const original_font::Font* font,std::string_view s,float scale)
 {
     if (font) return font->measure(s)*scale;
-    unsigned count=0;
-    for (std::size_t i=0;i<s.size();i+=localization::glyph(s,i).bytes) ++count;
-    return float(count)*8.f*scale;
+    return float(localization::letters(s,8).width())*scale;
 }
 
 bool drawCRT(SDL_Renderer* r,double seconds,std::uint32_t seed)
 {
-    if (!ink(r,dark) || !SDL_RenderClear(r)) return false;
-
     // Entire screen is a CRT surface: no frame, grid, or moving full-width band.
     for (int y=0;y<400;y+=4) {
         const float center=1.f-std::abs(float(y)-196.f)/235.f;
@@ -149,14 +146,11 @@ bool drawTitle(SDL_Renderer* r,const original_font::Font* font,double time,
         const int bandY=int(y)+int((h>>14)%32u);
         const int bandHeight=2+int((h>>24)%6u);
         const SDL_Rect clip{int(x)-18,bandY,int(span)+36,bandHeight};
-        if (!SDL_SetRenderClipRect(r,&clip)) return false;
         const float displacement=float(int((h>>4)%27u)-13);
-        const bool bandOK=
-            fill(r,{float(clip.x),float(clip.y),float(clip.w),float(clip.h)},dark,235) &&
-            textAt(r,font,title,x+displacement,y,scale,
-                   (h&1u)?phosphor:pale,.70f);
-        const bool restoreOK=SDL_SetRenderClipRect(r,nullptr);
-        if (!bandOK || !restoreOK) return false;
+        if (!vortex::presentation::drawClipped(r,clip,[&] {
+            return fill(r,{float(clip.x),float(clip.y),float(clip.w),float(clip.h)},dark,235) &&
+                   textAt(r,font,title,x+displacement,y,scale,(h&1u)?phosphor:pale,.70f);
+        })) return false;
     }
     // Stray memory shears stay local to the title rather than forming long
     // UI-decoration bars beneath it.
@@ -199,11 +193,10 @@ bool drawPageHeader(SDL_Renderer* r,const original_font::Font* font,
         const auto h=hash32(noise ^ (i+1u)*0x9e3779b9u);
         const int row=int(y)+3+int((h>>9)%14u);
         const SDL_Rect clip{int(x)-3,row,int(width)+12,3};
-        if (!SDL_SetRenderClipRect(r,&clip)) return false;
         const float dx=float(int((h>>20)&15u)-7)*.8f;
-        const bool drawn=textAt(r,font,heading,x+dx,y,scale,pale,.75f);
-        const bool restored=SDL_SetRenderClipRect(r,nullptr);
-        if (!drawn || !restored) return false;
+        if (!vortex::presentation::drawClipped(r,clip,[&] {
+            return textAt(r,font,heading,x+dx,y,scale,pale,.75f);
+        })) return false;
     }
     return true;
 }
@@ -331,26 +324,15 @@ bool drawOptions(SDL_Renderer* r,const original_font::Font* font,
         if (!textAt(r,font,status,x,366.f,1.f,pale,.88f)) return false;
     }
     if(state.page()==PortMenuPage::Graphics) {
-        auto remaining=localization::byId("options.graphics_notice",state.language());
-        float y=339.f;
-        while(!remaining.empty()) {
-            auto line=remaining;
-            while(textWidth(font,line,1.f)>width-16.f) {
-                const auto space=line.rfind(' ');
-                if(space==line.npos) break;
-                line=line.substr(0,space);
-            }
-            if(!textAt(r,font,line,320.f-textWidth(font,line,1.f)*.5f,y,1.f,pale,.88f)) return false;
-            remaining.remove_prefix(std::min(remaining.size(),line.size()+1));
-            y+=13.f;
-        }
+        return vortex::wrapCentered(localization::byId("options.graphics_notice",state.language()),
+            width-16.f,320.f,339.f,13.f,
+            [&](std::string_view s){ return textWidth(font,s,1.f); },
+            [&](std::string_view s,float x,float y){ return textAt(r,font,s,x,y,1.f,pale,.88f); });
     }
     return true;
 }
 
-} // namespace
-
-bool renderPortMenu(SDL_Renderer* r,const original_font::Font* font,
+bool recordPortMenu(SDL_Renderer* r,const original_font::Font* font,
             const PortMenuState& state,double seconds,double selectionAge,
             std::uint32_t effectSeed,std::uint32_t selectionSeed)
 {
@@ -364,16 +346,16 @@ bool renderPortMenu(SDL_Renderer* r,const original_font::Font* font,
     constexpr std::string_view credit="EXTREMIS RE SOURCE PORT";
     const float scale=.68f;
     const float x=626.f-textWidth(font,credit,scale);
-    if (!textAt(r,font,credit,x,382.f,scale,dim,.65f)) return false;
-    return SDL_RenderPresent(r);
+    return textAt(r,font,credit,x,382.f,scale,dim,.65f);
 }
-} // namespace app::menu_detail
+} // namespace
 
-namespace app::menu_detail {
-
-std::uint32_t hash32(std::uint32_t x)
+bool renderPortMenu(SDL_Renderer* r,const original_font::Font* font,
+            const PortMenuState& state,double seconds,double selectionAge,
+            std::uint32_t effectSeed,std::uint32_t selectionSeed)
 {
-    x^=x>>16;x*=0x7feb352du;x^=x>>15;x*=0x846ca68bu;return x^(x>>16);
+    return vortex::presentation::presentFrame(r,[&] {
+        return recordPortMenu(r,font,state,seconds,selectionAge,effectSeed,selectionSeed);
+    },dark);
 }
-
 } // namespace app::menu_detail

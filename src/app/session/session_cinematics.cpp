@@ -1,3 +1,5 @@
+#include <vortex/platform/sdl_presentation.h>
+#include <vortex/input/sdl_input.h>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -20,14 +22,13 @@
 namespace app {
 StartupCreditsResult AppSession::playCommunication(SDL_Window* window, SDL_Renderer* renderer,
     const char* labPath, FirstPersonRenderer& firstPerson, GameAudio& gameAudio,
-    PlayerInput& playerInput, DoorControl& doorControl, std::uint64_t& previousTicks)
+    PlayerInput& playerInput, DoorControl& doorControl, vortex::ActiveClock& sessionTime)
 {
     gameAudio.stopEffects();items.clearInput();playerInput.invalidateContext();
     doorControl.beginFrame(false);doorControl.rebuildWorld();
     const auto result=communication::show(window,std::filesystem::u8path(labPath).parent_path()/"DATA",
         [&](const std::vector<std::uint32_t>& pixels) {
-            return SDL_SetRenderDrawColor(renderer,0,0,0,255) && SDL_RenderClear(renderer) &&
-                   firstPerson.drawFrame(pixels) && SDL_RenderPresent(renderer);
+            return vortex::presentation::presentFrame(renderer,[&]{return firstPerson.drawFrame(pixels);});
         });
     auto returned=data->level;returned.playerStart=communication::returnPosition;
     const auto position=initialCamera(returned);
@@ -35,8 +36,8 @@ StartupCreditsResult AppSession::playCommunication(SDL_Window* window, SDL_Rende
     camera->sector=position.sector;
     survival.clearMessages();
     if(enemySystem) enemySystem->clearPlayerImpact();
-    SDL_ResetKeyboard();items.clearInput();playerInput.invalidateContext();
-    doorControl.resetLevel();previousTicks=SDL_GetTicks();
+    vortex::input::resetKeyboard();items.clearInput();playerInput.invalidateContext();
+    doorControl.resetLevel();sessionTime.sample(SDL_GetTicks());
     return result;
 }
 
@@ -63,7 +64,7 @@ StartupCreditsResult AppSession::playShuttle(SDL_Window* window, SDL_Renderer* r
         camera=initialCamera(returned);
     }
     if(enemySystem) enemySystem->clearPlayerImpact();
-    SDL_ResetKeyboard();items.clearInput();playerInput.invalidateContext();
+    vortex::input::resetKeyboard();items.clearInput();playerInput.invalidateContext();
     return result;
 }
 

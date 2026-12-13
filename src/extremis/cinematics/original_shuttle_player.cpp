@@ -16,33 +16,24 @@
 #include <utility>
 
 namespace {
-// One explicitly owned cinematic voice, using the existing DSS reader and mixer.
-class ShuttleAudio {
+// Native -1 stops the single voice; scene c uses bank entry c+1.
+class ShuttleAudio : private vortex::audio::ChannelPlayer<1> {
 public:
     ShuttleAudio(const std::filesystem::path& directory, float gain)
-        : mixer_(audio::mixerConfig) {
-        {
-            audio::Bank bank(1); // index zero is the stop sentinel, never played
-            for(unsigned i=0;i<10;++i)
-                bank.push_back({audio::loadSample(directory/original_shuttle::stage(static_cast<original_shuttle::Scene>(i)).sound),48,0,0});
-            mixer_.setSamples(audio::mixerSamples(std::move(bank)));
-        }
+        : ChannelPlayer(audio::mixerConfig) {
+        audio::Bank bank(1);
+        for(unsigned i=0;i<10;++i)
+            bank.push_back({audio::loadSample(directory/original_shuttle::stage(static_cast<original_shuttle::Scene>(i)).sound),48,0,0});
         std::string error;
-        if (!output_.open(audio::sampleRate, gain, [](void* context, float* buffer, int frames) {
-            static_cast<vortex::audio::Mixer*>(context)->render(buffer, frames);
-        }, &mixer_, error)) SDL_Log("Original shuttle audio: %s", error.c_str());
+        if (!open(audio::sampleRate,gain,audio::mixerSamples(std::move(bank)),error))
+            SDL_Log("Original shuttle audio: %s",error.c_str());
     }
     void cues(const std::vector<int>& cues) {
-        output_.control(cues,[&](int c) {
-            mixer_.replace(c>=0 ? std::optional<std::size_t>(unsigned(c)+1) : std::nullopt);
+        ChannelPlayer::cues(cues,[](int c) {
+            return vortex::audio::ChannelCue{0,c>=0 ? std::optional<std::size_t>(unsigned(c)+1) : std::nullopt};
         });
     }
-    void pause(bool paused) {
-        output_.pause(paused);
-    }
-private:
-    vortex::audio::Mixer mixer_;
-    vortex::audio::OutputStream output_;
+    using ChannelPlayer::pause;
 };
 }
 StartupCreditsResult showOriginalShuttle(SDL_Window* window,SDL_Renderer* renderer,
@@ -50,32 +41,29 @@ StartupCreditsResult showOriginalShuttle(SDL_Window* window,SDL_Renderer* render
     try {
         original_shuttle::Presentation ending(original_shuttle::loadResources(directory),inheritedAnmEscape);
         platform::sdl::RenderState restore(renderer);
-        if(!SDL_SetRenderLogicalPresentation(renderer,320,200,SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
-           !SDL_SetRenderScale(renderer,1,1)) throw std::runtime_error(SDL_GetError());
-        auto texture=vortex::presentation::createFrameTexture(renderer,320,200,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_STREAMING,SDL_SCALEMODE_NEAREST,std::nullopt);
-        if(!texture) throw std::runtime_error(SDL_GetError());
+        vortex::presentation::FrameTarget output;
+        if(!output.prepareLogical(renderer,320,200)) throw std::runtime_error(SDL_GetError());
         ShuttleAudio audio(directory,gain);
         SDL_Log("Original shuttle: nominal PIT, 70 Hz retrace and adapted 70 Hz CPU composition (see elevator-cinematics.md)");
         vortex::input::WindowClock clock(SDL_GetWindowID(window),(SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)!=0,SDL_GetTicksNS());
         audio.pause(!clock.active());
-        const auto id=SDL_GetWindowID(window);
-        while(ending.scene()!=original_shuttle::Scene::Done) {
-            SDL_Event event;bool escape=false;
-            while(SDL_PollEvent(&event)) {
-                if(event.type==SDL_EVENT_QUIT || (event.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID==id))
-                    return StartupCreditsResult::Quit;
-                if(event.type==SDL_EVENT_KEY_DOWN && event.key.key==SDLK_ESCAPE) escape=true;
-                clock.handle(event,SDL_GetTicksNS(),[&](bool focused){audio.pause(!focused);});
-            }
-            const auto now=SDL_GetTicksNS();
-            if(clock.active()) ending.advance(double(clock.sample(now))/1e9,escape);
-            audio.cues(ending.takeCues());
-            if(!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
-               !vortex::presentation::drawFrame(renderer,texture.get(),ending.pixels().data(),320*sizeof(std::uint32_t)) || !SDL_RenderPresent(renderer))
-                throw std::runtime_error(SDL_GetError());
-            SDL_Delay(1);
-        }
-        SDL_ResetKeyboard(); // Explicit host boundary; no pending keys leak to a future caller.
+        bool escape=false;
+        const auto status=clock.play({},
+            [&] {return ending.scene()==original_shuttle::Scene::Done;},
+            [&](const SDL_Event& event) {
+                if (event.type==SDL_EVENT_KEY_DOWN && event.key.key==SDLK_ESCAPE) escape=true;
+                return true;
+            },
+            [&](double elapsed) {ending.advance(elapsed,escape);},
+            [&] {
+                escape=false;
+                audio.cues(ending.takeCues());
+                return output.present(&ending.pixels());
+            },
+            [&](bool focused) {audio.pause(!focused);});
+        if (status==vortex::input::PumpStatus::quit) return StartupCreditsResult::Quit;
+        if (status==vortex::input::PumpStatus::failed) throw std::runtime_error(SDL_GetError());
+        vortex::input::resetKeyboard(); // Explicit host boundary; no pending keys leak to a future caller.
         return StartupCreditsResult::Continue;
     } catch(const std::exception& e) {
         SDL_Log("Original shuttle failed: %s",e.what());

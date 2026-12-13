@@ -1,5 +1,6 @@
 #pragma once
-#include <vortex/core/frame_sequence.h>
+#include <vortex/core/timeline.h>
+#include "extremis/world/pit_clock.h"
 #include <cstdint>
 #include <filesystem>
 #include <vector>
@@ -40,10 +41,10 @@ private:
     const anm_format::Animation& movie() const;
     Resources resources_;
     Screen screen_=Screen::LogoIn;
-    Phase phase_=Phase::Scale;
-    unsigned frame_=0,pass_=1,brightness_=0,retraces_=0;
-    std::uint16_t ticks_=0;
-    vortex::FixedFrameClock pit_,retracesClock_;
+    vortex::StageSequence<Phase,std::uint16_t> playback_{Phase::Scale};
+    unsigned pass_=1,brightness_=0;
+    vortex::PresentationClock clock_{extremis::pit::rate,70,vortex::CounterMode::wrap,65535,
+                                      vortex::PulseMode::carry,1};
     bool pendingKey_=false;
     std::array<std::uint32_t,256> palette_{};
     std::vector<std::uint8_t> canvas_=std::vector<std::uint8_t>(64000);

@@ -73,7 +73,7 @@ private:
     Action action_ = Action::None;
     unsigned blink_ = 0;
     vortex::FramePlayback animation_;
-    double planTicks_ = 0;
+    vortex::FixedFrameClock planClock_;
     bool resumeAnimation_ = false;
     std::optional<std::uint16_t> pendingCard_;
     void startPhase(interaction::Phase phase);
@@ -81,7 +81,7 @@ private:
     bool animate(double seconds, SurvivalSession& player, GameAudio& audio, DoorControl* security);
     void finishPhase(SurvivalSession& player, GameAudio& audio, DoorControl* security);
     void usePendingCard(SurvivalSession& player, GameAudio& audio, DoorControl* security);
-    vortex::input::ModalKeyboard keysDown_{true};
+    vortex::input::ModalKeyboard keysDown_{true,vortex::input::ModalKeyboard::Focus::external};
     void open(std::size_t index, SurvivalSession& player, bool ignoreLockerCodes);
     void showContents(const SurvivalSession& player);
     void navigate(Action action);

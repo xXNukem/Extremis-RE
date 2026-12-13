@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <vortex/core/frame_sequence.h>
 #include <filesystem>
 #include <vector>
 #include "extremis/resources/spr_format.h"
@@ -14,6 +15,7 @@
 namespace interaction {
 enum class Screen { Code, Supply, Weapon, Cards, Reader, Plan, Codes, Inventory, Elevator };
 inline constexpr unsigned keypadExit = 14;
+inline constexpr vortex::TimedFrames pickupClip{5,33,160};
 
 enum class Phase { Ready, Opening, HandIn, CodeResult, HandOut, PanelSlide, PanelZoom,
                    Shutters, ContentExpand, ContentMove, ContentReveal, Closing,

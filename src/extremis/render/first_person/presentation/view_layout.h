@@ -1,14 +1,10 @@
 #pragma once
+#include <vortex/core/graphics/display_layout.h>
 
 struct VideoRenderSettings;
 
 namespace extremis::render_detail {
-struct ViewLayout {
-    int width, height;
-    int projectionReferenceWidth;
-    int renderScale;
-    bool nativeMax;
-};
+using ViewLayout=vortex::CanvasView;
 
 ViewLayout viewLayout(int outputWidth, int outputHeight, bool withHud,
                       const VideoRenderSettings& video);

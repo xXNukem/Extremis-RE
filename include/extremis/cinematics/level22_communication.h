@@ -1,5 +1,6 @@
 #pragma once
-#include <vortex/core/frame_sequence.h>
+#include <vortex/core/timeline.h>
+#include "extremis/world/pit_clock.h"
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -39,17 +40,17 @@ public:
     bool yes() const;
     const std::vector<std::uint32_t>& pixels() const;
 private:
-    void enter(Phase);
+    void closePages();
     void beginPage(bool escape);
     void animate();
     void render();
     Resources resources_;
-    Phase phase_=Phase::PromptIn;
-    unsigned page_=0,characters_=0,brightness_=0,frame_=70,portrait_=0;
-    int scan_=11,scanDelta_=4;
+    vortex::StageSequence<Phase,unsigned> playback_{Phase::Done};
+    unsigned page_=0,characters_=0;
+    std::uint64_t portrait_{};
     bool yes_=true;
-    vortex::FixedFrameClock pulse_,pit_;
-    unsigned wait_=0,blink_=0;
+    vortex::PresentationClock clock_{extremis::pit::rate,70,vortex::CounterMode::clamp,65535,vortex::PulseMode::discard};
+    unsigned blink_=0;
     std::array<std::vector<std::uint8_t>,2> screens_;
     std::vector<std::uint32_t> pixels_=std::vector<std::uint32_t>(64000,255);
 };

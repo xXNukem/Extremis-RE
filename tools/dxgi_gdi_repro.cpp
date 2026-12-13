@@ -1,6 +1,7 @@
 // Manual visual test. Space switches after an actual D3D12 presentation.
 #include <SDL3/SDL.h>
 #include "vortex/gpu/presenter.h"
+#include <vortex/platform/sdl_presentation.h>
 #include <cstdio>
 #include <string_view>
 
@@ -12,8 +13,16 @@ int main(int argc,char** argv) {
     SDL_SetHintWithPriority(SDL_HINT_GPU_DRIVER,"direct3d12",SDL_HINT_OVERRIDE);
     SDL_SetHintWithPriority(SDL_HINT_FRAMEBUFFER_ACCELERATION,"0",SDL_HINT_OVERRIDE);
     if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
-    auto* window=SDL_CreateWindow("D3D12 blue - press Space for GDI green",640,360,0);
-    auto* renderer=window ? SDL_CreateRenderer(window,"gpu") : nullptr;
+    vortex::presentation::Display display;
+    if (!display.open({"D3D12 blue - press Space for GDI green",640,360},
+                      [](SDL_Window* w){return SDL_CreateRenderer(w,"gpu");})) {
+        std::fprintf(stderr,"Presentation failed: %s\n",SDL_GetError());
+        SDL_Quit();
+        return 1;
+    }
+    const auto handles=display.handles();
+    auto& window=handles.window;
+    auto& renderer=handles.renderer;
     auto* device=vortex::gpu::presenterDevice(renderer);
     bool ok=device && std::string_view(SDL_GetGPUDeviceDriver(device))=="direct3d12";
     bool software=false, presented=false, running=true;
@@ -29,6 +38,8 @@ int main(int argc,char** argv) {
             if (e.type==SDL_EVENT_QUIT || (e.type==SDL_EVENT_KEY_DOWN && e.key.key==SDLK_ESCAPE))
                 running=false;
             if (presented && !software && e.type==SDL_EVENT_KEY_DOWN && e.key.key==SDLK_SPACE) {
+                // This probe deliberately retires DXGI first in both runs.
+                // The independent variable is reuse of the previous HWND.
                 SDL_DestroyRenderer(renderer);
                 renderer=nullptr;
                 if (std::string_view(argv[1])=="fresh") {
@@ -49,8 +60,7 @@ int main(int argc,char** argv) {
         presented=ok;
     }
     if (!ok) std::fprintf(stderr,"Presentation failed: %s\n",SDL_GetError());
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroyWindow(window);
+    display.close();
     SDL_Quit();
     return ok?0:1;
 }

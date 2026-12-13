@@ -1,4 +1,4 @@
-add_library(doors STATIC door.cpp door_clock.cpp original_travel.cpp)
+add_library(doors STATIC door.cpp original_travel.cpp)
 target_link_libraries(doors PUBLIC Vortex::Core PUBLIC game_lab)
 target_compile_features(doors PUBLIC cxx_std_17)
 set_target_properties(doors PROPERTIES CXX_EXTENSIONS NO)

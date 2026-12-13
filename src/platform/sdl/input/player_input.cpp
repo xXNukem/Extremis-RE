@@ -1,26 +1,10 @@
 #include "platform/sdl/input/player_input.h"
 
 #include <SDL3/SDL.h>
-#ifdef __APPLE__
-#include <CoreGraphics/CoreGraphics.h>
-#endif
 #include <cmath>
-#include <utility>
-
-#ifdef __APPLE__
-namespace {
-bool macFunctionKeyHeld()
-{
-    // Apple's Fn/Globe is an OS modifier, not an SDL3 scancode.
-    return (CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState)
-            & kCGEventFlagMaskSecondaryFn) != 0;
-}
-} // namespace
-#endif
 
 PlayerInput::PlayerInput(SDL_Window* window, DoorControl& doors)
-    : window_(window),
-      devices_(window, {SDL_SCANCODE_W, SDL_SCANCODE_S, SDL_SCANCODE_D, SDL_SCANCODE_A,
+    : devices_(window, {SDL_SCANCODE_W, SDL_SCANCODE_S, SDL_SCANCODE_D, SDL_SCANCODE_A,
           SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_RSHIFT,
           SDL_SCANCODE_LALT, SDL_SCANCODE_RALT, SDL_SCANCODE_LCTRL}, SDL_BUTTON_LEFT),
       doors_(doors) {}
@@ -28,23 +12,15 @@ PlayerInput::PlayerInput(SDL_Window* window, DoorControl& doors)
 bool PlayerInput::handleEvent(const SDL_Event& event, bool gameplay)
 {
     if (classicControls_) {
-        if ((event.type == SDL_EVENT_WINDOW_FOCUS_GAINED || event.type == SDL_EVENT_WINDOW_FOCUS_LOST) &&
-            event.window.windowID == devices_.windowId())
+        using vortex::input::ModalEvent;
+        if ((event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_KEY_UP) && event.key.repeat) return false;
+        const auto transition=classicKeys_.handle(event,devices_.windowId(),gameplay);
+        if (transition==ModalEvent::focusLost || transition==ModalEvent::focusGained)
             invalidateContext();
-        if ((event.type != SDL_EVENT_KEY_DOWN && event.type != SDL_EVENT_KEY_UP) ||
-            event.key.windowID != devices_.windowId() || event.key.repeat ||
-            event.key.scancode <= SDL_SCANCODE_UNKNOWN || event.key.scancode >= SDL_SCANCODE_COUNT)
-            return false;
-
-        const bool wasFiring = classicFireHeld();
-        if (event.type == SDL_EVENT_KEY_UP || (gameplay && classicReady_))
-            classicKeys_.update(event.key.scancode,event.type == SDL_EVENT_KEY_DOWN,false);
-        if (!classicFireHeld()) classicFireSuppressed_ = false;
-        if (!wasFiring && classicFireHeld()) {
-            classicFirePressed_ = true;
-            return true;
-        }
-        return false;
+        if (transition!=ModalEvent::press && transition!=ModalEvent::release) return false;
+        // macOS can reserve Ctrl+Up for Mission Control.
+        return classicFire_.update(classicKeys_[SDL_SCANCODE_RETURN] ||
+            (classicKeys_[SDL_SCANCODE_LCTRL] && classicKeys_[SDL_SCANCODE_UP]));
     }
 
     devices_.handleEvent(event, gameplay);
@@ -60,22 +36,14 @@ bool PlayerInput::handleEvent(const SDL_Event& event, bool gameplay)
 void PlayerInput::setClassicControls(bool classic)
 {
     if (classicControls_ == classic) return;
-    if (classic && SDL_GetWindowRelativeMouseMode(window_)) releaseRelativeMouse();
+    if (classic) releaseRelativeMouse();
     classicControls_ = classic;
     invalidateContext();
 }
 
-bool PlayerInput::classicFireHeld() const
-{
-    // macOS can reserve Ctrl+Up for Mission Control.
-    return classicKeys_[SDL_SCANCODE_RETURN] ||
-        (classicKeys_[SDL_SCANCODE_LCTRL] && classicKeys_[SDL_SCANCODE_UP]);
-}
-
 void PlayerInput::suppressClassicFire()
 {
-    classicFireSuppressed_ = true;
-    classicFirePressed_ = false;
+    classicFire_.suppress();
 }
 
 bool PlayerInput::update(Camera* camera, bool view3D, double seconds, bool deferMovement)
@@ -85,11 +53,11 @@ bool PlayerInput::update(Camera* camera, bool view3D, double seconds, bool defer
     running_ = false;
 
     if (classicControls_) {
-        if (!camera || !view3D || SDL_GetKeyboardFocus() != window_) {
+        if (!camera || !view3D || !devices_.focused()) {
             invalidateContext();
             return true;
         }
-        classicReady_ = true;
+        classicKeys_.focus(true);
         input_ = {
             classicKeys_[SDL_SCANCODE_DOWN] ? -1.0 : double(classicKeys_[SDL_SCANCODE_UP]),
             0,
@@ -102,20 +70,16 @@ bool PlayerInput::update(Camera* camera, bool view3D, double seconds, bool defer
     }
 
     using CaptureStatus = vortex::input::SDLInput::CaptureStatus;
-    const auto capture = devices_.updateCapture(camera && view3D);
-    if (capture != CaptureStatus::Ready) return capture != CaptureStatus::Failed;
-
-    float mouseX = 0;
-    devices_.takeRelativeMouse(&mouseX, nullptr);
-    devices_.sampleKeyboard();
+    const auto sample = devices_.updateSampled(camera && view3D);
+    if (sample.status != CaptureStatus::Ready) return sample.status != CaptureStatus::Failed;
     input_ = {
         double(devices_.keyDown(SDL_SCANCODE_W)) - double(devices_.keyDown(SDL_SCANCODE_S)),
         double(devices_.keyDown(SDL_SCANCODE_D)) - double(devices_.keyDown(SDL_SCANCODE_A)),
         double(devices_.keyDown(SDL_SCANCODE_LEFT)) - double(devices_.keyDown(SDL_SCANCODE_RIGHT)),
-        mouseX,
+        sample.dx,
         devices_.keyDown(SDL_SCANCODE_LSHIFT) || devices_.keyDown(SDL_SCANCODE_RSHIFT),
 #ifdef __APPLE__
-        macFunctionKeyHeld()};
+        vortex::input::secondaryFunctionHeld()};
 #else
         devices_.keyDown(SDL_SCANCODE_LCTRL)};
 #endif
@@ -135,9 +99,9 @@ void PlayerInput::move(Camera& camera, double seconds, bool blocked, const playe
     movementDistance_+=std::hypot(camera.x-beforeX,camera.y-beforeY);
 }
 
-void PlayerInput::recoil(Camera& camera)
+void PlayerInput::recoil(Camera& camera, const player::MovementConstraint& constrain)
 {
-    player::recoil(camera,doors_.staticWorld(),settings_.collision,objectConstraint_);
+    player::recoil(camera,doors_.staticWorld(),settings_.collision,objectConstraint_,constrain);
     running_=false;
 }
 
@@ -147,25 +111,19 @@ bool PlayerInput::running() const { return running_; }
 
 player::FireTrigger PlayerInput::takeFireTrigger()
 {
-    if (classicControls_) {
-        const bool pressed = std::exchange(classicFirePressed_, false);
-        return {classicReady_ && !classicFireSuppressed_ && classicFireHeld(), classicReady_ && pressed};
-    }
-    const auto button = devices_.takeButton();
-    return {button.held, button.pressed};
+    return classicControls_ ? classicFire_.take(classicKeys_.focused()) : devices_.takeButton();
 }
 
 void PlayerInput::invalidateContext()
 {
     devices_.invalidateContext();
-    classicKeys_.clear();
-    classicReady_ = classicFirePressed_ = classicFireSuppressed_ = false;
+    classicKeys_.focus(false);
+    classicFire_.reset();
 }
 
 void PlayerInput::rebindWindow(SDL_Window* window)
 {
     devices_.rebindWindow(window);
-    window_=window;
     invalidateContext();
 }
 
@@ -191,5 +149,5 @@ unsigned PlayerInput::footsteps() const
 
 bool PlayerInput::fireReady() const
 {
-    return classicControls_ ? classicReady_ : devices_.ready();
+    return classicControls_ ? classicKeys_.focused() : devices_.ready();
 }

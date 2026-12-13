@@ -2,6 +2,7 @@
 #include <fstream>
 #include <string>
 #include <SDL3/SDL.h>
+#include <vortex/platform/sdl_presentation.h>
 #include <SDL3/SDL_main.h>
 
 #include "session/app_session.h"
@@ -73,22 +74,15 @@ int main(int argc, char* argv[])
     auto settings=loadUserSettings(settingsPath,options->labPath ? labDirectory/"EXTREMIS.CFG"
                                                                  : std::filesystem::path{});
     localization::bind(&settings.language);
-    SDL_Window* window = SDL_CreateWindow(session.windowTitle().c_str(), 960, 600,
-                                           SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_FULLSCREEN);
-    if (!window) {
-        SDL_Log("Window creation failed: %s", SDL_GetError());
+    vortex::presentation::Display display;
+    if (!display.open({session.windowTitle().c_str(),960,600,
+                       SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_FULLSCREEN},
+                      [&](SDL_Window* window){return createPortRenderer(window,settings);})) {
+        SDL_Log("Display creation failed: %s", SDL_GetError());
         SDL_Quit();
         return 1;
     }
-
-    SDL_Renderer* renderer=createPortRenderer(window,settings);
-    if (!renderer) {
-        SDL_Log("Renderer creation failed: %s", SDL_GetError());
-        SDL_DestroyWindow(window);
-        SDL_Quit();
-        return 1;
-    }
-
+    auto [window,renderer]=display.handles();
     const auto savedMode=settings.render.mode;
     initializePortVideo(window,renderer,settings);
     if (savedMode.nativeMax!=settings.render.mode.nativeMax ||
@@ -103,8 +97,7 @@ int main(int argc, char* argv[])
     if (credits==StartupCreditsResult::Continue || credits==StartupCreditsResult::SkipAll)
         session.run(window,renderer,*options,dataDirectory,settings,settingsPath,exitCode,checkpoint);
 
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroyWindow(window);
+    display.close();
     SDL_Quit();
     return exitCode;
 }

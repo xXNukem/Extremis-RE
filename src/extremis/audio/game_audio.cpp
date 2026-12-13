@@ -16,16 +16,13 @@ GameAudio::~GameAudio() = default;
 
 void GameAudio::load(const std::filesystem::path& directory)
 {
-    doorRequested_ = destructionAlarmRequested_ = false;
     reportedCompletions_ = 0;
-    enabled_ = false;
     death_.reset();
     std::string error;
     if (!player_->open(directory / "BANK.DSS",error)) {
         std::cerr << "Audio unavailable: " << error << ". Continuing without sound.\n";
         return;
     }
-    enabled_ = true;
     setMasterGain(masterGain_);
     std::cout << "Audio: " << player_->effectCount() << " original effects; 5000 Hz mono, "
                  "4 voices. Door movement: BANK[27]; footsteps: BANK[7].\n";
@@ -34,9 +31,7 @@ void GameAudio::load(const std::filesystem::path& directory)
 void GameAudio::destructionAlarm(bool requested)
 {
     // Repeated DOS requests sustain one native BANK[14] loop, not four copies.
-    if(!requested) { if(destructionAlarmRequested_) player_->stop(14); }
-    else if(!player_->playing(14)) player_->play(14);
-    destructionAlarmRequested_=requested;
+    player_->trigger(14,vortex::audio::Trigger::sustain,requested);
 }
 
 void GameAudio::bombExplosion()
@@ -71,8 +66,8 @@ float GameAudio::outputGain() const { return effectsMuted_ ? 0.f : masterGain_; 
 void GameAudio::stopEffects()
 {
     // 0x13090 stops all four native voices at entry and before GAMEOVER.
-    for(std::size_t i=0;i<player_->effectCount();++i) player_->stop(i);
-    death_.reset(); doorRequested_=destructionAlarmRequested_=false;
+    player_->stopAll();
+    death_.reset();
 }
 
 void GameAudio::endDeath()
@@ -110,11 +105,8 @@ void GameAudio::update(const game_lab::Level& level, const std::vector<doors::Do
 
 void GameAudio::updateFootsteps(unsigned footsteps)
 {
-    if (footsteps != 0 && !player_->playing(7)) {
-        // Do not queue a burst after a long frame or overlap an existing step.
-        // Keep the original bank volume (16/64) and play the complete one-shot.
-        player_->play(7);
-    }
+    // At most one request per update, even after crossing several thresholds.
+    if (footsteps) player_->trigger(7,vortex::audio::Trigger::ifIdle);
 }
 
 void GameAudio::updateDoors(const game_lab::Level& level, const std::vector<doors::Door>& doors,
@@ -129,22 +121,16 @@ void GameAudio::updateDoors(const game_lab::Level& level, const std::vector<door
                     return (wall.type&0xf000)==0x1000 && wall.extra==door.stateIndex;
                 })) return false;
         }
-        const auto phase=doors::dos::phase(level.connectionStates[door.stateIndex]);
-        return phase>0 && phase<60;
+        const auto state=level.connectionStates[door.stateIndex];
+        return doors::dos::phase(state)>0 && doors::dos::leafVisible(state);
     });
     // One full effect per movement episode. Keep the latch until movement ends,
     // even when the shorter audio has already finished; never force a repeat or
     // truncate its tail when the door reaches an endpoint.
-    if (moving && !doorRequested_) {
-        doorRequested_ = player_->play(27);
-        if (doorRequested_) {
-            const auto stats = player_->statistics(27);
-            if (stats) std::cout << "Door audio ID=27 request=" << stats->requests
-                                 << " decodedFrames=" << stats->decodedFrames << " repeat=off\n";
-        }
-    }
-    if (!moving) doorRequested_ = false;
+    const bool started=player_->trigger(27,vortex::audio::Trigger::oncePerActivation,moving);
     const auto stats = player_->statistics(27);
+    if (started && stats) std::cout << "Door audio ID=27 request=" << stats->requests
+                                    << " decodedFrames=" << stats->decodedFrames << " repeat=off\n";
     if (stats && stats->completed != reportedCompletions_) {
         reportedCompletions_ = stats->completed;
         std::cout << "Door audio ID=27 totals: started=" << stats->started
@@ -170,7 +156,7 @@ void GameAudio::fireWeapon(unsigned weapon)
 void GameAudio::emptyWeapon()
 {
     // Original queued IDs are deduplicated; do not stack empty clicks every frame.
-    if (!player_->playing(0)) player_->play(0);
+    player_->trigger(0,vortex::audio::Trigger::ifIdle);
 }
 
 void GameAudio::enemyEffect(unsigned bankId)
@@ -181,5 +167,5 @@ void GameAudio::enemyEffect(unsigned bankId)
 
 bool GameAudio::enabled() const
 {
-    return enabled_;
+    return player_->effectCount()!=0;
 }

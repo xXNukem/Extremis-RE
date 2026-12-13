@@ -1,3 +1,4 @@
+#include <vortex/core/graphics/indexed_palette.h>
 #include <vortex/core/graphics/frame_operations.h>
 #include <vortex/core/graphics/indexed_blit.h>
 #include <string_view>
@@ -9,7 +10,7 @@
 #include <vector>
 #include "extremis/ui/original_map.h"
 #include "vortex/core/graphics/color.h"
-#include "vortex/core/math/constants.h"
+#include "vortex/core/math/heading.h"
 #include "extremis/ui/interface_font.h"
 #include <algorithm>
 #include <cmath>
@@ -57,19 +58,15 @@ std::optional<Placement> placement(int width, int height, const Camera& camera)
     if (width<1 || width>320 || height<1 || height>200 ||
         !std::isfinite(camera.x) || !std::isfinite(camera.y) || !std::isfinite(camera.angle) ||
         camera.x<0 || camera.y<0 || camera.x>65535 || camera.y>65535) return {};
-    int angle=int(std::lround(std::remainder(camera.angle,2*vortex::math::pi)*360/vortex::math::pi));
-    angle=(angle+720+45)%720;
+    const auto angle=vortex::quantizedHeading(camera.angle,720);
     const int x=((320-width)/2)&~1, y=((200-height)/2)&~1;
     return Placement{x,y,x+4*int(std::floor(camera.x/200))+1,
-        y+height-4*int(std::floor(camera.y/200))-4,unsigned(angle/90)};
+        y+height-4*int(std::floor(camera.y/200))-4,vortex::headingSector(angle,720,8)};
 }
 Renderer::Renderer(Resources resources):resources_(std::move(resources))
 {
     validate(resources_);
-    for (unsigned i=0;i<256;++i) {
-        const auto c=resources_.palette[i];
-        colors_[i]=vortex::packOpaqueRgb(c.r, c.g, c.b);
-    }
+    colors_=vortex::palette::pack(resources_.palette);
     for (unsigned sum=0;sum<=3*63;++sum) backdrop_.push_back(backdropColor(sum));
 }
 void Renderer::image(std::vector<std::uint32_t>& pixels, const spr_format::Image& s, int x, int y) const

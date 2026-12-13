@@ -27,7 +27,12 @@ void forEachStaticRayWall(const game_lab::Level& level, Visitor visit)
 
 } // namespace
 
-// Prepare camera-relative geometry each frame. Doors and the camera can move.
+void loadRayWorld(vortex::first_person::RayWorld& world,const game_lab::Level& level,vortex::first_person::RayIndex mode)
+{
+    world.replace([&](auto emit){forEachStaticRayWall(level,emit);},mode);
+}
+
+// One-shot camera and diagnostic queries do not need a resident index.
 vortex::PreparedRayScene prepareRayScene(const game_lab::Level& level, const Camera& camera,
                                  const std::vector<doors::Door>* doors)
 {
@@ -35,18 +40,10 @@ vortex::PreparedRayScene prepareRayScene(const game_lab::Level& level, const Cam
     // Preserve the original sector/wall traversal order for exact tie-breaking.
     std::size_t count = 0;
     for (const auto& sector : level.sectors) count += sector.walls.size();
-    scene.walls.reserve(count);
     const Point origin{camera.x,camera.y};
-    forEachStaticRayWall(level,[&](Point a, Point b, std::uint16_t material) {
-        scene.walls.push_back(vortex::prepareRaySurface(a,b,origin,material,1.0));
-    });
-    if (doors) {
-        scene.dynamicSurfaces.reserve(doors->size() * 2);
-        vortex::prepareOpeningSurfaces(scene,origin,*doors,[&](const auto& door) {
-            return door.stateIndex<level.connectionStates.size() ?
-                doors::visibleFraction(level.connectionStates[door.stateIndex]) : 0.;
-        });
-    }
+    vortex::prepareStaticSurfaces(scene,origin,[&](auto emit){forEachStaticRayWall(level,emit);},count);
+    if (doors) vortex::prepareOpeningSurfaces(scene,origin,*doors,
+        vortex::OpeningStateView{doors::dos::phases,level.connectionStates});
     return scene;
 }
 

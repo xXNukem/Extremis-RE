@@ -15,6 +15,11 @@ constexpr std::array<unsigned, 32> indicatorMasks{
     3,7,15,31,63,127,63,31,15,7,3,1,0,127,0,127
 };
 
+void validate(const wall_textures::Bank& materials,const wall_textures::Bank& images)
+{
+    if (materials.textures.size() < 14 || images.textures.size() != 20)
+        throw std::runtime_error("Wall animation requires DALLE1 and ADALLE");
+}
 } // namespace
 
 bool isAnimated(std::size_t material)
@@ -43,18 +48,16 @@ std::array<Overlay, 10> overlays(std::uint16_t tick)
 void compose(wall_textures::Bank& materials, const wall_textures::Bank& images,
              std::uint16_t tick)
 {
-    if (materials.textures.size() < 14 || images.textures.size() != 20) {
-        throw std::runtime_error("Wall animation requires DALLE1 and ADALLE");
-    }
-    const auto sequence=overlays(tick);
-    std::array<vortex::TexturePatch,10> patches;
-    for (std::size_t i=0;i<sequence.size();++i) {
-        const auto& overlay=sequence[i];
-        patches[i]={overlay.material,&images.textures[overlay.image],overlay.x,overlay.y};
-    }
-    if (!materials.applyPatches(patches.data(),patches.size()))
+    validate(materials,images);
+    if (!vortex::composeTextures(materials,images,overlays(tick)))
         throw std::runtime_error("Wall animation patch exceeds material");
+}
 
+void Clock::update(double elapsedSeconds,wall_textures::Bank& materials,const wall_textures::Bank& images)
+{
+    validate(materials,images);
+    if (!clock_.update(elapsedSeconds,materials,images,overlays))
+        throw std::runtime_error("Wall animation patch exceeds material");
 }
 
 bool Clock::advance(double elapsedSeconds)

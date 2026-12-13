@@ -1,4 +1,5 @@
-#include <vortex/core/graphics/indexed_blit.h>
+#include <vortex/core/graphics/channel_fade.h>
+#include <vortex/core/graphics/frame_tween.h>
 #include <vortex/core/graphics/indexed_material.h>
 #include <array>
 #include <cstdint>
@@ -16,12 +17,18 @@ Resources loadResources(const std::filesystem::path& directory) {
     if(sprites.size()!=1) throw std::runtime_error("A_LEVEL.SPR must contain one image");
     return {std::move(background),std::move(sprites[0])};
 }
-Rectangle rectangle(int q) { return {81+19*q/200,146-140*q/200,69+28*q/200,74+31*q/200}; }
+Rectangle rectangle(int q) {
+    const auto r=vortex::FrameTween{q,200}.rectangle({81,146,69,74},{100,6,97,105});
+    return {r.x,r.y,r.width,r.height};
+}
 Presentation::Presentation(Resources resources,int delta):resources_(std::move(resources)) {
     const auto& s=resources_.sprite;
     if(resources_.background.frames.size()!=1 || resources_.background.frames[0].size()!=64000 ||
        s.width!=97 || s.height!=105 || s.indices.size()!=97*105 || s.anchorX || s.anchorY)
         throw std::runtime_error("Invalid A_LEVEL resources");
+    playback_.start({{Phase::Initial},{Phase::FadeIn,51},
+                     {Phase::Move,1,vortex::StageGate::confirm},
+                     {Phase::Hold,30},{Phase::FadeOut,51}},Phase::Done);
     descending_=delta<0;
     start_=descending_?(delta==-1?260:460):0;
     end_=descending_?0:(delta==1?260:460);
@@ -36,41 +43,29 @@ void Presentation::draw(int q) {
 }
 void Presentation::colors() {
     vortex::IndexedMaterial{canvas_.data(),320,200,resources_.background.palette.data()}.writeChannels(
-        pixels_.data(),320,[&](unsigned,unsigned value) {
-            const auto dac=(value*63+127)/255;
-            return (dac*brightness_/100*255+31)/63;
-        });
+        pixels_.data(),320,vortex::ChannelTransfer::brightness(brightness_,vortex::ChannelEncoding::nearestSixBits));
 }
 void Presentation::step() {
-    switch(phase_) {
-    case Phase::Initial: phase_=Phase::FadeIn; break; // Initial draw's retrace.
-    case Phase::FadeIn:
-        brightness_=fade_;fade_+=2;
-        if(fade_>100) { phase_=Phase::Move;motor_=true; }
-        break;
-    case Phase::Move: {
+    if (!playback_.playing()) return;
+    bool arrived=false;
+    const auto stage=phase();
+    if(stage==Phase::FadeIn) brightness_=2*int(playback_.frame());
+    if(stage==Phase::FadeOut) brightness_=100-2*int(playback_.frame());
+    if(stage==Phase::Move) {
         draw(q_);
-        const int step=std::uint16_t(speed_)>>2;
+        // The recovered acceleration law and the two arrival tests are asymmetric.
+        const int distance=std::uint16_t(speed_)>>2;
         if(descending_) {
             speed_=std::int16_t(q_<start_/2+8?std::max(1,int(speed_)-1):int(speed_)+1);
-            q_=std::int16_t(q_-step);
-            if(q_<=end_) phase_=Phase::Hold;
+            q_=std::int16_t(q_-distance);
+            arrived=q_<=end_;
         } else {
             speed_=std::int16_t(speed_+(q_>end_/2-10?-1:1));
-            q_=std::int16_t(q_+step);
-            if(q_>end_) phase_=Phase::Hold;
+            q_=std::int16_t(q_+distance);
+            arrived=q_>end_;
         }
-        break;
     }
-    case Phase::Hold:
-        if(++hold_==30) {motor_=false;phase_=Phase::FadeOut;fade_=100;}
-        break;
-    case Phase::FadeOut:
-        brightness_=fade_;fade_-=2;
-        if(fade_<0) phase_=Phase::Done;
-        break;
-    case Phase::Done:return;
-    }
+    playback_.advance(1,true,arrived);
     colors();
 }
 }
@@ -78,7 +73,7 @@ void Presentation::step() {
 namespace original_elevator {
 Phase Presentation::phase() const
 {
-    return phase_;
+    return playback_.stage();
 }
 
 int Presentation::q() const
@@ -93,7 +88,7 @@ int Presentation::brightness() const
 
 bool Presentation::motor() const
 {
-    return motor_;
+    return phase()==Phase::Move || phase()==Phase::Hold;
 }
 
 const std::vector<std::uint8_t>& Presentation::indices() const

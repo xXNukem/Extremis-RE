@@ -14,16 +14,16 @@
 namespace doors {
 void dos::updateTable(std::vector<std::uint16_t>& states, std::uint16_t counter)
 {
-    vortex::ByteOpeningCycle{90,opening}.advance(states,increment(counter));
+    phases.cycle().advance(states,increment(counter));
 }
 
 std::uint16_t dos::update(std::uint16_t state, std::uint8_t delta)
 {
-    return vortex::ByteOpeningCycle{90,opening}.advance(state,delta);
+    return phases.cycle().advance(state,delta);
 }
 
 double visibleFraction(std::uint16_t state) {
-    return dos::leafVisible(state) ? double(60-dos::phase(state))/60 : 0;
+    return dos::phases.coverage(state).visibleFraction;
 }
 
 namespace {
@@ -78,8 +78,7 @@ std::vector<bool> connectedSectors(const game_lab::Level& level, std::size_t sta
 
 std::optional<Face> visibleFace(const game_lab::Level& level, const Door& door, const Face& closedFace)
 {
-    if (door.stateIndex >= level.connectionStates.size()) return std::nullopt;
-    const auto span=visibleFraction(level.connectionStates[door.stateIndex]);
+    const auto span=vortex::OpeningStateView{dos::phases,level.connectionStates}(door);
     if (!span) return {};
     const auto line=vortex::retractedSegment({closedFace.a,closedFace.b},span);
     return Face{line.a,line.b,closedFace.material,span};

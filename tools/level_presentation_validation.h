@@ -3,6 +3,7 @@
 #pragma once
 #include "extremis/render/first_person/presentation/first_person_view.h"
 #include <SDL3/SDL.h>
+#include <vortex/platform/sdl_presentation.h>
 #include <cstdio>
 
 inline bool verifyLevelPresentation(SDL_Renderer* renderer,const game_lab::Level& level,
@@ -27,13 +28,14 @@ inline bool verifyLevelPresentation(SDL_Renderer* renderer,const game_lab::Level
             nullptr,&enemies.goreDecals(),&enemies.goreVisuals());
     };
     auto compare=[&](const char* name,auto drawCpu,auto drawGpu) {
-        auto capture=[&](auto draw) -> SDL_Surface* {
+        auto capture=[&](auto draw) -> vortex::presentation::FrameSurface {
             if(!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) || !draw()) return nullptr;
-            return SDL_RenderReadPixels(renderer,nullptr);
+            return vortex::presentation::readFrame(renderer,SDL_PIXELFORMAT_UNKNOWN);
         };
-        auto* a=capture(drawCpu);auto* b=capture(drawGpu);
+        auto a=capture(drawCpu);
+        auto b=capture(drawGpu);
         size_t differences=0;
-        bool ok=a && b && a->w==b->w && a->h==b->h && a->format==b->format;
+        bool ok=a && b && a->w==b->w && a->h==b->h && a->format==b->format && SDL_BYTESPERPIXEL(a->format)==4;
         if(ok) for(int y=0;y<a->h;++y) for(int x=0;x<a->w;++x) {
             auto* p=static_cast<const Uint8*>(a->pixels)+y*a->pitch+x*4;
             auto* q=static_cast<const Uint8*>(b->pixels)+y*b->pitch+x*4;
@@ -44,8 +46,6 @@ inline bool verifyLevelPresentation(SDL_Renderer* renderer,const game_lab::Level
                 ++differences;
             }
         }
-        if(a) SDL_DestroySurface(a);
-        if(b) SDL_DestroySurface(b);
         std::printf("PRESENTATION %s differences=%zu\n",name,differences);
         return ok && (differences==0 || SDL_SetError("Presentation mismatch: %s (%zu)",name,differences));
     };

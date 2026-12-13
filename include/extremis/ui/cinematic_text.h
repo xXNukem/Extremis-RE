@@ -1,94 +1,98 @@
 #pragma once
-#include <array>
-#include <vortex/core/graphics/indexed_blit.h>
-#include <cstddef>
-#include <cstdint>
 #include "extremis/resources/spr_format.h"
 #include "extremis/ui/utf8_glyph.h"
-#include <algorithm>
+
+#include <array>
 #include <string_view>
 #include <vector>
+
 namespace localization {
+
+// DOS font order shared by the cockpit, communication and boarding screens.
+inline int movieGlyph(unsigned char c) {
+    if(c>='0' && c<='9') return c-'0';
+    if(c>='A' && c<='Z') return c-'A'+10;
+    if(c>='a' && c<='z') return c-'a'+36;
+    constexpr std::string_view punctuation=":-?!',.\x85\x82\x8a\x88\x93\x96\x97";
+    const auto p=punctuation.find(char(c));
+    return p==std::string_view::npos ? -1 : int(p)+62;
+}
+
+inline vortex::GlyphImage bitmap(const spr_format::Image& s,bool inverted=false) {
+    return {s.indices.data(),s.width,s.height,0,0,0,inverted};
+}
+
+struct NativeText {
+    int spacing=1,missing=4,fixedAdvance=0;
+    bool carriageReturn=false,skipLF=false,anchored=false;
+};
+
+template<class Map>
+auto nativeRun(const std::vector<spr_format::Image>& font,std::string_view text,Map map,NativeText rule={}) {
+    return vortex::GlyphRun{text,[&font,map,rule](std::string_view source,std::size_t offset) {
+        const auto c=static_cast<unsigned char>(source[offset]);
+        if (rule.carriageReturn && c=='\r') return vortex::BitmapGlyph{{0,1,vortex::GlyphKind::line}};
+        if (rule.skipLF && c=='\n') return vortex::BitmapGlyph{{0,1,vortex::GlyphKind::skip}};
+        if (c==' ') return vortex::BitmapGlyph{{4,1,vortex::GlyphKind::gap}};
+        const int id=map(c);
+        if (id<0 || std::size_t(id)>=font.size()) return vortex::BitmapGlyph{{rule.missing}};
+        const auto& s=font[id];
+        auto image=bitmap(s);
+        if (rule.anchored) {image.x=-s.anchorX;image.y=-s.anchorY;}
+        return vortex::BitmapGlyph{{rule.fixedAdvance ? rule.fixedAdvance : s.width+rule.spacing},image};
+    }};
+}
+
+template<class Map>
+auto movieRun(const std::vector<spr_format::Image>& font,std::string_view text,Map map,
+              bool controls,bool slashes=false) {
+    return vortex::GlyphRun{text,[&font,map,controls,slashes](std::string_view source,std::size_t offset) {
+        const auto g=glyph(source,offset);
+        if (controls && (g.base=='\r' || g.base=='\n' || (slashes && g.base=='/')))
+            return vortex::BitmapGlyph{{0,g.bytes,vortex::GlyphKind::line}};
+        if (controls && g.base==' ') return vortex::BitmapGlyph{{4,g.bytes,vortex::GlyphKind::gap}};
+        vortex::BitmapGlyph token{{4,g.bytes}};
+        const int index=map(g.base);
+        if (index>=0 && std::size_t(index)<font.size()) {
+            const auto& s=font[index];
+            token.advance=s.width+1;
+            token.image=bitmap(s,g.mark=='i');
+            token.marks=accents(g.mark,s.width,s.height);
+        }
+        // The localized ligature is two neighboring images on one reveal tick.
+        if (g.mark=='l') {
+            const int e=map(g.base=='O'?'E':'e');
+            if (e>=0 && std::size_t(e)<font.size()) {
+                if (token.image.data) {
+                    token.joined=bitmap(font[e]);
+                    token.joined.x=token.image.width;
+                }
+                token.advance+=font[e].width;
+            }
+        }
+        return token;
+    }};
+}
+
 template<class Map>
 int measureIndexed(const std::vector<spr_format::Image>& font,std::string_view text,Map map) {
-    int width=0;
-    for(std::size_t i=0;i<text.size();) {
-        const auto g=glyph(text,i);i+=g.bytes;
-        const int n=map(g.base);
-        width+=n>=0 && std::size_t(n)<font.size()?font[n].width+1:4;
-        if(g.mark=='l') {const int e=map(g.base=='O'?'E':'e');if(e>=0 && std::size_t(e)<font.size()) width+=font[e].width;}
-    }
-    return width;
+    return movieRun(font,text,map,false).width();
 }
-// The source movie still owns all clocks. This draws only a localized glyph layer.
+
+// Original movie timing drives the localized reveal. Accents may extend past
+// the line vertically. Only the horizontal text interval clips the ink.
 template<class Map>
 bool drawIndexed(std::vector<std::uint8_t>& canvas,const std::vector<spr_format::Image>& font,
                  std::string_view text,unsigned sourceProgress,unsigned sourceLength,
                  int left,int top,int right,int bottom,int lineHeight,Map map,bool slashes=false,std::uint8_t overrideInk=0)
 {
-    if(canvas.size()!=64000 || !sourceLength) return false;
-    struct Placed { Glyph glyph; int x,y,index; };
-    std::vector<Placed> placed;
-    int x=left,y=top;
-    for(std::size_t i=0;i<text.size();) {
-        if(text[i]=='/' && slashes) {++i;x=left;y+=lineHeight;continue;}
-        if(text[i]=='\r' || text[i]=='\n') {++i;x=left;y+=lineHeight;continue;}
-        if(text[i]==' ') {++i;if(x>left) x+=4;continue;}
-        // Measure the following word before placing it, so the reveal never reflows.
-        std::size_t end=i;int wordWidth=0;
-        while(end<text.size() && text[end]!=' ' && text[end]!='\r' && text[end]!='\n' && !(slashes && text[end]=='/')) {
-            const auto g=glyph(text,end);end+=g.bytes;
-            const int index=map(g.base);
-            wordWidth+=index>=0 && std::size_t(index)<font.size()?font[index].width+1:4;
-            if(g.mark=='l') {const int e=map(g.base=='O'?'E':'e');if(e>=0 && std::size_t(e)<font.size()) wordWidth+=font[e].width;}
-        }
-        if(wordWidth>right-left) return false;
-        if(x>left && x+wordWidth>right) {x=left;y+=lineHeight;}
-        while(i<end) {
-            const auto g=glyph(text,i);i+=g.bytes;
-            const int index=map(g.base);
-            const int width=index>=0 && std::size_t(index)<font.size()?font[index].width:3;
-            placed.push_back({g,x,y,index});x+=width+1;
-            if(g.mark=='l') {const int e=map(g.base=='O'?'E':'e');if(e>=0 && std::size_t(e)<font.size()) x+=font[e].width;}
-        }
-    }
-    if(y+lineHeight>bottom) return false;
-    const std::size_t visible=std::min<std::size_t>(placed.size(),
-        (placed.size()*std::min(sourceProgress,sourceLength)+sourceLength-1)/sourceLength);
+    if (canvas.size()!=64000 || !sourceLength) return false;
+    const int first=std::clamp(left,0,320),past=std::clamp(right,first,320);
+    vortex::TextCanvas<std::uint8_t> target{canvas.data()+first,past-first,200,320};
     std::array<std::uint8_t,256> tint;
-    tint.fill(overrideInk);
-    const auto drawGlyph=[&](const spr_format::Image& image,int x,int y,bool flip) {
-        const int first=std::max(0,left),past=std::min(320,right);
-        if(first>=past) return;
-        vortex::blitIndexed(image.indices.data(),image.width,image.height,image.width,{0,0,image.width,image.height},
-            canvas.data()+first,past-first,200,320,{x-first,y,image.width,image.height},0,
-            {flip,flip,overrideInk?tint.data():nullptr});
-    };
-    for(std::size_t i=0;i<visible;++i) {
-        const auto& p=placed[i];if(p.index<0 || std::size_t(p.index)>=font.size()) continue;
-        const auto& sprite=font[p.index];
-        std::uint8_t ink=0;for(auto v:sprite.indices) if(v) {ink=v;break;}
-        drawGlyph(sprite,p.x,p.y,p.glyph.mark=='i');
-        if(overrideInk) ink=overrideInk;
-        const int middle=p.x+sprite.width/2;
-        auto dot=[&](int xx,int yy){if(xx>=left && xx<right && yy>=0 && yy<200)canvas[yy*320+xx]=ink;};
-        switch(p.glyph.mark) {
-        case 'a':dot(middle+1,p.y-1);break;
-        case 'g':dot(middle-1,p.y-1);break;
-        case 'u':dot(middle-1,p.y-1);dot(middle+1,p.y-1);break;
-        case 'e':case 't':dot(middle-1,p.y-1);dot(middle+1,p.y-2);break;
-        case 'c':dot(middle,p.y+sprite.height);dot(middle-1,p.y+sprite.height+1);break;
-        case 'l': {
-            const int e=map(p.glyph.base=='O'?'E':'e');
-            if(e>=0 && std::size_t(e)<font.size()) {
-                const auto& second=font[e];
-                drawGlyph(second,p.x+sprite.width,p.y,false);
-            }
-            break;
-        }
-        case 'i':break;
-        }
-    }
-    return true;
+    if (overrideInk) {tint.fill(overrideInk);target.translation=tint.data();}
+    return target.draw(movieRun(font,text,map,true,slashes),
+        {left-first,top,lineHeight,right-first,bottom,vortex::TextWrap::words},
+        {sourceProgress,sourceLength}).fits;
 }
 }

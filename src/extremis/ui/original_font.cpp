@@ -1,3 +1,4 @@
+#include <vortex/core/graphics/color.h>
 #include <array>
 #include <vortex/core/graphics/indexed_material.h>
 #include <string_view>
@@ -14,23 +15,47 @@
 #include <string>
 
 namespace original_font {
-namespace {
-int spriteIndex(unsigned char c)
+int casqueIndex(unsigned char c)
 {
-    // Original DOS glyph order; lowercase is displayed as original uppercase.
-    if (c >= 'a' && c <= 'z') c = static_cast<unsigned char>(c - 'a' + 'A');
-    if (c >= 'A' && c <= 'Z') return 42 + c - 'A';
-    if (c >= '0' && c <= '9') return 68 + c - '0';
-    switch (c) {
-    case '?': return 78;
-    case '!': return 79;
-    case '\'': return 80;
-    case '.': return 81;
-    case ',': return 82;
-    case ':': return 83;
-    case '-': return 84;
-    default: return -1;
+    if (c>='a' && c<='z') c=static_cast<unsigned char>(c-'a'+'A');
+    if (c>='A' && c<='Z') return c-'A';
+    if (c>='0' && c<='9') return 26+c-'0';
+    constexpr std::string_view punctuation="?!'.,:-";
+    const auto pos=punctuation.find(char(c));
+    if (c==255) return 43;
+    return pos==std::string_view::npos ? -1 : int(pos)+36;
+}
+
+bool loadCasque(vortex::presentation::GlyphTextures& glyphs,SDL_Renderer* renderer,
+                const std::filesystem::path& path,Ink ink)
+{
+    const auto sprites=spr_format::load(path);
+    if (sprites.size()!=86) return SDL_SetError("Invalid CASQUE.SPR font bank");
+    std::array<std::uint32_t,256> palette;
+    palette.fill(0xffffffffu);
+    palette[0]=ink==Ink::solid ? 0u : 0xffffff00u;
+    if (ink==Ink::shaded) palette[104]=0xffffffa5u;
+    std::array<vortex::IndexedMaterial,44> images;
+    for (std::size_t i=0;i<images.size();++i) {
+        const auto& s=sprites[42+i];
+        if (s.height!=10 || s.width<1 || s.width>32 || s.indices.size()!=std::size_t(s.width)*s.height)
+            return SDL_SetError("Invalid original font glyph");
+        images[i]={s.indices.data(),s.width,s.height,palette.data()};
     }
+    return glyphs.load(renderer,images.data(),images.size());
+}
+
+namespace {
+struct LabelGlyph : vortex::GlyphMetrics { int index; char mark; };
+auto labelRun(const vortex::presentation::GlyphTextures& glyphs,std::string_view text)
+{
+    return vortex::GlyphRun{text,[&](std::string_view input,std::size_t offset) {
+        const auto g=localization::glyph(input,offset);
+        if (g.base=='\r' || g.base=='\n') return LabelGlyph{{0,g.bytes,vortex::GlyphKind::line},-1,0};
+        const auto id=casqueIndex(g.base);
+        if (id<0) return LabelGlyph{{9,g.bytes,vortex::GlyphKind::gap},-1,0};
+        return LabelGlyph{{glyphs.width(id)+1,g.bytes},id,g.mark};
+    }};
 }
 } // namespace
 
@@ -51,97 +76,26 @@ bool drawAccent(SDL_Renderer* renderer, char mark, float middle, float y, float 
 Font::Font(SDL_Renderer* renderer, const std::filesystem::path& casqueSpr)
 {
     if (!renderer) throw std::invalid_argument("Original font requires an SDL renderer");
-    const auto sprites = spr_format::load(casqueSpr);
-    if (sprites.size() != 86) throw std::runtime_error("Invalid CASQUE.SPR font bank");
-    try {
-        for (std::size_t i = 0; i < glyphs_.size(); ++i) {
-            const auto& sprite = sprites[42+i];
-            if (sprite.height != 10 || sprite.width < 1 || sprite.width > 32 ||
-                sprite.indices.size() != std::size_t(sprite.width)*sprite.height)
-                throw std::runtime_error("Invalid original font glyph");
-
-            SDL_Surface* surface = SDL_CreateSurface(sprite.width,sprite.height,SDL_PIXELFORMAT_RGBA32);
-            if (!surface) throw std::runtime_error(std::string("Font surface: ")+SDL_GetError());
-            const auto* format = SDL_GetPixelFormatDetails(surface->format);
-            if (!format) {
-                SDL_DestroySurface(surface);
-                throw std::runtime_error("Cannot map font pixel format");
-            }
-            std::array<std::uint32_t,256> palette;
-            palette.fill(SDL_MapRGBA(format,nullptr,255,255,255,255));
-            palette[0]=SDL_MapRGBA(format,nullptr,255,255,255,0);
-            palette[104]=SDL_MapRGBA(format,nullptr,255,255,255,165);
-            vortex::IndexedMaterial{sprite.indices.data(),sprite.width,sprite.height,palette.data()}
-                .write(static_cast<std::uint32_t*>(surface->pixels),surface->pitch/sizeof(std::uint32_t));
-            glyphs_[i].texture=SDL_CreateTextureFromSurface(renderer,surface);
-            glyphs_[i].width=sprite.width;
-            SDL_DestroySurface(surface);
-            if (!glyphs_[i].texture ||
-                !SDL_SetTextureBlendMode(glyphs_[i].texture,SDL_BLENDMODE_BLEND) ||
-                !SDL_SetTextureScaleMode(glyphs_[i].texture,SDL_SCALEMODE_NEAREST))
-                throw std::runtime_error(std::string("Font texture: ")+SDL_GetError());
-        }
-    } catch (...) {
-        for (auto& glyph:glyphs_) {
-            if (glyph.texture) SDL_DestroyTexture(glyph.texture);
-            glyph.texture=nullptr;
-        }
-        throw;
-    }
-}
-
-Font::~Font()
-{
-    for (auto& glyph:glyphs_)
-        if (glyph.texture) SDL_DestroyTexture(glyph.texture);
+    if (!loadCasque(glyphs_,renderer,casqueSpr,Ink::shaded))
+        throw std::runtime_error(std::string("Font texture: ")+SDL_GetError());
 }
 
 float Font::measure(std::string_view text) const
 {
-    float width=0.f, longest=0.f;
-    for (std::size_t i=0;i<text.size();) {
-        const auto decoded=localization::glyph(text,i); i+=decoded.bytes;
-        const unsigned char c=decoded.base;
-        if (c=='\r' || c=='\n') {
-            longest=std::max(longest,width);
-            width=0.f;
-        } else if (c==' ') {
-            width+=9.f;
-        } else {
-            const int index=spriteIndex(c);
-            width+=index<0 ? 9.f : float(glyphs_[std::size_t(index-42)].width+1);
-        }
-    }
-    return std::max(longest,width);
+    return float(labelRun(glyphs_,text).width());
 }
 
 bool Font::draw(SDL_Renderer* renderer, std::string_view text, float x, float y,
                 float scale, SDL_Color tint, float opacity) const
 {
-    if (scale<=0.f || !renderer) return false;
-    const float originX=x;
-    const Uint8 alpha=Uint8(std::clamp(opacity,0.f,1.f)*255.f);
-    for (std::size_t i=0;i<text.size();) {
-        const auto decoded=localization::glyph(text,i); i+=decoded.bytes;
-        const unsigned char c=decoded.base;
-        if (c=='\r' || c=='\n') { x=originX; y+=11.f*scale; continue; }
-        if (c==' ') { x+=9.f*scale; continue; }
-        const int index=spriteIndex(c);
-        if (index<0) { x+=9.f*scale; continue; }
-        const auto& glyph=glyphs_[std::size_t(index-42)];
-        if (!SDL_SetTextureColorMod(glyph.texture,tint.r,tint.g,tint.b) ||
-            !SDL_SetTextureAlphaMod(glyph.texture,alpha)) return false;
-        const SDL_FRect destination{x,y,glyph.width*scale,10.f*scale};
-        if (decoded.mark=='i') {
-            if (!SDL_RenderTextureRotated(renderer,glyph.texture,nullptr,&destination,180.0,nullptr,SDL_FLIP_NONE)) return false;
-        } else if (!SDL_RenderTexture(renderer,glyph.texture,nullptr,&destination)) return false;
-        if (decoded.mark && decoded.mark!='i') {
-            if (!SDL_SetRenderDrawColor(renderer,tint.r,tint.g,tint.b,alpha)) return false;
-            if (!drawAccent(renderer,decoded.mark,x+glyph.width*scale*.5f,y,scale)) return false;
-        }
-        x+=(glyph.width+1)*scale;
-    }
-    return true;
+    if (!renderer) return false;
+    tint.a=vortex::opacity(opacity);
+    return labelRun(glyphs_,text).visit(x,y,scale,11,[&](const LabelGlyph& g,float left,float top) {
+        if (!glyphs_.draw(renderer,g.index,left,top,scale,tint,g.mark=='i')) return false;
+        if (!g.mark || g.mark=='i') return true;
+        return SDL_SetRenderDrawColor(renderer,tint.r,tint.g,tint.b,tint.a) &&
+               drawAccent(renderer,g.mark,left+glyphs_.width(g.index)*scale*.5f,top,scale);
+    });
 }
 
 bool Font::drawCentered(SDL_Renderer* renderer, std::string_view text, float centerX,

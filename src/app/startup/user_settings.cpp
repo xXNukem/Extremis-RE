@@ -1,3 +1,4 @@
+#include <vortex/platform/sdl_presentation.h>
 #include <system_error>
 #include <filesystem>
 #include "app/startup/user_settings.h"
@@ -122,12 +123,8 @@ bool saveUserSettings(const std::filesystem::path& path, const UserSettings& set
 
 bool applyPreferredVSync(SDL_Renderer* renderer, const UserSettings& settings)
 {
-    if (SDL_SetRenderVSync(renderer, settings.vsync ? 1 : SDL_RENDERER_VSYNC_DISABLED))
-        return true;
-    // Some renderers already run unsynced and don't support setting it explicitly.
-    int interval = 0;
-    if (!settings.vsync && SDL_GetRenderVSync(renderer, &interval) &&
-        interval == SDL_RENDERER_VSYNC_DISABLED) return true;
+    const int interval=settings.vsync ? 1 : SDL_RENDERER_VSYNC_DISABLED;
+    if (vortex::presentation::changeSync(renderer,interval).accepted()) return true;
     SDL_Log("VIDEO: could not apply the VSync preference: %s", SDL_GetError());
     return false;
 }

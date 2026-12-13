@@ -975,6 +975,26 @@ void originalMons5(const std::filesystem::path& lab)
     const auto original=game_lab::loadLevel(lab,2).level;
     check(original.monsBank==5 && original.enemies.size()==18,"Native level 3 MONS5 placements differ");
     const auto walls=collision::staticWorld(original);
+    // This same-polygon goal has clear walls but crosses OBJET 0x5007 at
+    // (1700,900). Keep it as a contact test, separate from free approaches.
+    {
+        auto level=original; level.enemies={original.enemies[13]};
+        enemies::System system; system.load(level,lab.parent_path()/"DATA");
+        const Camera camera{1500,850,std::atan2(50.,400.)};
+        player::Vitals vitals;
+        system.update(level,camera,walls,vitals,0,true);
+        bool airborne=false, grounded=false;
+        for (unsigned tick=1;tick<=120;++tick) {
+            system.update(level,camera,walls,vitals,1./18,true);
+            const auto& object=system.scene().objects.at(0);
+            if (tick<4) continue;
+            check(object.x==1780 && object.y==830 && system.records()[0].state==0,
+                  "Native MONS5 crossed the blocking OBJET or began a distant attack");
+            airborne|=object.z>0;
+            grounded|=object.z==0;
+        }
+        check(airborne && grounded && vitals.health()==1000,"Blocked MONS5 lost animation or damaged player");
+    }
     for(unsigned index=0;index<original.enemies.size();++index) {
         auto level=original; level.enemies={original.enemies[index]};
         enemies::System system; system.load(level,lab.parent_path()/"DATA");
@@ -982,6 +1002,7 @@ void originalMons5(const std::filesystem::path& lab)
               "Native MONS5 resources/profile differ");
         const auto start=system.scene().objects[0];
         const auto from=collision::locate(level,{start.x,start.y},level.enemies[0].sector);
+        check(from.has_value(),"Native MONS5 approach starts outside polygons");
         std::optional<Camera> camera;
         for(int dx=-400;dx<=400 && !camera;dx+=50) for(int dy=-400;dy<=400 && !camera;dy+=50) {
             if(std::max(std::abs(dx),std::abs(dy))<150) continue;
@@ -992,6 +1013,16 @@ void originalMons5(const std::filesystem::path& lab)
             if(std::any_of(walls.begin(),walls.end(),[&](const auto& wall) {
                 return collision::distanceToSegment(wall,goal)<40;
             })) continue;
+            // Probe the approach in world units. The attack fixture needs
+            // unobstructed space even when a solid object lies inside a polygon.
+            const int length=std::max(std::abs(dx),std::abs(dy));
+            bool blocked=false;
+            for (int step=1;step<=length;++step) {
+                const collision::Point probe{start.x+double(dx*step)/length,start.y+double(dy*step)/length};
+                const auto resolved=collision::constrainObjets(level,from->sector,{start.x,start.y},probe);
+                if (resolved.x!=probe.x || resolved.y!=probe.y) { blocked=true; break; }
+            }
+            if (blocked) continue;
             camera=Camera{goal.x,goal.y,std::atan2(-dy,-dx)};
         }
         check(camera.has_value(),("No original MONS5 same-polygon approach probe: "+std::to_string(index)).c_str());

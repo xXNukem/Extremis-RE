@@ -1,3 +1,4 @@
+#include <vortex/core/graphics/channel_fade.h>
 #include <vortex/core/frame_sequence.h>
 #include "extremis/resources/executable_text.h"
 #include <vortex/core/graphics/indexed_blit.h>
@@ -7,7 +8,6 @@
 #include <filesystem>
 #include <string>
 #include <vector>
-#include "extremis/world/pit_clock.h"
 #include "extremis/cinematics/level22_communication.h"
 #include "extremis/ui/localization.h"
 #include "extremis/ui/cinematic_text.h"
@@ -19,20 +19,13 @@
 
 namespace communication {
 namespace {
-int glyph(unsigned char c) {
-    if(c>='0' && c<='9') return c-'0';
-    if(c>='A' && c<='Z') return c-'A'+10;
-    if(c>='a' && c<='z') return c-'a'+36;
-    const std::string punctuation=":-?!',.\x85\x82\x8a\x88\x93\x96\x97";
-    const auto p=punctuation.find(char(c));return p==std::string::npos?-1:int(p)+62;
-}
 void image(std::vector<std::uint8_t>& canvas,const spr_format::Image& s,int x,int y,bool opaque=false) {
     vortex::blitIndexed(s.indices.data(),s.width,s.height,s.width,{0,0,s.width,s.height},
                         canvas.data(),320,200,320,{x,y,s.width,s.height},opaque?-1:0);
 
 }
 void clearText(std::vector<std::uint8_t>& canvas) {
-    for(int y=19;y<=150;++y) std::fill_n(canvas.begin()+y*320+96,160,0);
+    vortex::fillIndexed(canvas.data(),320,200,320,{96,19,160,132},0);
 }
 int phaseWord(const game_lab::Level& level,unsigned sector) {
     if(level.zoneIndex!=21 || sector!=16 || level.connectionStates.size()<=44) return 0;
@@ -73,139 +66,128 @@ Presentation::Presentation(Resources resources):resources_(std::move(resources))
            s.indices.size()!=std::size_t(s.width*s.height)) throw std::runtime_error("Invalid communication sprite bounds");
     for(const auto& s:resources_.pages) if(s.empty() || s.size()>1024) throw std::runtime_error("Invalid communication page");
     for(const auto& s:resources_.question) if(s.empty() || s.size()>128) throw std::runtime_error("Invalid communication question");
-    screens_={resources_.first.frames[0],resources_.second.frames[0]};render();
+    screens_={resources_.first.frames[0],resources_.second.frames[0]};
+    playback_.start({{Phase::PromptIn,51},
+                     {Phase::Question,unsigned(resources_.question[0].size()),vortex::StageGate::interval,9},
+                     {Phase::Choice,1,vortex::StageGate::confirm}},Phase::Done);
+    render();
 }
-void Presentation::enter(Phase phase) { phase_=phase;wait_=0;pulse_={}; }
+void Presentation::closePages() {
+    playback_.start({{Phase::Closing,4,vortex::StageGate::interval,21},{Phase::ScreenOut,51}},Phase::Done);
+}
 void Presentation::beginPage(bool escape) {
     for(auto& screen:screens_) clearText(screen);
-    characters_=0;
-    if(escape) {frame_=73;enter(Phase::Closing);}
-    else {enter(Phase::Typing);animate();characters_=1;}
+    if(escape) {characters_=0;closePages();return;}
+    playback_.start({{Phase::Typing,unsigned(resources_.pages[page_].size()),vortex::StageGate::interval,5},
+                     {Phase::Acknowledge,1,vortex::StageGate::confirm}},Phase::Done);
+    animate();
 }
 void Presentation::animate() {
     constexpr unsigned portraits[]{73,75,76,75,73,75,76,76,75,76,75,73,74,73,74,76};
     for(auto& screen:screens_) {
         // DOS calls each helper once for each separate background.
-        image(screen,resources_.sprites[portraits[portrait_>>3]],46,53,true);
-        portrait_=(portrait_+1)&127;
-        for(int y=181;y<192;++y) std::fill_n(screen.begin()+y*320+11,291,0);
-        image(screen,resources_.sprites[77],scan_,181,true);
-        scan_+=scanDelta_;if(scan_==11 || scan_==271) scanDelta_=-scanDelta_;
+        constexpr vortex::FrameSequence faces{16,vortex::Playback::loop},sweep{66,vortex::Playback::reflect};
+        const auto face=portraits[faces.sample(portrait_/8).frame];
+        const int scan=11+4*int(sweep.sample(portrait_++).frame);
+        image(screen,resources_.sprites[face],46,53,true);
+        vortex::fillIndexed(screen.data(),320,200,320,{11,181,291,11},0);
+        image(screen,resources_.sprites[77],scan,181,true);
     }
 }
 void Presentation::advance(double seconds,Input input) {
-    if(phase_==Phase::Done || !std::isfinite(seconds) || seconds<0) return;
-    // Existing port convention: nominal PIT and retrace, bounded host service;
-    // unpaced acknowledgement effects use 70 Hz, not a claim about DOS CPU speed.
-    const auto ticks=pit_.takeBounded(seconds*extremis::pit::rate,65535);
-    wait_=std::min(65535u,wait_+ticks);
-    if(phase_==Phase::Choice || phase_==Phase::Typing || phase_==Phase::Acknowledge) {
-        blink_+=ticks;if(blink_>=160) blink_=0;
+    const auto before=phase();
+    if(before==Phase::Done || !std::isfinite(seconds) || seconds<0) return;
+    const auto [ticks,pulse]=clock_.advance(seconds);
+    if(before==Phase::Choice || before==Phase::Typing || before==Phase::Acknowledge) {
+        blink_+=unsigned(ticks);
+        vortex::consumeSampleInterval(blink_,160);
     }
-    const bool pulse=pulse_.pulse(seconds*70);
-    switch(phase_) {
-    case Phase::PromptIn:case Phase::ScreenIn:
-        if(pulse) {
-            if(brightness_<100) brightness_+=2;
-            else if(phase_==Phase::PromptIn) {characters_=1;enter(Phase::Question);}
-            else {frame_=70;enter(Phase::Opening);}
-        } break;
-    case Phase::Question:
-        if(wait_>8) {wait_=0;if(characters_<resources_.question[0].size()) ++characters_;
-            else {blink_=0;enter(Phase::Choice);} } break;
+    if(before==Phase::Choice && input.choice) yes_=input.choice>0;
+    const auto change=playback_.advance(unsigned(ticks),pulse,input.action);
+    if((before==Phase::Acknowledge && pulse) || (before==Phase::Typing && change.advanced)) animate();
+    if(change.entered) {
+        clock_.resetPulse();
+        if(before==Phase::Question) blink_=0;
+        if(before==Phase::Closing) image(screens_[0],resources_.sprites[69],46,53);
+    }
+    if(change.complete) switch(before) {
     case Phase::Choice:
-        if(input.choice) yes_=input.choice>0;
-        if(input.action) enter(Phase::PromptOut);
+        if(yes_) playback_.start({{Phase::PromptOut,51},{Phase::ScreenIn,51},
+            {Phase::Opening,4,vortex::StageGate::interval,21}},Phase::Done);
+        else playback_.start({{Phase::PromptOut,51}},Phase::Done);
         break;
-    case Phase::PromptOut:case Phase::ScreenOut:
-        if(pulse) {
-            if(brightness_>=2) brightness_-=2;
-            else if(phase_==Phase::PromptOut && yes_) enter(Phase::ScreenIn);
-            else enter(Phase::Done);
-        } break;
     case Phase::Opening:
-        if (vortex::consumeSampleInterval(wait_,21) && !vortex::advanceToFrame(frame_,73)) {
-            blink_=0;
-            beginPage(input.escape);
-        } break;
-    case Phase::Typing:
-        if(wait_>4) {
-            wait_=0;animate();
-            if(characters_<resources_.pages[page_].size()) ++characters_;
-            else enter(Phase::Acknowledge);
-        } break;
+        blink_=0;
+        beginPage(input.escape);
+        break;
     case Phase::Acknowledge:
-        if(pulse) animate();
-        if(input.action) {
-            if(page_==6) {for(auto& s:screens_) clearText(s);frame_=73;enter(Phase::Closing);}
-            else {++page_;beginPage(input.escape);}
-        } break;
-    case Phase::Closing:
-        if (vortex::consumeSampleInterval(wait_,21) && !vortex::advanceToFrame(frame_,70)) {
-            image(screens_[0],resources_.sprites[69],46,53);
-            enter(Phase::ScreenOut);
-        } break;
-    case Phase::Done:break;
+        if(page_+1==resources_.pages.size()) {
+            for(auto& s:screens_) clearText(s);
+            closePages();
+        } else {++page_;beginPage(input.escape);}
+        break;
+    default: break;
     }
+    if(phase()==Phase::Question || phase()==Phase::Typing) characters_=playback_.frame()+1;
     render();
 }
 void Presentation::render() {
-    const bool prompt=phase_<=Phase::PromptOut;
-    const bool reading=phase_==Phase::Typing || phase_==Phase::Acknowledge;
+    const auto current=phase();
+    const bool prompt=current<=Phase::PromptOut;
+    const bool reading=current==Phase::Typing || current==Phase::Acknowledge;
     auto canvas=prompt?resources_.prompt.frames[0]:screens_[reading && blink_>=80?1:0];
-    const auto label=[&](const std::string& text,int y,unsigned count) {
-        int width=0;for(unsigned char c:text) {int g=glyph(c);width+=g>=0?resources_.font[g].width+1:4;}
-        int x=std::max(0,(320-width)/2);
-        for(unsigned i=0;i<std::min<unsigned>(count,text.size());++i) {
-            const int g=glyph(text[i]);if(g>=0) {image(canvas,resources_.font[g],x,y);x+=resources_.font[g].width+1;} else x+=4;
-        }
-    };
+    const vortex::TextCanvas<std::uint8_t> target{canvas.data(),320,200,320};
     if(prompt) {
         const auto language=localization::current();
         const auto localizedQuestion=localization::cinematicById("comm.question",language);
         const auto localizedYes=localization::cinematicById("comm.yes",language);
         const auto localizedNo=localization::cinematicById("comm.no",language);
         const auto promptLabel=[&](std::string_view localized,const std::string& original,int y,unsigned count) {
-            if(localized.empty()) {label(original,y,count);return;}
-            const auto map=[](unsigned char c){return glyph(c);};
-            const int w=localization::measureIndexed(resources_.font,localized,map);
+            if(localized.empty()) {
+                const auto run=localization::nativeRun(resources_.font,original,localization::movieGlyph);
+                vortex::TextLayout box{run.centered(320),y};
+                box.prefix=count;
+                target.draw(run,box);
+                return;
+            }
+            const auto run=localization::movieRun(resources_.font,localized,localization::movieGlyph,false);
             localization::drawIndexed(canvas,resources_.font,localized,count,unsigned(original.size()),
-                std::max(0,(320-w)/2),y,320,y+11,11,map);
+                run.centered(320),y,320,y+11,11,localization::movieGlyph);
         };
-        if(phase_!=Phase::PromptIn) promptLabel(localizedQuestion,resources_.question[0],20,phase_==Phase::Question?characters_:128);
-        if(phase_==Phase::Choice || phase_==Phase::PromptOut) {
+        if(current!=Phase::PromptIn) promptLabel(localizedQuestion,resources_.question[0],20,current==Phase::Question?characters_:128);
+        if(current==Phase::Choice || current==Phase::PromptOut) {
             if(!yes_ || blink_<80) promptLabel(localizedYes,resources_.question[1],30,128);
             if(yes_ || blink_<80) promptLabel(localizedNo,resources_.question[2],40,128);
         }
-    } else if(phase_==Phase::Typing || phase_==Phase::Acknowledge) {
+    } else if(current==Phase::Typing || current==Phase::Acknowledge) {
         clearText(canvas);
         const std::string key="comm.page.0"+std::to_string(page_+1);
         const auto localized=localization::cinematicById(key,localization::current());
         if(!localized.empty()) {
             localization::drawIndexed(canvas,resources_.sprites,localized,characters_,
                 unsigned(resources_.pages[page_].size()),96,19,256,151,6,
-                [](unsigned char c){return glyph(c);});
+                localization::movieGlyph);
         } else {
-        int x=96,y=19;
-        for(unsigned i=0;i<characters_;++i) {
-            const unsigned char c=resources_.pages[page_][i];
-            if(c=='\r') {x=96;y+=6;continue;}
-            const int g=glyph(c);if(g>=0) image(canvas,resources_.sprites[g],x,y);x+=4;
+            const auto run=localization::nativeRun(resources_.sprites,resources_.pages[page_],
+                                                   localization::movieGlyph,{1,4,4,true});
+            vortex::TextLayout box{96,19,6};
+            box.prefix=characters_;
+            target.draw(run,box);
         }
-        }
-    } else if(phase_==Phase::Opening || phase_==Phase::Closing) {
-        canvas=screens_[0];image(canvas,resources_.sprites[frame_-1],46,53);
+    } else if(current==Phase::Opening || current==Phase::Closing) {
+        const auto frame=current==Phase::Opening?70+playback_.frame():73-playback_.frame();
+        canvas=screens_[0];image(canvas,resources_.sprites[frame-1],46,53);
     }
     const auto& palette=prompt?resources_.prompt.palette:resources_.first.palette;
     vortex::IndexedMaterial{canvas.data(),320,200,palette.data()}.writeChannels(
-        pixels_.data(),320,[&](unsigned,unsigned byte){return byte*(phase_==Phase::Done ? 0 : brightness_)/100;});
+        pixels_.data(),320,vortex::ChannelTransfer::brightness(brightness()));
 }
 }
 
 namespace communication {
 Phase Presentation::phase() const
 {
-    return phase_;
+    return playback_.stage();
 }
 
 unsigned Presentation::page() const
@@ -220,7 +202,12 @@ unsigned Presentation::characters() const
 
 unsigned Presentation::brightness() const
 {
-    return brightness_;
+    switch (phase()) {
+    case Phase::PromptIn: case Phase::ScreenIn: return playback_.frame()*2;
+    case Phase::PromptOut: case Phase::ScreenOut: return 100-playback_.frame()*2;
+    case Phase::Done: return 0;
+    default: return 100;
+    }
 }
 
 bool Presentation::yes() const

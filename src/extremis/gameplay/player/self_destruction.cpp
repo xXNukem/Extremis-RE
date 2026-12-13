@@ -3,12 +3,12 @@
 
 std::int32_t SelfDestruction::remaining() const
 {
-    return remaining_;
+    return std::int32_t(countdown_.remaining());
 }
 
 bool SelfDestruction::expired() const
 {
-    return expired_;
+    return countdown_.expired();
 }
 
 bool SelfDestruction::active() const
@@ -28,15 +28,12 @@ void SelfDestruction::deactivate()
 
 bool SelfDestruction::update(std::uint16_t ticks, bool enabled)
 {
-    if(!enabled || !active_ || expired_) return false;
-    remaining_-=ticks;
-    if(remaining_<0) {remaining_=0;expired_=true;return true;}
-    return false;
+    return enabled && active_ && countdown_.advance(ticks);
 }
 
 #ifdef EXTREMIS_DEBUG_MENU
 void SelfDestruction::debugShorten()
 {
-    if(!expired_ && remaining_>1600) remaining_=1600;
+    if (countdown_.remaining()>1600) countdown_.restart(1600);
 }
 #endif

@@ -1,26 +1,9 @@
 #pragma once
 
-#include <chrono>
-#include <cstdint>
+#include "extremis/world/pit_clock.h"
+#include <vortex/core/rational_time.h>
 
 namespace doors::dos {
 // Isolated [0x1428] counter. This does not schedule DOS main-loop iterations.
-class Counter {
-public:
-    using Clock = std::chrono::steady_clock;
-    using Time = std::chrono::time_point<Clock, std::chrono::nanoseconds>;
-    explicit Counter(Time now = Clock::now());
-    void advance(Time now = Clock::now());
-    // Account for the preceding interval under the old gate before changing it.
-    void inhibit(bool inhibited, Time now = Clock::now());
-    std::uint16_t value() const;
-    // Pure word write: call advance first if time has elapsed. PIT phase survives.
-    void reset();
-
-private:
-    Time previous_;
-    std::uint64_t fraction_ = 0;
-    std::uint16_t value_ = 1;
-    bool inhibited_ = false;
-};
+using Counter=vortex::GatedCounter<std::uint16_t,extremis::pit::inputHz,extremis::pit::divisor,1>;
 } // namespace doors::dos

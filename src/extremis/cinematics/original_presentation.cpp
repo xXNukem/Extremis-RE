@@ -1,4 +1,6 @@
-#include <vortex/core/graphics/indexed_blit.h>
+#include <vortex/core/graphics/indexed_palette.h>
+#include <vortex/core/graphics/channel_fade.h>
+#include <vortex/core/graphics/frame_tween.h>
 #include <vortex/core/graphics/indexed_material.h>
 #include <cstddef>
 #include <array>
@@ -6,7 +8,6 @@
 #include <filesystem>
 #include <string>
 #include <vector>
-#include "extremis/world/pit_clock.h"
 #include "extremis/cinematics/original_presentation.h"
 #include "extremis/ui/localization.h"
 #include "extremis/ui/cinematic_text.h"
@@ -21,8 +22,7 @@ namespace original_presentation {
 Resources loadResources(const std::filesystem::path& directory) {
     Resources r;
     const auto palette=wall_textures::loadPalette(directory/"CONCEPT.PAL");
-    for(unsigned i=0;i<256;++i)
-        r.conceptPalette[i]=vortex::packOpaqueRgb(palette[i].r, palette[i].g, palette[i].b);
+    r.conceptPalette=vortex::palette::pack(palette);
     auto sprites=spr_format::load(directory/"CONCEPT.SPR");
     if(sprites.empty()) throw std::runtime_error("Missing CONCEPT sprite 1");
     r.conceptSprite=std::move(sprites.front());
@@ -53,21 +53,28 @@ const anm_format::Animation& Presentation::movie() const {
     return screen_==Screen::Title?resources_.title:resources_.concept;
 }
 void Presentation::enter(Screen screen) {
-    screen_=screen;ticks_=0;retraces_=0;frame_=0;
+    using Gate=vortex::StageGate;
+    screen_=screen;
     switch(screen) {
     case Screen::LogoIn:case Screen::LogoOut:
-        phase_=Phase::Scale;palette_=resources_.conceptPalette;
+        playback_.start({{Phase::Scale,1,Gate::intervalOnPulse,160}},Phase::Scale);
+        palette_=resources_.conceptPalette;
         logo(screen==Screen::LogoIn?0:160,true);return;
     case Screen::LogoMovie:case Screen::Title:
-        phase_=screen==Screen::Title?Phase::FadeIn:Phase::Movie;
+        if (screen==Screen::Title)
+            playback_.start({{Phase::FadeIn,26},
+                {Phase::Movie,unsigned(movie().frames.size()),Gate::intervalOnPulse,9,true}},Phase::Movie);
+        else playback_.start({{Phase::Movie,unsigned(movie().frames.size()),Gate::intervalOnPulse,7}},Phase::Movie);
         brightness_=screen==Screen::Title?0:100;
         palette_=movie().palette;canvas_=movie().frames[0];break;
     case Screen::LogoHold:
-        phase_=Phase::Hold;logo(160,false);return; // Retain movie palette.
+        playback_.start({{Phase::Hold,70}},Phase::Hold);
+        logo(160,false);return; // Retain movie palette.
     case Screen::Done:
         canvas_.assign(64000,0);pixels_.assign(64000,255);return;
     default: {
-        phase_=Phase::FadeIn;brightness_=0;
+        playback_.start({{Phase::FadeIn,26},{Phase::Hold,1,Gate::confirm,801},{Phase::FadeOut,26}},Phase::FadeOut);
+        brightness_=0;
         const unsigned card=screen==Screen::Presente?0:1+unsigned(screen)-unsigned(Screen::Who1);
         palette_=resources_.cards[card].palette;canvas_=resources_.cards[card].frames[0];
         if(localization::current()==localization::Language::Spanish && !resources_.creditFont.empty()) {
@@ -75,21 +82,21 @@ void Presentation::enter(Screen screen) {
             const auto translated=localization::cinematicById(id,localization::current());
             if(!translated.empty()) {
                 const int first=card?77:83,last=card?92:103;
-                for(int y=first;y<last;++y) for(int x=45;x<275;++x) {
-                    const auto v=canvas_[y*320+x];const auto c=palette_[v];
-                    if((c>>24)>180 && ((c>>16)&255)>180 && ((c>>8)&255)>180) canvas_[y*320+x]=0;
-                }
                 const auto map=[](unsigned char c)->int {
                     if(c>='a'&&c<='z') c=static_cast<unsigned char>(c-'a'+'A');
                     if(c>='A'&&c<='Z') return 42+c-'A';
                     if(c>='0'&&c<='9') return 68+c-'0';
                     return -1;
                 };
+                std::array<std::uint8_t,256> removeWhite{};
                 std::uint8_t white=1;unsigned brightness=0;
                 for(unsigned i=1;i<256;++i) {
-                    const auto c=palette_[i];const unsigned value=(c>>24)+((c>>16)&255)+((c>>8)&255);
+                    const auto c=palette_[i],red=c>>24,green=(c>>16)&255,blue=(c>>8)&255;
+                    if(red<=180 || green<=180 || blue<=180) removeWhite[i]=std::uint8_t(i);
+                    const unsigned value=red+green+blue;
                     if(value>brightness) {brightness=value;white=std::uint8_t(i);}
                 }
+                vortex::mapIndexed(canvas_.data(),320,200,320,{45,first,230,last-first},removeWhite.data());
                 const int w=localization::measureIndexed(resources_.creditFont,translated,map);
                 localization::drawIndexed(canvas_,resources_.creditFont,translated,1,1,
                     std::max(0,(320-w)/2),card?79:88,320,card?93:104,11,map,false,white);
@@ -102,68 +109,49 @@ void Presentation::enter(Screen screen) {
 }
 void Presentation::logo(int t,bool scaled) {
     const auto& s=resources_.conceptSprite;
-    const int x=scaled?-106+195*t/160:89-s.anchorX;
-    const int y=scaled?-64+118*t/160:54-s.anchorY;
-    const int w=scaled?532-399*t/160:s.width,h=scaled?328-246*t/160:s.height;
+    const vortex::FrameTween pose{t,160};
+    const auto area=scaled?pose.rectangle({-106,-64,532,328},{89,54,133,82}):
+        vortex::IndexedRect{89-s.anchorX,54-s.anchorY,s.width,s.height};
     canvas_.assign(64000,0);
     vortex::blitIndexed(s.indices.data(),s.width,s.height,s.width,{0,0,s.width,s.height},
-                        canvas_.data(),320,200,320,{x,y,w,h},0);
-    brightness_=scaled?std::clamp(100*t/160,0,100):100;
+                        canvas_.data(),320,200,320,area,0);
+    brightness_=scaled?std::clamp(pose.between(0,100),0,100):100;
     colors();
 }
 void Presentation::colors() {
     vortex::IndexedMaterial{canvas_.data(),320,200,palette_.data()}.writeChannels(
-        pixels_.data(),320,[&](unsigned,unsigned value) {
-            const auto dac=(value*63+127)/255;
-            return (dac*brightness_/100*255+31)/63;
-        });
+        pixels_.data(),320,vortex::ChannelTransfer::brightness(brightness_,vortex::ChannelEncoding::nearestSixBits));
 }
 void Presentation::advance(double seconds,bool key) {
     if(screen_==Screen::Done || !std::isfinite(seconds) || seconds<0) return;
     pendingKey_|=key;
-    constexpr double pitRate=extremis::pit::rate;
-    const auto whole=pit_.take(std::fmod(seconds,65536.0/pitRate)*pitRate,1);
-    ticks_=std::uint16_t(ticks_+std::uint16_t(whole));
-    const bool retrace=retracesClock_.take(std::min(seconds,1.0)*70,1)!=0;
-    // Key polling in 0x676a is only in the hold; no global Escape skip.
-    if(phase_==Phase::Hold && screen_!=Screen::LogoHold) {
-        if(pendingKey_ || ticks_>800) {
-            pendingKey_=false;phase_=Phase::FadeOut;brightness_=100;colors();
-        }
-        return;
-    }
-    if(!retrace) return;
-    if(phase_==Phase::Scale) {
-        const int t=std::min<unsigned>(ticks_,160);
+    const auto [ticks,retrace]=clock_.advance(seconds);
+    const auto change=playback_.advance(std::uint16_t(ticks),retrace,pendingKey_);
+    if (change.confirmed) pendingKey_=false; // Only card holds consume a key.
+    if (phase()==Phase::Scale && retrace) {
+        const int t=change.complete?160:playback_.time();
         logo(screen_==Screen::LogoIn?t:160-t,true);
-        if(ticks_>=160) {
-            if(screen_==Screen::LogoIn) enter(Screen::LogoMovie);
-            else enter(Screen::Presente); // Both endpoints are black.
-        }
-    } else if(phase_==Phase::FadeIn) {
-        if(brightness_<100) {brightness_+=4;colors();}
-        else {
-            phase_=screen_==Screen::Title?Phase::Movie:Phase::Hold;
-            // ANM's first frame shares the reveal counter; cards reset after fade.
-            if(phase_==Phase::Hold) ticks_=0;
-        }
-    } else if(phase_==Phase::FadeOut) {
-        if(brightness_>0) {brightness_-=4;colors();}
-        else {
-            if(screen_==Screen::Presente) {pass_=1;enter(Screen::Title);}
-            else enter(static_cast<Screen>(unsigned(screen_)+1));
-        }
-    } else if(screen_==Screen::LogoHold) {
-        if(++retraces_==70) {
+    }
+    if (change.complete) {
+        switch(screen_) {
+        case Screen::LogoIn: enter(Screen::LogoMovie);break;
+        case Screen::LogoMovie: enter(Screen::LogoHold);break;
+        case Screen::LogoHold:
             if(pass_==1) {++pass_;enter(Screen::LogoMovie);}
             else enter(Screen::LogoOut);
+            break;
+        case Screen::LogoOut: enter(Screen::Presente);break;
+        case Screen::Presente: pass_=1;enter(Screen::Title);break;
+        case Screen::Title:
+            if(pass_==1) {++pass_;enter(Screen::Title);}
+            else enter(Screen::Who1);
+            break;
+        default: enter(static_cast<Screen>(unsigned(screen_)+1));break;
         }
-    } else if(phase_==Phase::Movie) {
-        if (!vortex::consumeSampleInterval(ticks_,screen_==Screen::Title?9u:7u)) return;
-        if (vortex::advanceToFrame(frame_,unsigned(movie().frames.size()-1))) {canvas_=movie().frames[frame_];colors();}
-        else if(screen_==Screen::LogoMovie) enter(Screen::LogoHold);
-        else if(pass_==1) {++pass_;enter(Screen::Title);}
-        else enter(Screen::Who1);
+    } else if (change.advanced && phase()!=Phase::Scale && phase()!=Phase::Hold) {
+        if (phase()==Phase::Movie) canvas_=movie().frames[frame()];
+        else brightness_=phase()==Phase::FadeIn?playback_.frame()*4:100-playback_.frame()*4;
+        colors();
     }
 }
 }
@@ -176,12 +164,12 @@ Screen Presentation::screen() const
 
 Phase Presentation::phase() const
 {
-    return phase_;
+    return playback_.stage();
 }
 
 unsigned Presentation::frame() const
 {
-    return frame_;
+    return phase()==Phase::Movie?playback_.frame():0;
 }
 
 unsigned Presentation::pass() const

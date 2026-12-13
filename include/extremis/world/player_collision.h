@@ -13,6 +13,7 @@ struct Settings {
     double radius = 30.0; // Provisional circular body, not a recovered original radius.
     double skin = 0.0001; // Numerical separation in world units.
     unsigned maxContacts = 8; // Stop safely if a move encounters more constraints.
+    vortex::SlideSettings slide() const { return {radius,skin,maxContacts}; }
 };
 
 // Copies static global segments; 0x1000 connections and animated doors are excluded.

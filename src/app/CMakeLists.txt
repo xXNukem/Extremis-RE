@@ -17,7 +17,7 @@ set_target_properties(victory_session PROPERTIES CXX_EXTENSIONS NO)
 
 add_library(shuttle_session STATIC
     session/shuttle_session.cpp session/shuttle_prompt.cpp)
-target_link_libraries(shuttle_session PUBLIC session_interfaces original_shuttle)
+target_link_libraries(shuttle_session PUBLIC session_interfaces original_shuttle PRIVATE Vortex::InputSDL Vortex::PresentationSDL)
 
 set(startup_credits_sources
     ${CMAKE_CURRENT_SOURCE_DIR}/startup/startup_credits.cpp
@@ -28,7 +28,7 @@ set(startup_credits_sources "${startup_credits_sources}" PARENT_SCOPE)
 
 add_library(port_menu STATIC startup/port_menu.cpp startup/port_menu_state.cpp startup/port_menu_view.cpp
     startup/user_settings.cpp ${PROJECT_SOURCE_DIR}/src/extremis/ui/original_font.cpp)
-target_link_libraries(port_menu PUBLIC original_hud player_inventory SDL3::SDL3 PRIVATE audio_data Vortex::AudioSDL extremis_render)
+target_link_libraries(port_menu PUBLIC original_hud player_inventory SDL3::SDL3 PRIVATE audio_data Vortex::Core Vortex::AudioSDL Vortex::InputSDL Vortex::PresentationSDL extremis_render)
 target_compile_features(port_menu PUBLIC cxx_std_17)
 set_target_properties(port_menu PROPERTIES CXX_EXTENSIONS NO)
 
@@ -68,4 +68,4 @@ target_link_libraries(InExtremisPort PRIVATE
     shuttle_session level22_communication victory_session
     original_ending_player original_elevator original_intro
     port_menu extremis_render weapon_fire enemies session_interfaces player_control wall_animation
-    wall_material sprites Vortex::CPU Vortex::InputSDL Vortex::PresentationSDL SDL3::SDL3 sdl_input sdl_audio)
+    wall_material sprites Vortex::Core Vortex::CPU Vortex::InputSDL Vortex::PresentationSDL SDL3::SDL3 sdl_input sdl_audio)

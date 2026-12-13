@@ -1,5 +1,5 @@
 #include <vortex/core/frame_sequence.h>
-#include <vortex/render/first_person/sprites/image_edits.h>
+#include <vortex/render/first_person/sprites/image_animation.h>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -20,56 +20,72 @@ std::optional<double> worldHeight(unsigned bank, std::size_t image)
     return original::heights[bank-1][image];
 }
 
+const vortex::sprites::SpriteProgram& original::animation(unsigned bank)
+{
+    static const auto programs=[] {
+        using vortex::Playback;
+        using vortex::sprites::ImageCycle;
+        std::array<vortex::sprites::SpriteProgram,11> result;
+        // EXE 0x14d1f..0x1517e. The patch and column tables use one-based
+        // image IDs. Convert the inclusive native row spans once at load.
+        const auto patch=[&](unsigned id,unsigned to,unsigned first,int x,int y,ImageCycle cycle,
+                             unsigned stride=1,unsigned last=UINT32_MAX) {
+            result[id].patches.push_back({to-1,first-1,x,y,cycle,stride,last});
+        };
+        const auto flow=[&](unsigned id,unsigned target,const auto& table) {
+            const unsigned count=table[1];
+            vortex::sprites::ColumnFlow run{target-1,2,count&1,{}};
+            for (unsigned col=0;col<count;++col)
+                run.columns.push_back({int(table[0]+col),int(table[2+2*col]),int(table[3+2*col]+1)});
+            result[id].flows.push_back(std::move(run));
+        };
+        constexpr ImageCycle pair{{2,Playback::loop}},loop4{{4,Playback::loop}};
+        constexpr ImageCycle ping3{{3,Playback::reflect}},ping4{{4,Playback::alternate}};
+        flow(1,5,flow1);
+        flow(1,6,flow2);
+        patch(1,16,23,3,27,loop4,2);
+        patch(1,16,24,3,51,loop4,2);
+        patch(1,17,31,2,21,ping3);
+        patch(1,18,34,15,65,{{5,Playback::reflect}});
+        patch(1,18,39,15,88,pair);
+        patch(1,18,41,15,104,loop4);
+
+        patch(2,19,22,6,37,{{2,Playback::loop},2});
+        patch(2,20,24,41,0,{{7},1,8});
+        patch(2,21,31,24,10,{{14},1,32});
+        flow(3,15,flow3);
+        patch(3,14,30,19,22,ping3);
+        patch(3,20,33,11,0,pair);
+        patch(4,22,23,0,6,{{2,Playback::loop},4});
+        patch(4,22,25,62,6,{{2,Playback::loop},4});
+        flow(5,12,flow5);
+        patch(5,13,15,5,60,{{6,Playback::reflect},1,32,0,10});
+        patch(5,14,21,0,46,{{7,Playback::loop}});
+
+        patch(7,26,28,8,34,ping4);
+        patch(7,27,32,15,55,ping4);
+        flow(8,23,flow8);
+        patch(8,21,24,2,6,{{5,Playback::loop}});
+        patch(8,22,29,4,14,ping3);
+        for (int y:{21,30,40,48,57}) patch(9,18,28,2,y,{{8,Playback::alternate}},1,5);
+        patch(9,19,34,7,36,{{8,Playback::alternate}},1,4);
+
+        // Object records are zero-based. OBJET2 preserves the starting frame.
+        result[2].ranges={{9,{{3,Playback::loop},2},true}};
+        // 0x11e49 and 0x11ec3: half rate and a pulse only at phases 16..27.
+        result[3].ranges={{15,{{4,Playback::alternate},2}},{22,{{7,Playback::reflect},1,32,16,12}}};
+        // 0x11e0e and 0x11ef7: full rate, repeated endpoints.
+        result[4].ranges={{26,ping4}};
+        result[9].ranges={{13,ping4},{19,ping4},{23,ping4}};
+        return result;
+    }();
+    return programs[bank<programs.size() ? bank : 0];
+}
+
 void composeImages(Scene& scene, unsigned tick, bool scroll)
 {
-    if(!scene.animateImages) return;
-    // EXE 0x14d1f..0x1517e. Convert its one-based sprite API here only.
-    const auto patch=[&](unsigned to,unsigned from,int x,int y) {
-        if (!to || !from || !vortex::sprites::copyImageRegion(scene.bank,to-1,from-1,x,y))
-            throw std::runtime_error("Invalid original OBJET animation image");
-    };
-    const auto flow=[&](unsigned target,const auto& table) {
-        if(!scroll) return;
-        const auto count=table[1];
-        if (!vortex::sprites::rotateImageColumns(scene.bank,target-1,count,(count^tick)&1,2,[&](unsigned col) {
-            return vortex::sprites::ColumnRun{int(table[0]+col),int(table[2+2*col]),int(table[3+2*col]+1)};
-        })) throw std::runtime_error("Invalid original OBJET column rotation");
-    };
-    const unsigned ping4=vortex::FrameSequence{4,vortex::Playback::alternate}.sample(tick).frame;
-    const unsigned ping3=vortex::FrameSequence{3,vortex::Playback::reflect}.sample(tick).frame;
-    switch(scene.objetBank) {
-    case 1:
-        flow(5,original::flow1); flow(6,original::flow2);
-        patch(16,23+2*(tick&3),3,27); patch(16,24+2*(tick&3),3,51);
-        patch(17,31+ping3,2,21);
-        patch(18,34+vortex::FrameSequence{5,vortex::Playback::reflect}.sample(tick).frame,15,65);
-        patch(18,39+(tick&1),15,88); patch(18,41+(tick&3),15,104); break;
-    case 2:
-        patch(19,22+((tick&2)>>1),6,37);
-        patch(20,24+std::min(tick&7,6u),41,0);
-        patch(21,31+std::min(tick&31,13u),24,10); break;
-    case 3:
-        flow(15,original::flow3); patch(14,30+ping3,19,22);
-        patch(20,33+(tick&1),11,0); break;
-    case 4:
-        patch(22,23+((tick&4)>>2),0,6); patch(22,25+((tick&4)>>2),62,6); break;
-    case 5: {
-        flow(12,original::flow5);
-        unsigned phase=tick&31; if(phase>=10) phase=0; if(phase>=6) phase=10-phase;
-        patch(13,15+phase,5,60); patch(14,21+tick%7,0,46); break;
-    }
-    case 7: patch(26,28+ping4,8,34); patch(27,32+ping4,15,55); break;
-    case 8:
-        patch(21,24+tick%5,2,6); patch(22,29+ping3,4,14);
-        flow(23,original::flow8); break;
-    case 9: {
-        const unsigned phase=vortex::FrameSequence{8,vortex::Playback::alternate}.sample(tick).frame;
-        for(int y:{21,30,40,48,57}) patch(18,28+std::min(phase,5u),2,y);
-        patch(19,34+std::min(phase,4u),7,36); break;
-    }
-    default: break; // OBJET6/10 have no OBJET-to-OBJET patch branch.
-    }
-    // 0x15180 onwards copies ADALLE into wall textures, not decorative sprites.
+    if (scene.animateImages && !original::animation(scene.objetBank).compose(scene.bank,tick,scroll))
+        throw std::runtime_error("Invalid original OBJET animation image");
 }
 
 std::optional<std::size_t> imageIndex(std::uint16_t type, std::size_t count)

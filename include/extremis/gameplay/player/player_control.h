@@ -30,5 +30,6 @@ unsigned update(Camera& camera, const Input& input, double seconds,
             const MovementConstraint& beforeWalls = {});
 // One reaction tick; duration and damage remain owned by enemies::System.
 void recoil(Camera& camera, const collision::World& world,
-            const collision::Settings& settings = {}, const MovementConstraint& beforeWalls = {});
+            const collision::Settings& settings = {}, const MovementConstraint& beforeWalls = {},
+            const MovementConstraint& constrain = {});
 } // namespace player

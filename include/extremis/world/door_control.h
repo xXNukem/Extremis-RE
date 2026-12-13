@@ -58,5 +58,4 @@ private:
     game_lab::Level& level_;
     vortex::OpeningGeometry geometry_;
     doors::dos::Counter counter_;
-    bool active_ = false;
 };

@@ -1,6 +1,7 @@
 #pragma once
 #include <vortex/effects/indexed_starfield.h>
-#include <vortex/core/frame_sequence.h>
+#include <vortex/core/timeline.h>
+#include "extremis/world/pit_clock.h"
 #include <cstdint>
 #include <filesystem>
 #include <vector>
@@ -43,6 +44,7 @@ public:
     std::vector<Cue> takeCues();
 private:
     void enter(Scene scene);
+    void schedule();
     void finish();
     void compose();
     void movieFrame();
@@ -52,10 +54,14 @@ private:
     void colors();
     Resources resources_;
     Scene scene_=Scene::Ship;
-    unsigned frame_=0,record_=0,textPosition_=0,moviePass_=0,brightness_=0;
-    std::uint16_t time_=0,phase_=0,wait_=0;
-    vortex::FixedFrameClock pit_,retracesClock_;
-    bool pendingEscape_=false,revealing_=true,messageSprites_=false,exploded_=false;
+    enum class Part { idle,reveal,film,message,motion,action,fade };
+    vortex::StageSequence<Part,std::uint16_t> playback_{Part::idle};
+    unsigned interruptedMotion_=0,textPosition_=0,moviePass_=0,brightness_=0;
+    std::uint16_t phase_=0;
+    vortex::PresentationClock clock_{extremis::pit::rate,70,vortex::CounterMode::wrap,65535,
+                                      vortex::PulseMode::carry,1};
+    bool pendingEscape_=false;
+    vortex::Timeline<Cue> explosion_{480,1,{{320,{0,Sound::Explosion,64}},{320,{1,Sound::None,0}}}};
     vortex::effects::IndexedStarfield stars_;
     std::array<std::uint32_t,256> palette_{};
     std::vector<std::uint8_t> canvas_=std::vector<std::uint8_t>(64000);

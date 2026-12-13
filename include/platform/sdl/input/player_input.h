@@ -5,8 +5,6 @@
 #include "extremis/world/door_control.h"
 #include "vortex/input/sdl_input.h"
 
-#include <array>
-
 struct SDL_Window;
 union SDL_Event;
 
@@ -28,21 +26,17 @@ public:
     void setAudioEnabled(bool enabled);
     void setObjectConstraint(const player::MovementConstraint& constraint);
     unsigned footsteps() const;
-    void recoil(Camera& camera);
+    void recoil(Camera& camera, const player::MovementConstraint& constrain = {});
     double movementDistance() const;
     bool running() const;
     player::FireTrigger takeFireTrigger();
     bool fireReady() const;
 private:
-    bool classicFireHeld() const;
-    SDL_Window* window_;
     vortex::input::SDLInput devices_;
     DoorControl& doors_;
-    vortex::input::ModalKeyboard classicKeys_{true};
+    vortex::input::ModalKeyboard classicKeys_{false};
+    vortex::input::ButtonLatch classicFire_;
     bool classicControls_ = false;
-    bool classicReady_ = false;
-    bool classicFirePressed_ = false;
-    bool classicFireSuppressed_ = false;
     double movementDistance_ = 0;
     unsigned footsteps_ = 0;
     bool audioEnabled_ = false;

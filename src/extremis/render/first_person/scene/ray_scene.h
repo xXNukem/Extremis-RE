@@ -7,7 +7,7 @@
 #include "extremis/resources/game_lab.h"
 #include "extremis/world/door.h"
 #include "vortex/render/first_person/raycast/static_ray_grid.h"
-#include "vortex/render/first_person/scene_renderer.h"
+#include "vortex/render/first_person/ray_world.h"
 
 namespace extremis::render_detail {
 using vortex::Point;
@@ -19,6 +19,8 @@ inline constexpr double fov = Camera::horizontalFov;
 
 using CameraProjection = vortex::first_person::ColumnProjection;
 using vortex::first_person::columnRay;
+
+void loadRayWorld(vortex::first_person::RayWorld&,const game_lab::Level&,vortex::first_person::RayIndex);
 
 vortex::PreparedRayScene prepareRayScene(const game_lab::Level& level, const Camera& camera,
                                          const std::vector<doors::Door>* doors);

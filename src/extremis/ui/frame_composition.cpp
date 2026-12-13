@@ -8,7 +8,7 @@
 #include "extremis/ui/original_hud.h"
 
 #include <algorithm>
-#include <cmath>
+#include <stdexcept>
 
 namespace extremis {
 namespace {
@@ -18,16 +18,9 @@ constexpr int cornerCounts[10] = {60, 48, 40, 32, 24, 20, 16, 12, 8, 4};
 void copyHudView(const std::vector<std::uint32_t>& pixels, std::vector<std::uint32_t>& composed,
                  int width, int height, bool nativeMax, int renderScale)
 {
-    if (width==hud::width && height<=hud::viewHeight) {
-        std::copy(pixels.begin(),pixels.end(),composed.begin());
-        return;
-    }
-    const double scale=height<=hud::viewHeight ? 1 :
-        (nativeMax ? double(height)/hud::viewHeight : renderScale);
-    const double inset=nativeMax && height>hud::viewHeight ? (width/scale-hud::width)*.5 :
-        double((width/int(scale)-hud::width)/2);
-    vortex::blitNearest(pixels.data(),width,height,width,composed.data(),hud::width,
-                        hud::width,hud::viewHeight,inset,0,scale,scale);
+    const vortex::OverlayLayout layout{width,height,hud::width,hud::viewHeight,hud::height,nativeMax};
+    if (!vortex::captureOverlay(layout,pixels,composed,renderScale))
+        throw std::invalid_argument("Invalid original HUD view");
 }
 
 int helmetMargin(int y) {
@@ -40,16 +33,13 @@ ComposedFrame composeFrame(const std::vector<std::uint32_t>& pixels,
     int width, int height, bool withHud, bool nativeComposed, const hud::Renderer* hudRenderer,
     vortex::OverlayCoordinates* coordinates)
 {
-    if (withHud && (height>hud::viewHeight || width>hud::width)) {
-        const vortex::OverlayLayout layout{width,height,hud::width,hud::viewHeight,hud::height,nativeComposed};
-        if (!hudRenderer || !vortex::composeOverlay(layout,pixels,composed,wideComposed,helmetMargin,
-            [&](int row,bool right) {return hudRenderer->panelBackgroundEdge(row,right);},coordinates))
-            return {nullptr,0,"Invalid HUD composition"};
-        return {wideComposed.data(),(4.f/3)*(float(width)/(hud::width*float(layout.scale()))),nullptr};
-    }
-    // 320x200 was displayed on a 4:3 CRT (non-square VGA pixels).
-    const float ratio = withHud ? (4.f/3.f)*(float(width)/float(hud::width)) : 0.f;
-    return {(withHud ? composed : pixels).data(), ratio, nullptr};
+    const vortex::OverlayLayout layout{width,height,hud::width,hud::viewHeight,hud::height,nativeComposed};
+    if (withHud && !hudRenderer && (height>hud::viewHeight || width>hud::width))
+        return {nullptr,0,"Missing HUD border"};
+    const auto* frame=vortex::resolveOverlay(layout,pixels,withHud ? &composed : nullptr,wideComposed,
+        vortex::OverlayKey::capturedWorld,hudRenderer ? &hudRenderer->border() : nullptr,coordinates);
+    if (!frame) return {nullptr,0,"Invalid HUD composition"};
+    return {frame->data(),layout.output(withHud,false,4.f/3).aspect,nullptr};
 }
 
 } // namespace extremis

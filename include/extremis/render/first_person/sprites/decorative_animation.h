@@ -1,5 +1,5 @@
 #pragma once
-#include <vortex/core/frame_sequence.h>
+#include <vortex/render/first_person/sprites/image_animation.h>
 
 #include <cstdint>
 #include "extremis/render/first_person/sprites/sprite_scene.h"
@@ -15,8 +15,7 @@ public:
     std::uint16_t tick() const;
 
 private:
-    vortex::FixedFrameClock clock_;
-    std::uint16_t tick_ = 0;
+    vortex::sprites::SpritePlayback<std::uint16_t> clock_{stepSeconds,1e-9};
 };
 
 } // namespace sprites

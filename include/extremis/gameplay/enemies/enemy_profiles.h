@@ -1,7 +1,9 @@
 #pragma once
 #include <array>
+#include <cstdint>
 // Original EXE SHA256 7b2883d5fccdd75d75e4832cf55a82a46358ffb25d7c037b2fa12551ba32f397.
 namespace enemies::original {
+inline int signedPhase(std::uint16_t phase) { return phase<0x8000 ? int(phase) : int(phase)-65536; }
 struct Profile { unsigned frames,height,speed,reach,elevation; };
 // File 0x59bd/0x59d1/0x59e5/0x59f9; frame counts verified in MONS*.SPR/SPT.
 inline constexpr std::array<Profile,9> profiles{{

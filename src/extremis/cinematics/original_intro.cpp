@@ -1,5 +1,7 @@
+#include <vortex/core/math/random.h>
+#include <vortex/core/graphics/channel_fade.h>
 #include "extremis/resources/executable_text.h"
-#include <vortex/core/graphics/indexed_blit.h>
+#include <vortex/core/graphics/frame_tween.h>
 #include <vortex/core/graphics/indexed_material.h>
 #include <cstddef>
 #include <array>
@@ -7,7 +9,6 @@
 #include <filesystem>
 #include <string>
 #include <vector>
-#include "extremis/world/pit_clock.h"
 #include "extremis/cinematics/original_intro.h"
 #include "extremis/ui/localization.h"
 #include "extremis/ui/cinematic_text.h"
@@ -60,14 +61,6 @@ bool movie(Scene s) {
 unsigned interval(Scene s) {
     return s==Scene::Radar?8:s==Scene::Labo?10:s==Scene::Alarm?20:15;
 }
-int glyph(unsigned char c) {
-    if(c>='0' && c<='9') return c-'0'+1;
-    if(c>='A' && c<='Z') return c-'A'+11;
-    if(c>='a' && c<='z') return c-'a'+37;
-    const std::string punctuation=":-?!',.\x85\x82\x8a\x88\x93\x96\x97";
-    const auto p=punctuation.find(char(c));
-    return p==std::string::npos?0:int(p)+63;
-}
 }
 const char* soundFile(Sound sound) { return soundFiles[index(sound)]; }
 Resources loadResources(const std::filesystem::path& directory) {
@@ -110,9 +103,36 @@ std::vector<Cue> Presentation::takeCues() { auto result=std::move(cues_); cues_.
 void Presentation::finish() {
     cue(1); cue(0); scene_=Scene::Done; canvas_.assign(64000,0); pixels_.assign(64000,255);
 }
+void Presentation::schedule() {
+    using Gate=vortex::StageGate;
+    using Clip=decltype(playback_)::Clip;
+    if(movie(scene_)) {
+        const auto count=unsigned(resources_.visuals[index(visual(scene_))].frames.size());
+        const Clip film{Part::film,count,Gate::intervalOnPulse,std::uint16_t(interval(scene_)+1),true};
+        if(scene_==Scene::Ship) playback_.start({{Part::reveal,26},film},Part::idle);
+        else if(scene_==Scene::Message) {
+            // ANM callbacks consume two original bytes each. The tail has at least one pose.
+            const auto poses=unsigned(std::max(1,int(resources_.text[1].size()/2)-int(count)));
+            playback_.start({film,{Part::message,poses,Gate::interval,15}},Part::message);
+        } else playback_.start({film},Part::idle);
+    } else if(scene_==Scene::Panel || scene_==Scene::Transfer) {
+        std::vector<Clip> records;
+        if(scene_==Scene::Panel) {
+            for(const auto& motion:motions)
+                records.push_back({Part::motion,1,Gate::interval,std::uint16_t(motion.duration)});
+        } else records.assign(9,{Part::motion,1,Gate::interval,20});
+        playback_.start(std::move(records),Part::idle);
+    } else if(scene_==Scene::Fade) playback_.start({{Part::fade,26}},Part::idle);
+    else if(unpaced()) {
+        const std::uint16_t duration=scene_==Scene::Stars?280:scene_==Scene::Depart?320:
+            scene_==Scene::Explosion?480:321;
+        playback_.start({{Part::action,1,Gate::interval,duration}},Part::idle);
+    } else playback_.reset();
+}
 void Presentation::enter(Scene s) {
-    scene_=s; frame_=record_=time_=phase_=wait_=0; brightness_=100;
-    revealing_=s==Scene::Ship; messageSprites_=false;
+    if (s==Scene::Explosion) explosion_.reset();
+    scene_=s;phase_=0;brightness_=100;
+    schedule();
     if(s==Scene::Done) { finish(); return; }
     if(s==Scene::Fade || s==Scene::AudioWait) return;
     if(s!=Scene::Radar) { cue(1); cue(0); }
@@ -128,7 +148,7 @@ void Presentation::enter(Scene s) {
         cue(0,Sound::Alarm1,16);
         // Adapted deterministic RNG. DOS RNG/state has not been recovered.
         std::uint32_t state=0x1993;
-        const auto random=[&state]() { state^=state<<13;state^=state>>17;state^=state<<5;return state; };
+        const auto random=[&state]() { return vortex::math::xorShift32(state); };
         stars_.reset(400,[&](unsigned i) {
             const unsigned count=400-i;
             const int x=int(random()&2047)*(count&1?-1:1),z=1000+int(random()&2047);
@@ -160,56 +180,49 @@ void Presentation::sprite(Bank bank,int number,int x,int y,int w,int h,bool anch
 void Presentation::drawText(unsigned which) {
     const auto& text=resources_.text[which];
     const auto localized=localization::cinematicById(which?"intro.pseq6.body":"intro.pseq3.body",localization::current());
+    const auto& font=resources_.sprites[index(Bank::Font)];
     if(!localized.empty()) {
-        const auto& font=resources_.sprites[index(Bank::Font)];
         localization::drawIndexed(canvas_,font,localized,textPosition_,unsigned(text.size()),
-            10,10,310,195,11,[](unsigned char c){return glyph(c)-1;},true);
-        textPosition_=std::min<unsigned>(textPosition_+2,text.size());
-        return;
-    }
-    int x=10,y=10;
-    for(unsigned i=0;i<std::min<unsigned>(textPosition_,text.size());++i) {
-        const unsigned char c=text[i];
-        if(c=='\n') continue;
-        if(c=='\r') {x=10;y+=11;continue;}
-        const int n=glyph(c);
-        if(n) sprite(Bank::Font,n,x,y);
-        x+=n?resources_.sprites[index(Bank::Font)][n-1].width:4;
+            10,10,310,195,11,localization::movieGlyph,true);
+    } else {
+        const auto run=localization::nativeRun(font,text,localization::movieGlyph,{0,4,0,true,true});
+        vortex::TextLayout box{10,10,11};
+        box.prefix=textPosition_;
+        vortex::TextCanvas<std::uint8_t>{canvas_.data(),320,200,320}.draw(run,box);
     }
     textPosition_=std::min<unsigned>(textPosition_+2,text.size());
 }
 void Presentation::movieFrame() {
-    canvas_=resources_.visuals[index(visual(scene_))].frames.at(frame_);
+    canvas_=resources_.visuals[index(visual(scene_))].frames.at(frame());
     if(scene_==Scene::Radar || scene_==Scene::Message) drawText(scene_==Scene::Radar?0:1);
     colors();
 }
 void Presentation::colors() {
     const vortex::IndexedMaterial image{canvas_.data(),320,200,palette_.data()};
     if (brightness_==100) { image.write(pixels_.data(),320);return; }
-    image.writeChannels(pixels_.data(),320,[&](unsigned,unsigned value) {
-            const auto dac=(value*63+127)/255;
-            return (dac*brightness_/100*255+31)/63;
-        });
+    image.writeChannels(pixels_.data(),320,vortex::ChannelTransfer::brightness(brightness_,vortex::ChannelEncoding::nearestSixBits));
 }
 void Presentation::compose() {
     auto background=visual(scene_);
-    const int t=time_,p=phase_;
+    const int t=playback_.time(),p=phase_;
     if(scene_==Scene::CockpitAlarm && t%40>=20) background=Visual::CockpitFlash;
     if(scene_==Scene::Explosion && (t>=400 || (t>=320 && (t/10)&1))) background=Visual::ExplosionFlash;
     canvas_=resources_.visuals[index(background)].frames[0];
     switch(scene_) {
     case Scene::Cockpit:case Scene::CockpitAlarm: {
+        // Preserve the EXE's signed, out-of-bank request after a PIT wrap.
+        // Its phase subtracts 232 only once, even after a long stall.
         const int q=p>>3;
         sprite(Bank::Cockpit,17+(q<15?q:29-q),129,70);
         constexpr int ys[]{73,80,87,94,101}, masks[]{512,256,128,64,32};
         for(unsigned i=0;i<5;++i) sprite(Bank::Cockpit,t&masks[i]?33:32,192,ys[i]);
         sprite(Bank::Cockpit,1+t/20,136,74);
-        const int r=t/40;
-        sprite(Bank::Cockpit,34+(r<4?r:r<8?(~r)&3:0),91,68);
+        constexpr vortex::FrameSequence lights{4,vortex::Playback::alternate};
+        sprite(Bank::Cockpit,34+lights.sample(t/40).frame,91,68);
         break;
     }
     case Scene::Message:
-        canvas_.assign(64000,0);sprite(Bank::Message,1+(p&3),169,113);drawText(1);break;
+        canvas_.assign(64000,0);sprite(Bank::Message,1+int(playback_.frame()%4),169,113);drawText(1);break;
     case Scene::Stars:
         sprite(Bank::Stars,t<160?1:2+(t-160)/20,142,67);
         stars_.advance({{0,0,320,200},160,71,256},[](int z){return std::clamp((z-1000)/136,1,15);},
@@ -217,23 +230,27 @@ void Presentation::compose() {
         stars_.draw(canvas_.data(),320,200,320,0);
         break;
     case Scene::Panel: {
-        const auto& m=motions[record_];
+        const auto& m=motions[record()];
         if(m.panel!=-1) sprite(Bank::Panel,m.panel,151,45);
         sprite(Bank::Panel,m.blink!=-1 && (t&32)?6:7,56,95);
-        sprite(Bank::Hand,m.sprite,m.x0+(m.x1-m.x0)*t/m.duration,
-               m.y0+(m.y1-m.y0)*t/m.duration,0,0,true);
+        const vortex::FrameTween position{t,m.duration};
+        sprite(Bank::Hand,m.sprite,position.between(m.x0,m.x1),position.between(m.y0,m.y1),0,0,true);
         // Called once upon entry to each record (not on every zero-tick pulse).
         break;
     }
-    case Scene::Depart:sprite(Bank::Depart,1,72+58*t/320,30+35*t/320,82-53*t/320,103-66*t/320);break;
+    case Scene::Depart: {
+        const auto r=vortex::FrameTween{t,320}.rectangle({72,30,82,103},{130,65,29,37});
+        sprite(Bank::Depart,1,r.x,r.y,r.width,r.height);break;
+    }
     case Scene::Transfer:
         // 0x207fa selects stale compressed VGA bytes, not PSEQ12_2.SPR.
         // Safety limitation: retain background/timing/audio, omit invalid draw.
         break;
     case Scene::Explosion: {
-        if(t>=320 && !exploded_) {cue(0,Sound::Explosion,64);cue(1);exploded_=true;}
+        explosion_.sample(t,[&](const Cue& event){cues_.push_back(event);});
         const int q=p/40;
-        sprite(Bank::Explosion,1+(q<=4?q:(~q)&3),118+65*t/480,65-53*t/480,18+75*t/480,18+73*t/480);
+        const auto r=vortex::FrameTween{t,480}.rectangle({118,65,18,18},{183,12,93,91});
+        sprite(Bank::Explosion,1+(q<=4?q:(~q)&3),r.x,r.y,r.width,r.height);
         break;
     }
     default:break;
@@ -248,57 +265,41 @@ void Presentation::advance(double seconds,bool escape,bool voice0Active) {
     if(scene_==Scene::Done || !std::isfinite(seconds) || seconds<0) return;
     pendingEscape_|=escape;
     // Whole PIT ticks, retaining the phase of the interrupt clock across resets.
-    constexpr double pitRate=extremis::pit::rate;
-    const auto whole=pit_.take(std::fmod(seconds,65536.0/pitRate)*pitRate,1);
-    const auto delta=std::uint16_t(whole);
-    wait_=std::uint16_t(wait_+delta);
-    const bool retrace=retracesClock_.take(std::min(seconds,1.0)*70,1)!=0;
+    const auto [ticks,retrace]=clock_.advance(seconds);
     if(scene_==Scene::AudioWait) { if(!voice0Active) finish();return; }
-    if(scene_==Scene::Fade) {
-        if(retrace) { if(brightness_==0) enter(Scene::AudioWait);else {brightness_-=4;colors();} }
-        return;
+    const auto part=playback_.stage();
+    if(pendingEscape_ && (part==Part::film || part==Part::action)) {finish();return;}
+    const auto oldRecord=record();
+    const auto change=playback_.advance(std::uint16_t(ticks),retrace);
+    if(part==Part::motion || part==Part::message) {
+        // Poll Escape only at the end of a record or message interval.
+        if(change.advanced && pendingEscape_) {interruptedMotion_=oldRecord;finish();return;}
     }
-    if(revealing_) {
-        if(retrace) { if(brightness_==100) revealing_=false;else {brightness_+=4;colors();} }
-        return; // Escape remains pending through the uninterruptible reveal.
-    }
-    const bool recordScene=scene_==Scene::Panel || scene_==Scene::Transfer;
-    if(pendingEscape_ && !recordScene && !(scene_==Scene::Message && messageSprites_ && wait_<15)) {
-        finish();return;
-    }
-    if(movie(scene_) && !messageSprites_) {
-        if(wait_<=interval(scene_) || !retrace) return;
-        wait_=0;
-        if(!vortex::stepUntil(frame_,resources_.visuals[index(visual(scene_))].frames.size())) {movieFrame();return;}
+    if(change.complete) {
         if(scene_==Scene::Radar && textPosition_<resources_.text[0].size()) {
-            frame_=0;++moviePass_;cue(1,Sound::Radar,48);movieFrame();return;
+            playback_.restart();++moviePass_;cue(1,Sound::Radar,48);movieFrame();return;
         }
-        if(scene_==Scene::Message) {messageSprites_=true;phase_=0;compose();return;}
         enter(static_cast<Scene>(index(scene_)+1));return;
     }
-    if(scene_==Scene::Message) {
-        if(wait_<15) return;
-        wait_=0;
-        if(textPosition_>=resources_.text[1].size()) {enter(Scene::Stars);return;}
-        phase_=(phase_+1)&3;compose();return;
-    }
-    time_=std::uint16_t(time_+wait_);phase_=std::uint16_t(phase_+wait_);wait_=0;
-    if(scene_==Scene::Cockpit || scene_==Scene::CockpitAlarm) {
-        if(phase_>232) phase_-=232;
-        if(time_>320) {enter(static_cast<Scene>(index(scene_)+1));return;}
-    } else if(recordScene) {
-        const unsigned duration=scene_==Scene::Panel?motions[record_].duration:20;
-        if(time_>=duration) {
-            if(pendingEscape_) {finish();return;}
-            time_=0;
-            if(++record_==(scene_==Scene::Panel?13u:9u)) {enter(static_cast<Scene>(index(scene_)+1));return;}
-            if(scene_==Scene::Panel && motions[record_].panel!=-1) cue(1,Sound::Touch,48);
+    if(part==Part::reveal || part==Part::fade) {
+        if(change.advanced && !change.entered) {
+            brightness_=part==Part::fade?100-4*playback_.frame():4*playback_.frame();
+            colors();
         }
-    } else if(scene_==Scene::Stars && time_>=280) {enter(Scene::Alarm);return;}
-    else if(scene_==Scene::Depart && time_>=320) {enter(Scene::Transfer);return;}
-    else if(scene_==Scene::Explosion) {
-        if(phase_>=320) phase_-=320;
-        if(time_>=480) {enter(Scene::Fade);return;}
+        return;
+    }
+    if(part==Part::film || part==Part::message) {
+        if(!change.advanced) return;
+        if(playback_.stage()==Part::film) movieFrame(); else compose();
+        return;
+    }
+    if(part==Part::motion) {
+        if(change.entered && scene_==Scene::Panel && motions[record()].panel!=-1) cue(1,Sound::Touch,48);
+    } else {
+        phase_=std::uint16_t(phase_+ticks);
+        if(scene_==Scene::Cockpit || scene_==Scene::CockpitAlarm) {
+            if(phase_>232) phase_-=232;
+        } else if(scene_==Scene::Explosion && phase_>=320) phase_-=320;
     }
     compose();
 }
@@ -312,12 +313,14 @@ Scene Presentation::scene() const
 
 unsigned Presentation::frame() const
 {
-    return frame_;
+    if(playback_.stage()==Part::message) return unsigned(resources_.visuals[index(Visual::Message)].frames.size());
+    return playback_.stage()==Part::film?playback_.frame():0;
 }
 
 unsigned Presentation::record() const
 {
-    return record_;
+    if(scene_==Scene::Done) return interruptedMotion_;
+    return playback_.stage()==Part::motion?unsigned(playback_.index()):0;
 }
 
 unsigned Presentation::textPosition() const

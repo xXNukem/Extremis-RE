@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vortex/core/timeline.h>
 
 namespace player {
 struct BombFrame {
@@ -24,9 +25,8 @@ public:
     std::uint16_t y() const;
 private:
     enum class Phase { Idle, Armed, Explosion, Afterglow };
-    Phase phase_ = Phase::Idle;
-    unsigned elapsed_ = 0;
-    int shockTimer_ = 0;
+    vortex::StageSequence<Phase,unsigned> sequence_{Phase::Idle};
+    vortex::Countdown shock_;
     std::uint16_t sector_ = 0, x_ = 0, y_ = 0;
     std::uint32_t randomState_ = 0x5b090d29;
     unsigned randomWord();

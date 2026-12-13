@@ -28,35 +28,30 @@ StartupCreditsResult showOriginalEnding(SDL_Window* window,SDL_Renderer* rendere
     try {
         original_ending::Presentation ending(original_ending::loadResources(directory),std::move(entry));
         platform::sdl::RenderState restore(renderer);
-        if(!SDL_SetRenderLogicalPresentation(renderer,320,200,SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
-           !SDL_SetRenderScale(renderer,1,1)) throw std::runtime_error(SDL_GetError());
-        auto texture=vortex::presentation::createFrameTexture(renderer,320,200,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_STREAMING,SDL_SCALEMODE_NEAREST,std::nullopt);
-        if(!texture) throw std::runtime_error(SDL_GetError());
+        vortex::presentation::FrameTarget output;
+        if(!output.prepareLogical(renderer,320,200)) throw std::runtime_error(SDL_GetError());
         platform::sdl::CinematicVoiceStream audio;
         audio.open(loadVoices(directory), "Original ending", gain);
         SDL_Log("Original ending: nominal PIT/70 Hz retrace timing; Escape disabled (see ending.md)");
         vortex::input::WindowClock clock(SDL_GetWindowID(window),(SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)!=0,SDL_GetTicksNS());
         audio.pause(!clock.active());
-        const auto id=SDL_GetWindowID(window);
-        while(ending.scene()!=original_ending::Scene::Done) {
-            SDL_Event event;
-            while(SDL_PollEvent(&event)) {
-                if(event.type==SDL_EVENT_QUIT || (event.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID==id))
-                    return StartupCreditsResult::Quit;
-                // No key can skip/advance FSEQ, including Escape.
-                clock.handle(event,SDL_GetTicksNS(),[&](bool focused){audio.pause(!focused);});
-            }
-            const auto now=SDL_GetTicksNS();
-            if(clock.active()) ending.advance(double(clock.sample(now))/1e9);
-            audio.cues(ending.takeCues());
-            const bool resident=drawEntry && (ending.scene()==original_ending::Scene::Gold ||
-                (ending.scene()==original_ending::Scene::Fseq1 && ending.phase()==original_ending::Phase::Frame && ending.pass()==1 && ending.frame()==0));
-            if(!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
-               !(resident?drawEntry(ending.displayedEntryTint()):vortex::presentation::drawFrame(renderer,texture.get(),ending.pixels().data(),320*sizeof(std::uint32_t))) || !SDL_RenderPresent(renderer))
-                throw std::runtime_error(SDL_GetError());
-            SDL_Delay(1);
-        }
-        SDL_ResetKeyboard(); // Explicit host boundary; no pending keys leak to a future caller.
+        const auto status=clock.play({},
+            [&] {return ending.scene()==original_ending::Scene::Done;},
+            [](const SDL_Event&) {return true;}, // No key can skip FSEQ.
+            [&](double elapsed) {ending.advance(elapsed);},
+            [&] {
+                audio.cues(ending.takeCues());
+                const bool resident=drawEntry && (ending.scene()==original_ending::Scene::Gold ||
+                    (ending.scene()==original_ending::Scene::Fseq1 && ending.phase()==original_ending::Phase::Frame &&
+                     ending.pass()==1 && ending.frame()==0));
+                return vortex::presentation::presentFrame(renderer,[&] {
+                    return resident ? drawEntry(ending.displayedEntryTint()) : output.queue(&ending.pixels());
+                });
+            },
+            [&](bool focused) {audio.pause(!focused);});
+        if (status==vortex::input::PumpStatus::quit) return StartupCreditsResult::Quit;
+        if (status==vortex::input::PumpStatus::failed) throw std::runtime_error(SDL_GetError());
+        vortex::input::resetKeyboard(); // Explicit host boundary; no pending keys leak to a future caller.
         return StartupCreditsResult::Continue;
     } catch(const std::exception& e) {
         SDL_Log("Original ending failed: %s",e.what());

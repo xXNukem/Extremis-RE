@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <vortex/core/rational_time.h>
 
 // EXE [0x60b9] and its expiry latch. Security flags remain owned by ItemSession.
 class SelfDestruction {
@@ -18,6 +19,6 @@ public:
     void debugShorten();
 #endif
 private:
-    std::int32_t remaining_=initialUnits;
-    bool active_=false,expired_=false;
+    vortex::Countdown countdown_{initialUnits,vortex::Expiry::belowZero};
+    bool active_=false;
 };

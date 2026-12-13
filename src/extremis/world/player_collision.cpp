@@ -73,6 +73,6 @@ World staticWorld(const game_lab::Level& level)
 
 Point move(const World& world, Point start, Point displacement, const Settings& settings)
 {
-    return vortex::slideCircle(world,start,displacement,{settings.radius,settings.skin,settings.maxContacts});
+    return vortex::slideCircle(world,start,displacement,settings.slide());
 }
 } // namespace collision

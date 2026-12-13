@@ -1,4 +1,5 @@
 #pragma once
+#include <vortex/core/rational_time.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -15,6 +16,7 @@
 #include "extremis/world/door.h"
 #include <functional>
 
+namespace vortex { struct RegionActorOrder; }
 namespace enemies {
 struct ShotHit { std::size_t enemy; double distance; };
 class System {
@@ -60,9 +62,8 @@ private:
     std::vector<std::uint16_t> objectRecords_;
     DeathEffects effects_;
     std::vector<game_lab::EnemyRecord> records_;
-    vortex::effects::ParticleScene gore_{vortex::effects::Limits{160,1024,true,static_cast<std::size_t>(-1)}};
+    vortex::effects::ParticleScene gore_{vortex::effects::Limits{160,1024,true,static_cast<std::size_t>(-1)},false};
     collision::World goreWorld_;
-    bool enhancedGore_ = false;
     std::vector<doors::EnemyDoorAttempt> doorRequestCandidates_;
     std::vector<collision::Point> origins_;
     std::vector<std::array<std::uint8_t,8>> masks_;
@@ -70,7 +71,7 @@ private:
     std::vector<unsigned> recoil5_;
     double accumulator_=0;
     unsigned reaction_=0, attackSound_=0, ticks_=0;
-    bool wasActive_=false;
+    vortex::ActiveIntervals intervals_;
     unsigned bank_=1;
     double speed_=30, baseElevation_=0;
     bool terminalDefeated_=false;
@@ -81,17 +82,11 @@ private:
     void advance5(std::size_t index, const game_lab::Level& level, const Camera& camera,
                   const collision::World& walls, std::optional<collision::Location> playerLocation,
                   const std::vector<doors::Door>& dynamicDoors, const sprites::Scene* objets);
-    void placeEnemy(std::size_t i,const game_lab::Level&,const collision::World&,collision::Point start,
-                    collision::Point motion,bool crossSector,bool roundLocal,bool connectionMode,
-                    const std::vector<doors::Door>&,const sprites::Scene* objets);
-    void displace5(std::size_t index, const game_lab::Level& level,
-                   const collision::World& walls, double distance, bool crossSector, bool connectionMode,
-                   const std::vector<doors::Door>& dynamicDoors, const sprites::Scene* objets);
     void step(const game_lab::Level& level, const Camera& player, const collision::World& walls,
               player::Vitals& vitals, const std::function<void()>& recoilPlayer,
               const std::vector<doors::Door>& dynamicDoors, const sprites::Scene* objets);
-    void move(std::size_t index, const game_lab::Level& level, collision::Point destination,
-              const Camera& camera, const collision::World& walls, bool connectionMode,
+    void move(std::size_t index, const game_lab::Level& level, const vortex::RegionActorOrder& order,
+              const collision::World& walls, bool connectionMode,
               const std::vector<doors::Door>& dynamicDoors, const sprites::Scene* objets);
     void advance(std::size_t index, const game_lab::Level& level, const Camera& player,
                  const collision::World& walls, std::optional<collision::Location> playerLocation,

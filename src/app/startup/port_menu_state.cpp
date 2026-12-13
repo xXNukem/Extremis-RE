@@ -6,6 +6,8 @@
 #include "app/startup/port_menu_state.h"
 
 #include "port_menu_layout.h"
+#include <vortex/input/pointer.h>
+#include <vortex/platform/sdl_presentation.h>
 
 #include <SDL3/SDL_render.h>
 #include <SDL3/SDL_log.h>
@@ -103,9 +105,8 @@ VideoRenderMode PortMenuState::selectedRenderMode() const
 {
     const auto* mode=selectedVideoMode();
     const bool nativeMax=mode && mode->nativeMax;
-    const float density=mode && mode->density>0.f ? mode->density : 1.f;
-    const int width=mode ? int(std::lround(mode->width*density)) : 320;
-    const int height=mode ? int(std::lround(mode->height*density)) : 200;
+    const auto [width,height]=mode ? vortex::DisplayExtent{mode->width,mode->height}.physical(mode->density)
+                                   : vortex::DisplayExtent{320,200};
     VideoRenderMode output{nativeMax ? 1 : std::max(1,height/200),
                            nativeMax,nativeMax ? width : 0,nativeMax ? height : 0,{width,height}};
     if (appliedWidth_>0 && appliedHeight_>0 && (!mode || nativeMax || mode->dosPreset)) {
@@ -235,10 +236,10 @@ void PortMenuState::changeValue(int delta)
             if (vsyncInterval_) {
                 const int requested = *vsyncInterval_ == SDL_RENDERER_VSYNC_DISABLED
                     ? 1 : SDL_RENDERER_VSYNC_DISABLED;
-                const bool applied = SDL_SetRenderVSync(renderer_, requested);
-                if (!applied) SDL_Log("VIDEO: VSync switch failed: %s", SDL_GetError());
-                refreshVSync();
-                vsyncChangeFailed_ = !applied || vsyncInterval_ != requested;
+                const auto change=vortex::presentation::changeSync(renderer_,requested);
+                if (!change.applied) SDL_Log("VIDEO: VSync switch failed: %s", SDL_GetError());
+                vsyncInterval_=change.interval;
+                vsyncChangeFailed_=!change.verified();
                 if (!vsyncChangeFailed_) settings_.vsync = requested != SDL_RENDERER_VSYNC_DISABLED;
             }
             break;
@@ -334,12 +335,11 @@ int PortMenuState::hitTest(float x,float y,unsigned count,bool submenu)
 {
     const float left=submenu?submenuLeft:menuLeft;
     const float right=submenu?submenuRight:menuRight;
-    if (x<left || x>right) return -1;
-    for (unsigned i=0;i<count;++i) {
-        const float top=rowTop(i,count,submenu);
-        if (y>=top && y<top+rowHeight) return int(i);
-    }
-    return -1;
+    const auto hit=vortex::input::firstRegion({x,y},count,[&](std::size_t i) {
+        const float top=rowTop(unsigned(i),count,submenu);
+        return vortex::BoxBounds{{left,top},{right,top+rowHeight}};
+    },vortex::BoxBoundary::closed,vortex::BoxBoundary::halfOpen);
+    return hit ? int(*hit) : -1;
 }
 
 bool PortMenuState::pointerMove(float x,float y)
@@ -477,9 +477,7 @@ bool PortMenuState::fisheyeEnabled() const
 
 void PortMenuState::refreshVSync()
 {
-    int interval = 0;
-    if (renderer_ && SDL_GetRenderVSync(renderer_, &interval)) vsyncInterval_ = interval;
-    else vsyncInterval_.reset();
+    vsyncInterval_=vortex::presentation::syncInterval(renderer_);
 }
 
 PortMenuState::PortMenuState(bool inGame, UserSettings& settings, SDL_Renderer* renderer)

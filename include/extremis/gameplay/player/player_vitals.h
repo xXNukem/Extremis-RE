@@ -1,4 +1,5 @@
 #pragma once
+#include <vortex/core/frame_sequence.h>
 
 namespace player {
 enum class DeathCause { None, Health, Oxygen, SelfDestruction };
@@ -22,7 +23,7 @@ public:
 private:
     int health_ = maximumHealth;
     int oxygen_ = maximumOxygen;
-    double fractionalTicks_ = 0;
+    vortex::FixedFrameClock oxygenClock_;
     DeathCause death_ = DeathCause::None;
 };
 } // namespace player

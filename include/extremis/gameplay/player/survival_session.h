@@ -1,4 +1,5 @@
 #pragma once
+#include <vortex/core/rational_time.h>
 
 #include "extremis/gameplay/player/player_vitals.h"
 #include "extremis/gameplay/player/player_inventory.h"
@@ -33,5 +34,5 @@ private:
     messages::Queue messages_;
     player::DeathCause announcedDeath_ = player::DeathCause::None;
     bool diagnostics_ = false;
-    bool wasActive_ = false;
+    vortex::ActiveIntervals intervals_;
 };

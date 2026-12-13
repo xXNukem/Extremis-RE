@@ -1,7 +1,7 @@
 add_library(audio_data STATIC ../resources/audio_data.cpp
-    audio_mixer.cpp footstep_cadence.cpp)
+    audio_mixer.cpp)
 target_include_directories(audio_data PUBLIC "${PROJECT_SOURCE_DIR}/include")
-target_link_libraries(audio_data PUBLIC Vortex::Audio)
+target_link_libraries(audio_data PUBLIC Vortex::Audio Vortex::Core)
 target_compile_features(audio_data PUBLIC cxx_std_17)
 set_target_properties(audio_data PROPERTIES CXX_EXTENSIONS NO)
 

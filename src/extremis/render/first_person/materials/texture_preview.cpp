@@ -28,7 +28,7 @@ void TexturePreview::load(const std::filesystem::path& dataDirectory, std::uint1
     if (bank_.textures.empty()) return;
     try {
         overlays_ = wall_textures::loadWallOverlays(dataDirectory, palBank);
-        wall_animation::compose(bank_, overlays_, animationClock_.tick());
+        animationClock_.update(0,bank_,overlays_);
         std::cout << "Animated wall materials: 11, 12, 13 (ADALLE). "
                      "Global tick: provisional 100 ms.\n";
     } catch (const std::exception& error) {
@@ -40,9 +40,7 @@ void TexturePreview::load(const std::filesystem::path& dataDirectory, std::uint1
 
 void TexturePreview::update(double elapsedSeconds)
 {
-    if (!overlays_.textures.empty() && animationClock_.advance(elapsedSeconds)) {
-        wall_animation::compose(bank_, overlays_, animationClock_.tick());
-    }
+    if (!overlays_.textures.empty()) animationClock_.update(elapsedSeconds,bank_,overlays_);
 }
 
 void TexturePreview::changeIndex(int direction)

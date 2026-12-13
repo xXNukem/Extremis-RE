@@ -10,6 +10,7 @@
 #include "ray_scene.h"
 
 #include <SDL3/SDL.h>
+#include <vortex/platform/sdl_presentation.h>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -201,14 +202,12 @@ void checkFramebuffer()
     sprites.bank.images.push_back({wall, 1, 1, {1, 1, 1, 1}});
     sprites.objects.push_back({700, 580, 128, 90, 0});
     for (const auto size : {SDL_Point{320, 240}, SDL_Point{853, 480}}) {
-        std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface(
-            SDL_CreateSurface(size.x, size.y, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
-        require(bool(surface), SDL_GetError());
-        std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer(
-            SDL_CreateSoftwareRenderer(surface.get()), SDL_DestroyRenderer);
-        require(bool(renderer), SDL_GetError());
+        vortex::presentation::Display display;
+        require(display.openSurface(size.x,size.y,SDL_PIXELFORMAT_RGBA32),SDL_GetError());
+        auto* surface=display.surface();
+        auto* renderer=display.renderer();
         VideoRenderSettings video;
-        FirstPersonRenderer scan(renderer.get(), &video), dda(renderer.get(), &video);
+        FirstPersonRenderer scan(renderer, &video), dda(renderer, &video);
         // Replace geometry in place between frames with the same level address
         // and wall count. The new wall must be found through the new cells.
         for (const auto y : {0, 1536, 0}) {
@@ -220,7 +219,7 @@ void checkFramebuffer()
                 video.preferences.fisheyeEnabled = fisheye;
                 const auto draw = [&](FirstPersonRenderer& view) {
                     require(view.draw(level, camera, &wall, nullptr, &doors, &planes, &sprites) &&
-                            SDL_RenderPresent(renderer.get()), SDL_GetError());
+                            SDL_RenderPresent(renderer), SDL_GetError());
                 };
                 draw(scan);
                 const auto* pixels = static_cast<const std::uint8_t*>(surface->pixels);

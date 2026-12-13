@@ -21,6 +21,8 @@
 #include "extremis/render/first_person/materials/texture_preview.h"
 #include "extremis/gameplay/player/weapon_fire.h"
 
+#include <vortex/core/frame_metrics.h>
+#include <vortex/core/rational_time.h>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -42,7 +44,6 @@ namespace platform::sdl::video_profiling { class FrameProfiler; }
 enum class StartupCreditsResult;
 
 namespace app {
-namespace diagnostics { class GameplayFps; }
 class AppSession {
 public:
     explicit AppSession(bool vitalsDebug);
@@ -65,19 +66,19 @@ private:
 
     EventBatch pollEvents(SDL_Window*& window, SDL_Renderer*& renderer, std::optional<FirstPersonRenderer>& view,
         const LaunchOptions& options, const std::filesystem::path& dataDirectory,
-        UserSettings& settings, const std::filesystem::path& settingsPath, int& exitCode, std::uint64_t& previousTicks,
+        UserSettings& settings, const std::filesystem::path& settingsPath, int& exitCode, vortex::ActiveClock& sessionTime,
         PlayerInput& playerInput, GameAudio& gameAudio, const DoorControl& doorControl,
         player::DeathPresentation* deathPresentation,
         const VictorySession& victory, bool show3D, EventBatch result
 #ifdef EXTREMIS_DEBUG_MENU
         , DebugMenu& debugMenu, platform::sdl::video_profiling::FrameProfiler& profiler,
-        diagnostics::GameplayFps& fps
+        vortex::PresentRate& fps
 #endif
     );
 
     void openMenu(SDL_Window*& window, SDL_Renderer*& renderer, std::optional<FirstPersonRenderer>& view,
         const std::filesystem::path& dataDirectory, UserSettings& settings, const std::filesystem::path& settingsPath,
-        int& exitCode, std::uint64_t& previousTicks, PlayerInput& playerInput,
+        int& exitCode, vortex::ActiveClock& sessionTime, PlayerInput& playerInput,
         GameAudio& gameAudio, bool canResume, EventBatch& result);
 
     void transferLevel(SDL_Window* window, SDL_Renderer* renderer,
@@ -114,7 +115,7 @@ private:
 
     StartupCreditsResult playCommunication(SDL_Window* window, SDL_Renderer* renderer,
         const char* labPath, FirstPersonRenderer& firstPerson, GameAudio& gameAudio,
-        PlayerInput& playerInput, DoorControl& doorControl, std::uint64_t& previousTicks);
+        PlayerInput& playerInput, DoorControl& doorControl, vortex::ActiveClock& sessionTime);
     StartupCreditsResult playShuttle(SDL_Window* window, SDL_Renderer* renderer,
         const char* labPath, GameAudio& gameAudio, PlayerInput& playerInput,
         DoorControl& doorControl, std::optional<ItemSession::Travel>& shuttleTravel);

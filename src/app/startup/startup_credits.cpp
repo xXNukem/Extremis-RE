@@ -1,3 +1,5 @@
+#include <vortex/core/math/random.h>
+#include <vortex/input/sdl_input.h>
 #include <vortex/platform/sdl_presentation.h>
 #include <cstdint>
 #include <filesystem>
@@ -15,12 +17,11 @@ StartupCreditsResult showStartupCredits(SDL_Window* window, SDL_Renderer* render
     using namespace startup_credits;
 
     vortex::presentation::RenderState state(renderer,vortex::presentation::BlendState::Preserve);
-    if (!state.valid() || !SDL_SetRenderLogicalPresentation(renderer,640,400,SDL_LOGICAL_PRESENTATION_LETTERBOX))
+    if (!state.valid() || !vortex::presentation::logicalCanvas(renderer,640,400))
         return StartupCreditsResult::Error;
 
     auto result=StartupCreditsResult::Continue;
-    if (!SDL_SetRenderScale(renderer,1.f,1.f) ||
-        !SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND))
+    if (!SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND))
         result=StartupCreditsResult::Error;
 
     CreditsFont originalFont;
@@ -41,45 +42,31 @@ StartupCreditsResult showStartupCredits(SDL_Window* window, SDL_Renderer* render
     if (result==StartupCreditsResult::Continue) audio.start(gain);
 
     const auto windowId=SDL_GetWindowID(window);
-    auto previous=SDL_GetTicksNS();
-    const std::uint32_t launchSeed=std::uint32_t(mixBits(std::uint32_t(previous)));
+    const auto start=SDL_GetTicksNS();
+    const std::uint32_t launchSeed=vortex::math::hash32(std::uint32_t(start));
     double elapsed=0;
-    bool focused=(SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)!=0;
-    if (!focused) audio.setFocused(false);
-    while (result==StartupCreditsResult::Continue && elapsed<duration) {
-        SDL_Event event;
-        bool done=false;
-        while (SDL_PollEvent(&event)) {
-            if (event.type==SDL_EVENT_QUIT ||
-                (event.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID==windowId)) {
-                result=StartupCreditsResult::Quit;
-                done=true;
-            } else if (event.type==SDL_EVENT_KEY_DOWN && event.key.windowID==windowId && !event.key.repeat) {
-                if (result==StartupCreditsResult::Continue && startupSkipRequested(event,windowId))
-                    result=StartupCreditsResult::SkipAll;
-                done=true;
-            } else if (event.type==SDL_EVENT_WINDOW_FOCUS_LOST && event.window.windowID==windowId) {
-                focused=false;
-                audio.setFocused(false);
-            } else if (event.type==SDL_EVENT_WINDOW_FOCUS_GAINED && event.window.windowID==windowId) {
-                focused=true;
-                audio.setFocused(true);
-            }
-        }
-        if (done) break;
-        const auto now=SDL_GetTicksNS();
-        if (focused) elapsed+=double(now-previous)/1e9;
-        previous=now;
-        if (elapsed>=duration) break;
-        if (!drawCredit(renderer,font,elapsed,launchSeed)) {
-            result=StartupCreditsResult::Error;
-            break;
-        }
-        SDL_Delay(16);
-    }
+    vortex::input::WindowClock clock(windowId,(SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)!=0,start);
+    if (!clock.active()) audio.setFocused(false);
+    vortex::input::ModalTiming timing;
+    timing.focus=vortex::input::FocusTiming::sampled;
+    timing.delayMs=16;
+    timing.drain=true;
+    timing.drawLast=false;
+    const auto status=clock.play(timing,
+        [&] {return result!=StartupCreditsResult::Continue || elapsed>=duration;},
+        [&](const SDL_Event& event) {
+            if (event.type!=SDL_EVENT_KEY_DOWN || event.key.windowID!=windowId || event.key.repeat) return true;
+            if (startupSkipRequested(event,windowId)) result=StartupCreditsResult::SkipAll;
+            return false;
+        },
+        [&](double seconds) {elapsed+=seconds;},
+        [&] {return drawCredit(renderer,font,elapsed,launchSeed);},
+        [&](bool active) {audio.setFocused(active);});
+    if (status==vortex::input::PumpStatus::quit) result=StartupCreditsResult::Quit;
+    if (status==vortex::input::PumpStatus::failed) result=StartupCreditsResult::Error;
 
-    if (result==StartupCreditsResult::SkipAll) clearStartupSkipInput();
-    else SDL_ResetKeyboard();
+    if (result==StartupCreditsResult::SkipAll) vortex::input::resetKeyboard(vortex::input::Discard::keys);
+    else vortex::input::resetKeyboard();
     if (!state.restore())
         result=StartupCreditsResult::Error;
     return result;

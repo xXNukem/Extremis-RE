@@ -19,7 +19,7 @@ SurvivalSession::SurvivalSession(bool diagnostics) : diagnostics_(diagnostics)
 
 void SurvivalSession::handleInput(SurvivalInput input)
 {
-    if (input.suspendClock) wasActive_ = false;
+    if (input.suspendClock) intervals_.suspend();
 #ifdef EXTREMIS_DEBUG_MENU
     if (!diagnostics_) return;
     using Diagnostic = SurvivalInput::Diagnostic;
@@ -39,7 +39,7 @@ void SurvivalSession::handleInput(SurvivalInput input)
         if (!inventory_.detectorEnabled()) inventory_.toggleDetector();
         break;
     }
-    case Diagnostic::ResetVitals: vitals_.reset(); wasActive_ = false; break;
+    case Diagnostic::ResetVitals: vitals_.reset(); intervals_.suspend(); break;
     case Diagnostic::None: return;
     }
     SDL_Log("VITALS DIAGNOSTIC: health=%d oxygen=%d alive=%s; F10 resets vitals only, not the world",
@@ -50,7 +50,8 @@ void SurvivalSession::handleInput(SurvivalInput input)
 bool SurvivalSession::update(double seconds, bool simulationActive, GameAudio& audio, bool running, bool deferDeathSound,
                              std::uint16_t gameplayTicks)
 {
-    messages_.update(seconds,simulationActive && wasActive_ && alive());
+    const bool continuous=intervals_.beginFrame(simulationActive);
+    messages_.update(seconds,continuous && alive());
     if (simulationActive && alive() && gameplayTicks && inventory_.batteryMode()!=player::BatteryMode::Off) {
         const auto previousMode=inventory_.batteryMode();
         inventory_.updateBattery(gameplayTicks);
@@ -60,8 +61,8 @@ bool SurvivalSession::update(double seconds, bool simulationActive, GameAudio& a
         if (inventory_.batteryCharge()<4800) messages_.post(messages::Id::BatteryLow);
     }
     // The vitals keep their existing elapsed-time path.
-    vitals_.update(seconds,simulationActive && wasActive_,running);
-    wasActive_ = simulationActive && alive();
+    vitals_.update(seconds,continuous,running);
+    if (!alive()) intervals_.suspend();
     const auto death = vitals_.deathCause();
     if (death == announcedDeath_) return false;
     announcedDeath_ = death;

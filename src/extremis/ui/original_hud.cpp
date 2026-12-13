@@ -1,4 +1,6 @@
-#include <vortex/core/graphics/indexed_blit.h>
+#include <vortex/core/graphics/indexed_palette.h>
+#include <vortex/core/graphics/frame_operations.h>
+#include <vortex/core/graphics/indexed_overlay.h>
 #include <string_view>
 #include <cstddef>
 #include <array>
@@ -8,6 +10,7 @@
 #include <string>
 #include <vector>
 #include "extremis/ui/original_hud.h"
+#include "extremis/ui/frame_composition.h"
 #include "extremis/ui/localization.h"
 #include "extremis/ui/utf8_glyph.h"
 #include "vortex/core/graphics/color.h"
@@ -19,6 +22,12 @@
 
 namespace hud {
 namespace {
+vortex::IndexedMaterial material(const spr_format::Image& image,
+                                 const std::array<std::uint32_t,256>& colors,bool transparent=false)
+{
+    return {image.indices.data(),image.width,image.height,colors.data(),nullptr,transparent?0:-1};
+}
+
 void requireSize(const spr_format::Image& image, int w, int h)
 {
     if (image.width != w || image.height != h ||
@@ -104,19 +113,16 @@ Resources load(const std::filesystem::path& directory, unsigned paletteBank)
 
 Presentation presentation(int outputWidth, int outputHeight)
 {
-    if (outputWidth <= 0 || outputHeight <= 0) return {};
-    const float w = std::min(float(outputWidth), float(outputHeight) * 4 / 3);
-    const float h = w * 3 / 4;
-    return {(outputWidth-w)/2, (outputHeight-h)/2, w, h};
+    const auto fit=vortex::centeredFrame(outputWidth,outputHeight,4,3);
+    return {fit.x,fit.y,fit.width,fit.height};
 }
 
 Renderer::Renderer(Resources resources) : resources_(std::move(resources))
 {
     validate(resources_);
-    for (std::size_t i = 0; i < colors_.size(); ++i) {
-        const auto c = resources_.palette[i];
-        colors_[i] = vortex::packOpaqueRgb(c.r, c.g, c.b);
-    }
+    colors_=vortex::palette::pack(resources_.palette);
+    border_=vortex::OverlayBorder::sample(viewHeight,height,extremis::helmetMargin,
+        [this](int row,bool right){return panelBackgroundEdge(row,right);});
 }
 
 std::uint32_t Renderer::panelBackgroundEdge(int row, bool right) const
@@ -133,63 +139,46 @@ std::uint32_t Renderer::panelBackgroundEdge(int row, bool right) const
 }
 
 void Renderer::image(std::vector<std::uint32_t>& pixels, const spr_format::Image& sprite,
-                     int x, int y, bool transparent, int columns) const
+                     int x, int y, bool transparent) const
 {
-    const int count = columns < 0 ? sprite.width : std::clamp(columns,0,sprite.width);
-    vortex::IndexedMaterial material{sprite.indices.data(),sprite.width,sprite.height,colors_.data(),nullptr,transparent?0:-1};
-    vortex::composeIndexed(material,sprite.width,{0,0,count,sprite.height},
-                           pixels.data(),width,height,width,{x,y,count,sprite.height});
+    vortex::IndexedOverlay(pixels.data(),width,height,width).draw(material(sprite,colors_,transparent),x,y);
 }
 
 void Renderer::slime(std::vector<std::uint32_t>& pixels, unsigned phase) const
 {
-    if (phase>=30 || resources_.slime.size()!=16) return;
+    if (resources_.slime.empty()) return;
     // EXE file0x13bb4:43 splats;0x13b94 reads word offsets with stride4.
-    constexpr int splats[43][3]{
-        {7,77,0},{13,106,1},{22,16,2},{23,64,3},{42,38,4},
-        {40,74,5},{38,120,6},{51,97,7},{57,6,0},{62,50,1},
-        {72,118,2},{75,17,3},{88,63,4},{90,100,5},{94,25,6},
-        {109,1,7},{110,52,0},{116,90,1},{119,25,2},{133,57,3},
-        {139,117,4},{139,8,5},{157,40,6},{158,86,7},{174,12,0},
-        {181,59,1},{188,107,2},{191,27,3},{204,1,4},{212,64,5},
-        {221,124,6},{222,40,7},{225,8,0},{229,86,1},{250,26,2},
-        {251,72,3},{265,41,4},{266,117,5},{282,9,6},{283,63,7},
-        {287,100,0},{306,23,1},{312,66,2},
+    // Each alternating eight-frame group starts at bank offset 8 or 0.
+    constexpr vortex::OverlayCue splats[]{
+        {7,77,0,8},{13,106,1,0},{22,16,2,8},{23,64,3,0},{42,38,4,8},
+        {40,74,5,0},{38,120,6,8},{51,97,7,0},{57,6,0,8},{62,50,1,0},
+        {72,118,2,8},{75,17,3,0},{88,63,4,8},{90,100,5,0},{94,25,6,8},
+        {109,1,7,0},{110,52,0,8},{116,90,1,0},{119,25,2,8},{133,57,3,0},
+        {139,117,4,8},{139,8,5,0},{157,40,6,8},{158,86,7,0},{174,12,0,8},
+        {181,59,1,0},{188,107,2,8},{191,27,3,0},{204,1,4,8},{212,64,5,0},
+        {221,124,6,8},{222,40,7,0},{225,8,0,8},{229,86,1,0},{250,26,2,8},
+        {251,72,3,0},{265,41,4,8},{266,117,5,0},{282,9,6,8},{283,63,7,0},
+        {287,100,0,8},{306,23,1,0},{312,66,2,8},
     };
-    constexpr int drift[]{0,0,0,1,2,2,2,2};
-    for (unsigned i=0;i<43;++i) {
-        const int local=int(phase/2)-splats[i][2];
-        if (local<0 || local>=8) continue;
-        const auto& sprite=resources_.slime[local+((43-i)&1)*8];
-        vortex::composeIndexed({sprite.indices.data(),sprite.width,sprite.height,colors_.data(),nullptr,0},
-            sprite.width,{0,0,sprite.width,sprite.height},pixels.data(),width,viewHeight,width,
-            {splats[i][0]+drift[local],splats[i][1],sprite.width,sprite.height});
-    }
+    constexpr std::array<vortex::OverlayOffset,8> drift{{{0},{0},{0},{1},{2},{2},{2},{2}}};
+    vortex::IndexedOverlay(pixels.data(),width,viewHeight,width).animate(phase,2,drift,splats,
+        [&](unsigned i){return material(resources_.slime[i],colors_,true);});
 }
 
 void Renderer::corners(std::vector<std::uint32_t>& pixels) const
 {
     // 0x13cb8..0x13d87: copy row prefixes, mirror to right, bottom table reversed.
     constexpr std::array<int,10> counts{60,48,40,32,24,20,16,12,8,4};
-    for (int row = 0; row < 10; ++row) {
-        for (int bottom = 0; bottom < 2; ++bottom) {
-            const int y = bottom ? 140+row : row;
-            const int count = counts[bottom ? 9-row : row];
-            const auto& sprite = resources_.casque[bottom ? 3 : 2];
-            const vortex::IndexedMaterial material{sprite.indices.data(),sprite.width,sprite.height,colors_.data()};
-            const vortex::IndexedRect source{0,row,count,1};
-            vortex::composeIndexed(material,60,source,pixels.data(),width,height,width,{0,y,count,1});
-            vortex::composeIndexed(material,60,source,pixels.data(),width,height,width,
-                                   {width-count,y,count,1},vortex::IndexedSampling::Ratio,true);
-        }
-    }
+    const vortex::IndexedOverlay overlay(pixels.data(),width,viewHeight,width);
+    overlay.mirrorRows(material(resources_.casque[2],colors_),0,counts);
+    overlay.mirrorRows(material(resources_.casque[3],colors_),140,counts,true);
 }
 
 void Renderer::bar(std::vector<std::uint32_t>& pixels, int value, int maximum, int y) const
 {
     // 0x13fac..0x14014 / 0x140e8: overwrite the LEFT with the empty graphic.
-    const int missing = int(std::int64_t(maximum-std::clamp(value,0,maximum))*43/maximum);
-    if (missing) image(pixels,resources_.casque[18],68,y,false,missing);
+    vortex::IndexedOverlay(pixels.data(),width,height,width).prefix(
+        material(resources_.casque[18],colors_),68,y,maximum-std::clamp(value,0,maximum),maximum);
 }
 
 void Renderer::weaponView(std::vector<std::uint32_t>& pixels, const State& state) const
@@ -214,44 +203,35 @@ void Renderer::weaponView(std::vector<std::uint32_t>& pixels, const State& state
 void Renderer::weapon(std::vector<std::uint32_t>& pixels, const State& state) const
 {
     // Clear the unconnected display explicitly; this is an empty preview slot.
-    for (int y = 170; y < height; ++y)
-        std::fill_n(pixels.begin()+y*width+263,57,colors_[0]);
+    vortex::fillRect(pixels.data(),width,height,width,{263,170,57,height-170},colors_[0]);
     if (!state.weapon || *state.weapon >= resources_.weaponIcons.size()) return;
     const unsigned id = *state.weapon;
     image(pixels,resources_.weaponIcons[id],263,170);
     constexpr std::array<std::array<int,2>,6> positions{{
         {265,188},{265,191},{271,191},{287,193},{268,191},{269,192}}};
-    int number = std::clamp(state.ammunition,0,999);
-    for (int digit = 2; digit >= 0; --digit) {
-        image(pixels,resources_.casque[26+number%10],positions[id][0]+digit*4,positions[id][1]);
-        number /= 10;
-    }
+    vortex::visitDigits(std::clamp(state.ammunition,0,999),3,[&](unsigned column,unsigned digit) {
+        image(pixels,resources_.casque[26+digit],positions[id][0]+int(column)*4,positions[id][1]);
+    },vortex::DigitOrder::rightFirst);
 }
 
 int Renderer::message(std::vector<std::uint32_t>& pixels, std::string_view text, int y) const
 {
-    int x = 8;
-    const auto localized=localization::translate(text); text=localized;
-    for (std::size_t i=0;i<text.size();) {
-        const auto decoded=localization::glyph(text,i); i+=decoded.bytes;
-        const unsigned char character=decoded.base;
-        if (y+10 > viewHeight) break;
-        if (character == '\n') continue; // Original CR controls the newline.
-        if (character == '\r') { x = 8; y += 11; continue; }
-        if (character == ' ') { x += 9; }
-        else if (const auto index = glyph(character)) {
-            const auto& sprite = resources_.casque[*index];
-            if(decoded.mark=='i') {
-                vortex::composeIndexed({sprite.indices.data(),sprite.width,sprite.height,colors_.data(),nullptr,0},
-                    sprite.width,{0,0,sprite.width,sprite.height},pixels.data(),width,height,width,
-                    {x,y,sprite.width,sprite.height},vortex::IndexedSampling::Ratio,true,true);
-            } else image(pixels,sprite,x,y,true);
-            if(decoded.mark && decoded.mark!='i') localization::markPixels(pixels,x,y,sprite.width,sprite.height,colors_[255],decoded.mark);
-            x += sprite.width+1;
-        }
-        if (x > 312) { x = 8; y += 11; }
-    }
-    return y+14;
+    const auto localized=localization::translate(text);
+    const vortex::GlyphRun run{localized,[&](std::string_view input,std::size_t offset) {
+        const auto g=localization::glyph(input,offset);
+        if (g.base=='\n') return vortex::BitmapGlyph{{0,g.bytes,vortex::GlyphKind::skip}};
+        if (g.base=='\r') return vortex::BitmapGlyph{{0,g.bytes,vortex::GlyphKind::line}};
+        if (g.base==' ') return vortex::BitmapGlyph{{9,g.bytes,vortex::GlyphKind::gap}};
+        const auto index=glyph(g.base);
+        if (!index) return vortex::BitmapGlyph{{0,g.bytes}};
+        const auto& s=resources_.casque[*index];
+        return vortex::BitmapGlyph{{s.width+1,g.bytes},
+            {s.indices.data(),s.width,s.height,0,0,0,g.mark=='i'}, {},
+            localization::accents(g.mark,s.width,s.height)};
+    }};
+    const vortex::TextCanvas<std::uint32_t> target{
+        pixels.data(),width,height,width,colors_.data(),0,nullptr,colors_[255]};
+    return target.draw(run,{8,y,11,312,viewHeight,vortex::TextWrap::afterGlyph,10}).y+14;
 }
 
 bool Renderer::draw(std::vector<std::uint32_t>& pixels, const State& state) const
@@ -265,21 +245,16 @@ bool Renderer::draw(std::vector<std::uint32_t>& pixels, const State& state) cons
     image(pixels,resources_.casque[19],125,155);
     const auto radar = state.detector.phase ? 5+std::min(*state.detector.phase,7u) : 4;
     image(pixels,resources_.casque[radar],0,171);
+    const vortex::IndexedOverlay dial(pixels.data(),width,height,width,vortex::IndexedRect{0,171,46,29});
     if (state.detector.phase) for(unsigned i=0;i<std::min(state.detector.count,10u);++i) {
         const auto& contact=state.detector.contacts[i];
         const auto& dot=resources_.casque[13+std::min(contact.intensity,2u)];
         // DOS blitter 0x233f–0x2346 applies the SPR anchor before clipping.
-        if (contact.x<=dot.anchorX-dot.width || contact.x>45+dot.anchorX ||
-            contact.y<=171+dot.anchorY-dot.height || contact.y>199+dot.anchorY) continue;
-        const int left=contact.x-dot.anchorX,top=contact.y-dot.anchorY;
-        vortex::composeIndexed({dot.indices.data(),dot.width,dot.height,colors_.data(),nullptr,0},
-            dot.width,{0,0,dot.width,dot.height},pixels.data()+171*width,46,29,width,
-            {left,top-171,dot.width,dot.height});
+        dial.draw(material(dot,colors_,true),contact.x,contact.y,dot.anchorX,dot.anchorY);
     }
 
     // Original inventory renderer 0x141d3..0x14200 clears inclusive rectangle.
-    for (int y = 155; y <= 196; ++y)
-        std::fill_n(pixels.begin()+y*width+183,59,colors_[0]);
+    vortex::fillRect(pixels.data(),width,height,width,{183,155,59,42},colors_[0]);
     equipment(pixels,state);
     bar(pixels,state.oxygen,288000,162);
     bar(pixels,state.health,1000,178);

@@ -50,9 +50,7 @@ public:
     std::optional<audio::PlaybackStats> effectStatistics(std::size_t id);
 private:
     std::unique_ptr<audio::Player> player_;
-    bool doorRequested_ = false, destructionAlarmRequested_ = false;
     std::uint64_t reportedCompletions_ = 0;
-    bool enabled_ = false;
     bool effectsMuted_ = false;
     float masterGain_ = 1.f;
     std::optional<DeathSound> death_;

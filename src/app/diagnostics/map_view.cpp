@@ -6,7 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
+#include "extremis/resources/map_geometry.h"
 
 namespace {
 SDL_Color wallColor(std::uint16_t type)
@@ -43,26 +43,6 @@ bool drawPlayerMarker(SDL_Renderer* renderer, SDL_FPoint position, double angle)
 bool drawMap(SDL_Renderer* renderer, const game_lab::Level& level, bool showPolygons,
              const Camera* camera)
 {
-    float minX = std::numeric_limits<float>::max();
-    float minY = minX;
-    float maxX = std::numeric_limits<float>::lowest();
-    float maxY = maxX;
-    bool hasVertices = false;
-    for (const auto& sector : level.sectors) {
-        for (const auto& vertex : sector.vertices) {
-            const float x = std::uint32_t(sector.gx) + vertex.x;
-            const float y = std::uint32_t(sector.gy) + vertex.y;
-            minX = std::min(minX, x);
-            minY = std::min(minY, y);
-            maxX = std::max(maxX, x);
-            maxY = std::max(maxY, y);
-            hasVertices = true;
-        }
-    }
-    if (!hasVertices) {
-        return true;
-    }
-
     int width = 0, height = 0;
     if (!SDL_GetRenderOutputSize(renderer, &width, &height)) {
         return false;
@@ -72,54 +52,19 @@ bool drawMap(SDL_Renderer* renderer, const game_lab::Level& level, bool showPoly
     }
     // Recalculate each frame so resizing and pixel-density changes fit naturally.
     const float margin = std::min(32.0f, std::min(width, height) * 0.1f);
-    const float spanX = maxX - minX;
-    const float spanY = maxY - minY;
-    const float scale = std::min((width - 2 * margin) / std::max(spanX, 1.0f),
-                                 (height - 2 * margin) / std::max(spanY, 1.0f));
-    const float left = (width - spanX * scale) * 0.5f;
-    const float top = (height - spanY * scale) * 0.5f;
-    const auto projectWorld = [&](double x, double y) {
-        return SDL_FPoint{float(left + (x - minX) * scale),
-                         float(top + (maxY - y) * scale)};
-    };
-    const auto project = [&](const game_lab::Sector& sector,
-                             const game_lab::Vertex& vertex) {
-        const float x = std::uint32_t(sector.gx) + vertex.x;
-        const float y = std::uint32_t(sector.gy) + vertex.y;
-        return projectWorld(x, y);
+    const auto map=game_lab::mapGeometry(level,showPolygons ? game_lab::MapLayers::inspectorContours :
+        game_lab::MapLayers::inspectorWalls,[](auto type){return 1u+type;});
+    const auto projection=map.fit(vortex::IndexedRect{0,0,width,height},margin,vortex::MapFit::continuous);
+    if (!projection) return true;
+    if (!map.visit(*projection,[&](auto a,auto b,auto style) {
+        const auto ink=style ? wallColor(std::uint16_t(style-1)) : SDL_Color{80,210,220,255};
+        return setColor(renderer,ink) && SDL_RenderLine(renderer,float(a.x),float(a.y),float(b.x),float(b.y));
+    })) return false;
+    const auto project=[&](vortex::Point p) {
+        const auto xy=projection->project(p);
+        return SDL_FPoint{float(xy.x),float(xy.y)};
     };
 
-    // Draw contours first so wall colors and entity markers remain intact.
-    if (showPolygons) {
-        if (!setColor(renderer, {80, 210, 220, 255})) {
-            return false;
-        }
-        for (const auto& sector : level.sectors) {
-            for (const auto& polygon : sector.polygons) {
-                if (polygon.vertices.size() < 2) {
-                    continue;
-                }
-                for (std::size_t i = 0; i < polygon.vertices.size(); ++i) {
-                    const auto a = project(sector, sector.vertices[polygon.vertices[i]]);
-                    const auto b = project(sector, sector.vertices[
-                        polygon.vertices[(i + 1) % polygon.vertices.size()]]);
-                    if (!SDL_RenderLine(renderer, a.x, a.y, b.x, b.y)) {
-                        return false;
-                    }
-                }
-            }
-        }
-    }
-    for (const auto& sector : level.sectors) {
-        for (const auto& wall : sector.walls) {
-            const auto a = project(sector, sector.vertices[wall.vertexA]);
-            const auto b = project(sector, sector.vertices[wall.vertexB]);
-            if (!setColor(renderer, wallColor(wall.type)) ||
-                !SDL_RenderLine(renderer, a.x, a.y, b.x, b.y)) {
-                return false;
-            }
-        }
-    }
     // Draw markers after walls so entities remain visible at wall vertices.
     const float markerSize = std::min(6.0f, margin);
     for (const auto& sector : level.sectors) {
@@ -129,7 +74,7 @@ bool drawMap(SDL_Renderer* renderer, const game_lab::Level& level, bool showPoly
             case 0x4000: color = {255, 70, 70, 255}; break;
             case 0x5000: color = {70, 230, 100, 255}; break;
             }
-            const auto point = project(sector, sector.vertices[entity.vertex]);
+            const auto point = project(game_lab::worldVertex(sector,entity.vertex));
             const SDL_FRect marker{point.x - markerSize * 0.5f,
                                    point.y - markerSize * 0.5f,
                                    markerSize, markerSize};
@@ -138,5 +83,5 @@ bool drawMap(SDL_Renderer* renderer, const game_lab::Level& level, bool showPoly
             }
         }
     }
-    return !camera || drawPlayerMarker(renderer, projectWorld(camera->x, camera->y), camera->angle);
+    return !camera || drawPlayerMarker(renderer, project({camera->x,camera->y}), camera->angle);
 }

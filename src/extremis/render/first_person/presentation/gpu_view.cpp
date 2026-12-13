@@ -1,10 +1,7 @@
-#include "extremis/ui/frame_composition.h"
 #include "vortex/gpu/presenter.h"
 #include "gpu_view.h"
 
 #include <SDL3/SDL.h>
-#include <algorithm>
-#include <cmath>
 
 namespace extremis::render_detail {
 using namespace vortex;
@@ -13,9 +10,7 @@ namespace {
 constexpr auto format=SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 }
 GpuView::GpuView(SDL_Renderer* r):renderer(r),device(gpu::presenterDevice(r)),
-    catalog_(device,{wallBaseColor(0),wallBaseColor(0x2000),wallBaseColor(0x3000)},true) {
-    for (int y=0;y<hud::viewHeight;++y) margins.push_back(helmetMargin(y));
-}
+    catalog_(device,{wallBaseColor(0),wallBaseColor(0x2000),wallBaseColor(0x3000)},true) {}
 GpuView::~GpuView()=default;
 bool GpuView::validate(SDL_Renderer* renderer) {
     GpuView view(renderer);
@@ -25,8 +20,8 @@ bool GpuView::validate(SDL_Renderer* renderer) {
     sprites::Bank emptyBank;
     gpu::Sprites sprites(view.device);
     gpu::Materials materials(view.device);
-    platform::sdl::FrameTexture target(SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA32,SDL_TEXTUREACCESS_TARGET,4,4));
-    return target && SDL_GetPointerProperty(SDL_GetTextureProperties(target.get()),SDL_PROP_TEXTURE_GPU_TEXTURE_POINTER,nullptr)
+    presentation::FrameTarget target;
+    return target.prepare(renderer,4,4,presentation::FrameSource::Gpu)
         && sprites.initialize(format,emptyBank) && materials.initialize({{nullptr,{0,0,0}}});
 }
 
@@ -34,36 +29,18 @@ bool GpuView::init() {
     return device && scene.initialize() && compositor.initialize();
 }
 bool GpuView::world(const fp::View& v,const fp::SceneStyle& style,const WallMaterials& materials) {
-    auto& p=v.projection;
-    if(!init() || !catalog_.render(scene,v,style,materials.bank,materials.overrideTexture,
-                                 {5.0/6.0,style.fisheye?0.20:0.0})) return false;
-    if(width!=p.width || height!=p.height) output.reset();
-    width=p.width; height=p.height;
-    return true;
+    return init() && catalog_.renderCatalog(scene,v,style,materials,{5.0/6.0,style.fisheye?0.20:0.0});
 }
-bool GpuView::present(const std::vector<Uint32>& overlay,const hud::Renderer* hud,PaletteTint tint,int outW,int outH,bool native,const original_map::Renderer* map,bool entry,unsigned fade,bool logical) {
-    const OverlayLayout layout{width,height,hud::width,hud::viewHeight,hud::height,native};
-    const int targetW=entry ? layout.logicalWidth : width;
-    const int h=entry ? layout.logicalRows : hud ? layout.rows() : height;
-    if(!output || h!=fullHeight || targetW!=outputWidth) {
-        auto candidate=platform::sdl::createFrameTexture(renderer,targetW,h,SDL_PIXELFORMAT_RGBA32,SDL_TEXTUREACCESS_TARGET);
-        if (!candidate) return false;
-        output=std::move(candidate);
-        fullHeight=h;outputWidth=targetW;
-    }
-    auto* target=static_cast<SDL_GPUTexture*>(SDL_GetPointerProperty(SDL_GetTextureProperties(output.get()),SDL_PROP_TEXTURE_GPU_TEXTURE_POINTER,nullptr));
-    if(!target) return SDL_SetError("Missing SDL GPU target texture");
+bool GpuView::present(const OverlayFrame& frame,const hud::Renderer* hud,PaletteTint tint,int outW,int outH,
+                      const original_map::Renderer* map,bool entry,unsigned fade,bool logical) {
+    const auto& layout=frame.request().layout;
+    const auto extent=layout.output(hud || entry,entry,logical ? 0.f : 4.f/3);
+    if (!output.prepare(renderer,extent.width,extent.height,presentation::FrameSource::Gpu)) return false;
+    auto* target=output.beginGpu();
+    if (!target) return false;
     gpu::OverlayLayers layers;
     layers.logicalTarget=entry;
-    if (hud || entry) layers.pixels=&overlay;
-    if (hud) {
-        panelEdges.resize((hud::height-hud::viewHeight)*2);
-        for (int row=0;row<hud::height-hud::viewHeight;++row) {
-            panelEdges[row*2]=hud->panelBackgroundEdge(row,false);
-            panelEdges[row*2+1]=hud->panelBackgroundEdge(row,true);
-        }
-        layers.edgeColors=&panelEdges;
-    }
+    if (hud || entry) layers.pixels=&frame.image();
     if (map) {
         layers.backdrop=&map->backdropPalette();
         layers.backdropKey=1;
@@ -74,11 +51,8 @@ bool GpuView::present(const std::vector<Uint32>& overlay,const hud::Renderer* hu
         channels=tintChannels(tint,entry && !fade,fade);
         layers.channels=&channels;
     }
-    if (!compositor.draw(scene.colorTarget(),target,layout,margins,layers)) return false;
-    if(logical || (!hud && !entry)) return SDL_RenderTexture(renderer,output.get(),nullptr,nullptr);
-    float aspect=entry?4.f/3:(4.f/3)*(width/(320.f*(height/150.f)));
-    float w=std::min(float(outW),outH*aspect);
-    SDL_FRect dst{(outW-w)/2,(outH-w/aspect)/2,w,w/aspect};
-    return SDL_RenderTexture(renderer,output.get(),nullptr,&dst);
+    if (!compositor.drawLayers(scene.colorTarget(),target,layout,layers,hud ? &hud->border() : nullptr))
+        return false;
+    return output.queue(nullptr,outW,outH,extent.aspect);
 }
 }

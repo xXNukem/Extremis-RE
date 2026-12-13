@@ -1,4 +1,6 @@
-#include <vortex/core/graphics/indexed_blit.h>
+#include <vortex/core/graphics/indexed_palette.h>
+#include <vortex/core/graphics/indexed_overlay.h>
+#include <vortex/core/graphics/frame_tween.h>
 #include <string_view>
 #include <cstddef>
 #include <array>
@@ -27,7 +29,7 @@ void requireImage(const std::vector<spr_format::Image>& bank, std::size_t index,
 }
 void validate(const Resources& r)
 {
-    if(r.pickupMovie.frames.size()!=5 || std::any_of(r.pickupMovie.frames.begin(),r.pickupMovie.frames.end(),
+    if(r.pickupMovie.frames.size()!=pickupClip.length || std::any_of(r.pickupMovie.frames.begin(),r.pickupMovie.frames.end(),
         [](const auto& frame){return frame.size()!=64000;})) throw std::runtime_error("Invalid pickup ANM");
     if (r.keyboard.size()!=10 || r.supplies.size()!=31 || r.weapons.size()!=26 ||
         r.inventory.size()!=27 || r.letters.size()!=76 || r.reader.size()!=5 || r.plan.size()!=5 || r.codes.size()!=10 || r.elevator.size()!=10)
@@ -67,50 +69,36 @@ std::optional<unsigned> letter(unsigned char c)
         case '!': return 65; case '\'': return 66; case ',': return 67; case '.': return 68; }
     return {};
 }
-// INVENT_T.SPR is the original inventory's shaded 5x9 alphabet. Compose on
-// copies of INVENT_A.SPR, in palette indices, before the normal draw path.
+// INVENT_T.SPR has a three-pixel gap for missing letters. The baked title
+// strips scale accent positions with the glyphs. The menu keeps native marks.
+auto inventoryRun(const std::vector<spr_format::Image>& alphabet,std::string_view text,
+                  bool baked,float scale=1.f)
+{
+    return vortex::GlyphRun{text,[&alphabet,baked,scale](std::string_view input,std::size_t offset) {
+        const auto g=localization::glyph(input,offset);
+        const auto id=letter(g.base);
+        if (!id) return vortex::BitmapGlyph{{4,g.bytes}};
+        const auto& s=alphabet[*id];
+        const char mark=baked && (g.mark=='i' || g.mark=='l') ? 'e' : g.mark;
+        return vortex::BitmapGlyph{{s.width+1,g.bytes},
+            {s.indices.data(),s.width,s.height,0,0,0,mark=='i'}, {},
+            localization::accents(mark,int(s.width*scale),s.height)};
+    }};
+}
 void inventoryLine(spr_format::Image& target, const std::vector<spr_format::Image>& alphabet,
                    std::string_view value, int left, int top, int available, bool orange=false)
 {
-    struct Character { localization::Glyph glyph; int width; };
-    std::vector<Character> characters;
-    int width=0;
-    for(std::size_t i=0;i<value.size();) {
-        const auto g=localization::glyph(value,i); i+=g.bytes;
-        const auto id=letter(g.base);
-        const int w=id?alphabet[*id].width:3;
-        characters.push_back({g,w}); width+=w+1;
-    }
-    if(width) --width;
-    const float scale=width>available?float(available)/width:1.f;
-    int advance=0;
-    const auto pixel=[&](int x,int y,std::uint8_t index) {
-        if(x>=0 && x<target.width && y>=0 && y<target.height)
-            target.indices[y*target.width+x]=index;
-    };
-    for(const auto& character:characters) {
-        const auto id=letter(character.glyph.base);
-        const int origin=left+int(advance*scale);
-        if(id) {
-            const auto& source=alphabet[*id];
-            std::array<std::uint8_t,256> colors{};
-            if(orange) for(unsigned i=0;i<256;++i) colors[i]=std::clamp(int(i)-217,0,5)+67;
-            vortex::blitIndexed(source.indices.data(),source.width,source.height,source.width,
-                {0,0,source.width,source.height},target.indices.data(),target.width,target.height,target.width,
-                {origin,top,source.width,source.height},254,{false,false,orange?colors.data():nullptr,scale});
-            const int middle=origin+int(source.width*scale/2);
-            const auto mark=character.glyph.mark;
-            if(mark) {
-                const std::uint8_t ink=orange?67:216;
-                if(mark=='a') pixel(middle+1,top-1,ink);
-                else if(mark=='g') pixel(middle-1,top-1,ink);
-                else if(mark=='u') {pixel(middle-1,top-1,ink);pixel(middle+1,top-1,ink);}
-                else if(mark=='c') {pixel(middle,top+source.height,ink);pixel(middle-1,top+source.height+1,ink);}
-                else {pixel(middle-1,top-1,ink);pixel(middle+1,top-2,ink);}
-            }
-        }
-        advance+=character.width+1;
-    }
+    const auto scale=inventoryRun(alphabet,value,true).fit(available,1);
+    static const auto colors=[] {
+        std::array<std::uint8_t,256> result{};
+        for (unsigned i=0;i<256;++i) result[i]=std::clamp(int(i)-217,0,5)+67;
+        return result;
+    }();
+    const vortex::TextCanvas<std::uint8_t> canvas{target.indices.data(),target.width,target.height,
+        target.width,nullptr,254,orange?colors.data():nullptr,std::uint8_t(orange?67:216)};
+    vortex::TextLayout box{left,top};
+    box.columnScale=scale;
+    canvas.draw(inventoryRun(alphabet,value,true,scale),box);
 }
 void localizedInventory(std::vector<spr_format::Image>& bank,
                         const std::vector<spr_format::Image>& alphabet,
@@ -123,8 +111,9 @@ void localizedInventory(std::vector<spr_format::Image>& bank,
     // Base text occupies x=70..109 in the 184x180 sprite. The connector ends
     // at x=69 and the separate section panel begins at screen x=180.
     constexpr int bands[][2]={{2,22},{29,39},{48,68},{74,94},{98,118},{122,133}};
-    for(const auto& band:bands) for(int y=band[0];y<band[1];++y)
-        std::fill_n(bank[0].indices.begin()+y*bank[0].width+70,40,254);
+    for(const auto& band:bands)
+        vortex::fillIndexed(bank[0].indices.data(),bank[0].width,bank[0].height,bank[0].width,
+                            {70,band[0],40,band[1]-band[0]},254);
     const auto base=[&](int y,std::string_view first,std::string_view second={}) {
         inventoryLine(bank[0],alphabet,first,70,y,40);
         if(!second.empty()) inventoryLine(bank[0],alphabet,second,70,y+9,40);
@@ -165,16 +154,9 @@ void localizedInventory(std::vector<spr_format::Image>& bank,
         auto& sprite=bank[6+n];
         // The title interior is uniformly palette 223 under the original
         // glyphs. Restore only that interior; the four border edges remain.
-        for(int y=2;y<22;++y)
-            std::fill_n(sprite.indices.begin()+y*sprite.width+2,67,223);
+        vortex::fillIndexed(sprite.indices.data(),sprite.width,sprite.height,sprite.width,{2,2,67,20},223);
         const auto centered=[&](std::string_view line,int y) {
-            int width=0;
-            for(std::size_t i=0;i<line.size();) {
-                const auto g=localization::glyph(line,i); i+=g.bytes;
-                const auto id=letter(g.base);
-                width+=(id?alphabet[*id].width:3)+1;
-            }
-            if(width) --width;
+            const int width=std::max(0,inventoryRun(alphabet,line,true).width()-1);
             inventoryLine(sprite,alphabet,line,2+(67-std::min(width,61))/2,y,61);
         };
         centered(titles[n][0],titleTop[n]);
@@ -213,10 +195,7 @@ Resources load(const std::filesystem::path& directory)
 Renderer::Renderer(Resources resources): resources_(std::move(resources))
 {
     validate(resources_);
-    for (std::size_t i=0;i<256;++i) {
-        const auto c=resources_.palette[i];
-        colors_[i]=vortex::packOpaqueRgb(c.r, c.g, c.b);
-    }
+    colors_=vortex::palette::pack(resources_.palette);
     for(unsigned i=0;i<2;++i) {
         localizedInventory_[i]=resources_.inventory;
         localizedInventory(localizedInventory_[i],resources_.letters,
@@ -228,10 +207,9 @@ void Renderer::image(std::vector<std::uint32_t>& pixels, const spr_format::Image
                      int clipLeft, int clipRight) const
 {
     // EXE 0x233f/0x2346 subtracts the per-image pivot before clipping.
-    x-=s.anchorX; y-=s.anchorY;
-    vortex::IndexedMaterial material{s.indices.data(),s.width,s.height,colors_.data(),nullptr,transparent?0:-1};
-    vortex::composeIndexed(material,s.width,{0,0,s.width,s.height},
-                           pixels.data()+clipTop*320+clipLeft,clipRight-clipLeft,clipBottom-clipTop,320,{x-clipLeft,y-clipTop,s.width,s.height});
+    const vortex::IndexedRect clip{clipLeft,clipTop,clipRight-clipLeft,clipBottom-clipTop};
+    vortex::IndexedOverlay(pixels.data(),320,200,320,clip).draw(
+        {s.indices.data(),s.width,s.height,colors_.data(),nullptr,transparent?0:-1},x,y,s.anchorX,s.anchorY);
 }
 void Renderer::smallText(std::vector<std::uint32_t>& pixels, std::string_view text, int x, int y, bool tiny) const
 {
@@ -241,26 +219,17 @@ void Renderer::smallText(std::vector<std::uint32_t>& pixels, std::string_view te
 }
 void Renderer::menuText(std::vector<std::uint32_t>& pixels, std::string_view text, int y, bool selected) const
 {
-    const auto localized=localization::translate(text); text=localized;
-    int width=0;
-    for (std::size_t i=0;i<text.size();) { const auto decoded=localization::glyph(text,i); i+=decoded.bytes; const auto id=letter(decoded.base); width+=id ? resources_.letters[*id].width+1 : 4; }
-    const float factor=localization::current()!=localization::Language::English && width>176 ? 176.f/width : 1.f;
-    int x=72+int((176-width*factor)/2);
-    // EXE 0x1ce21 centers within 176 pixels; 0x1d0a2 suppresses blinking text.
+    // EXE 0x1ce21 centers within 176 pixels. 0x1d0a2 suppresses blinking text.
     if (selected) return;
-    for (std::size_t i=0;i<text.size();) {
-        const auto decoded=localization::glyph(text,i); i+=decoded.bytes;
-        const auto id=letter(decoded.base);
-        if (id) {
-            const auto& s=resources_.letters[*id];
-            const bool flip=decoded.mark=='i';
-            vortex::composeIndexed({s.indices.data(),s.width,s.height,colors_.data()},s.width,
-                {0,0,s.width,s.height},pixels.data()+146*320+72,176,41,320,
-                {x-72,y-146,s.width,s.height},vortex::IndexedSampling::Ratio,flip,flip,factor);
-            if(decoded.mark && decoded.mark!='i') localization::markPixels(pixels,x,y,s.width,s.height,colors_[102],decoded.mark);
-            x+=int((s.width+1)*factor);
-        } else x+=int(4*factor);
-    }
+    const auto localized=localization::translate(text);
+    const auto run=inventoryRun(resources_.letters,localized,false);
+    const float factor=localization::current()!=localization::Language::English ? run.fit(176) : 1.f;
+    vortex::TextLayout box{72+int((176-run.width()*factor)/2),y};
+    box.columnScale=factor;
+    box.roundEach=true;
+    const vortex::TextCanvas<std::uint32_t> canvas{pixels.data(),320,200,320,colors_.data(),
+        -1,nullptr,colors_[102],vortex::IndexedRect{72,146,176,41}};
+    canvas.draw(run,box);
 }
 void Renderer::code(std::vector<std::uint32_t>& pixels, const State& s, bool interactive) const
 {
@@ -280,11 +249,8 @@ void Renderer::code(std::vector<std::uint32_t>& pixels, const State& s, bool int
     if (showExit) {
         const auto label=localization::byId("menu.exit",localization::current());
         const int left=88, top=92, width=4*int(label.size())+6;
-        for (int row=0;row<12;++row) {
-            auto start=pixels.begin()+(top+row)*320+left;
-            std::fill_n(start,width,colors_[key==keypadExit ? 102 : 220]);
-            if (row>0 && row<11) std::fill_n(start+1,width-2,colors_[0]);
-        }
+        vortex::fillRect(pixels.data(),320,200,320,{left,top,width,12},colors_[key==keypadExit ? 102 : 220]);
+        vortex::fillRect(pixels.data(),320,200,320,{left+1,top+1,width-2,10},colors_[0]);
         smallText(pixels,label,left+3,top+2);
     }
     if (!s.notice.empty()) { smallText(pixels,s.notice,77,36); return; }
@@ -314,8 +280,7 @@ void Renderer::supply(std::vector<std::uint32_t>& pixels, const State& s, bool w
     if (!weapon && kind>=7) return;
     image(pixels,bank[weapon?kind+6:kind<3?kind+7:kind==6?11:10],75,32);
     if(!weapon && localization::current()!=localization::Language::English) {
-        for(int row=34;row<56;++row)
-            std::fill_n(pixels.begin()+row*320+77,67,colors_[220]);
+        vortex::fillRect(pixels.data(),320,200,320,{77,34,67,22},colors_[220]);
         constexpr const char* ids[]={"modal.supply_battery","modal.supply_oxygen","modal.supply_energy",
             "modal.supply_card","modal.supply_card","modal.supply_card","modal.supply_bomb"};
         const auto label=localization::byId(ids[kind],localization::current());
@@ -328,11 +293,11 @@ void Renderer::supply(std::vector<std::uint32_t>& pixels, const State& s, bool w
         image(pixels,bank[28+kind-3],214,36);
     } else if (!weapon) image(pixels,bank[26],145,32);
     const unsigned number=(!weapon && kind<2)?amount/(kind==0?9:18):amount;
-    for (unsigned i=0,div=100;i<3;++i,div/=10)
-        image(pixels,bank[16+(number/div)%10],(weapon?220:221)+6*int(i),36);
+    vortex::visitDigits(number,3,[&](unsigned i,unsigned digit) {
+        image(pixels,bank[16+digit],(weapon?220:221)+6*int(i),36);
+    });
     if(localization::current()!=localization::Language::English) {
-        for(int row=32;row<47;++row)
-            std::fill_n(pixels.begin()+row*320+145,106,colors_[223]);
+        vortex::fillRect(pixels.data(),320,200,320,{145,32,106,15},colors_[223]);
         const bool card=!weapon && kind>=3 && kind<=5;
         const auto label=localization::byId(weapon?"modal.ammo":card?"modal.number":"modal.condition",
                                             localization::current());
@@ -365,8 +330,7 @@ void Renderer::supply(std::vector<std::uint32_t>& pixels, const State& s, bool w
         // Original question and choice sprites retain their DOS presentation.
         image(pixels,bank[s.selection==0?15:14],s.selection==0?117:90,96);
     } else {
-        for(int row=64;row<109;++row)
-            std::fill_n(pixels.begin()+row*320+77,60,colors_[220]);
+        vortex::fillRect(pixels.data(),320,200,320,{77,64,60,45},colors_[220]);
         const auto language=localization::current();
         const auto question=localization::byId("modal.take_question",language);
         const auto split=language==localization::Language::Spanish?std::size_t(7):std::size_t(11);
@@ -393,8 +357,7 @@ void Renderer::cards(std::vector<std::uint32_t>& pixels, const State& s) const
         if (family<3) image(pixels,bank[19+family],203,50+31*int(pocket));
         ++pocket;
     }
-    for (int row=0;row<41;++row)
-        std::fill_n(pixels.begin()+(146+row)*320+72,176,colors_[254]);
+    vortex::fillRect(pixels.data(),320,200,320,{72,146,176,41},colors_[254]);
     unsigned count=0;
     for (int card:s.cards) if (card>=0) ++count;
     if (!count) menuText(pixels,s.elevator?"No elevator card":"No security card",146,false);
@@ -412,8 +375,7 @@ void Renderer::cards(std::vector<std::uint32_t>& pixels, const State& s) const
     menuText(pixels,"Exit",146+11*int(count?count:1),s.selection==count && !s.blinkVisible);
     // Rejection owns the menu region until navigation or confirmation.
     if (!s.notice.empty()) {
-        for (int row=0;row<41;++row)
-            std::fill_n(pixels.begin()+(146+row)*320+72,176,colors_[254]);
+        vortex::fillRect(pixels.data(),320,200,320,{72,146,176,41},colors_[254]);
         menuText(pixels,s.notice,146,false);
         if (!count) menuText(pixels,"Exit",157,s.selection==0 && !s.blinkVisible);
     }
@@ -428,8 +390,7 @@ void Renderer::inventory(std::vector<std::uint32_t>& pixels, const State& s) con
     constexpr int rows[]{14,41,60,86,110,134}; // EXE file 0x1aafa.
     if (section<5) image(pixels,bank[6+section],180,11);
     if (s.blinkVisible) image(pixels,bank[section==5?26:1+section],139,rows[section]);
-    for (int row=146;row<187;++row)
-        std::fill_n(pixels.begin()+row*320+72,176,colors_[254]);
+    vortex::fillRect(pixels.data(),320,200,320,{72,146,176,41},colors_[254]);
     if (s.inventoryUse) {
         if (section==0) {
             using Mode=player::BatteryMode;
@@ -507,7 +468,8 @@ bool Renderer::draw(std::vector<std::uint32_t>& pixels, const State& state) cons
         }
         if(state.phase!=Phase::Opening) {
             const int percent=state.phase==Phase::CardInsert?5*int(std::min(state.frame,20u)):100;
-            image(pixels,bank[5],62+16*percent/100,percent==100?41:125-85*percent/100,true,54,125,62,258);
+            const vortex::FrameTween card{percent,100};
+            image(pixels,bank[5],card.between(62,78),percent==100?41:card.between(125,40),true,54,125,62,258);
         }
         if(state.phase==Phase::Opening || state.phase==Phase::CardInsert) break;
         const int handY=state.phase==Phase::HandIn?123-2*int(state.frame):87-16*int(std::min(state.selection,3u));
@@ -550,7 +512,7 @@ std::string cardName(int packed)
     if (packed<0) return {};
     const unsigned kind=unsigned(packed)>>12, value=unsigned(packed)&0xfff;
     std::string result(1,kind==0?'E':kind==1?'C':'N');
-    result+=char('0'+value/100%10); result+=char('0'+value/10%10); result+=char('0'+value%10);
+    vortex::visitDigits(value,3,[&](unsigned,unsigned digit){result+=char('0'+digit);});
     return result;
 }
 }

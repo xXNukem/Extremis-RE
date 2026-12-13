@@ -164,6 +164,12 @@ void session()
     map.update(1./160,true); check(map.state()->markerVisible,"21st tick did not toggle marker");
     map.update(21./160,true); check(!map.state()->markerVisible,"Second blink did not restore");
     map.update(21./160,false); check(!map.state()->markerVisible,"Unfocused map clock advanced");
+    map.update((21.-5e-10)/160,true);
+    check(map.state()->markerVisible,"Blink threshold tolerance was lost");
+    map.update(21./160,true);
+    check(map.state()->markerVisible,"Threshold tolerance advanced a complete cycle");
+    map.update(1e-9/160,true);
+    check(!map.state()->markerVisible,"Map failed to wrap");
     const int health=player.vitals().health(), ammunition=player.inventory().ammunition();
     std::uint16_t battery=900; player.inventory().takeSupply(battery); player.inventory().toggleDetector();
     player.update(0,true,audio); const int oxygen=player.vitals().oxygen(), charge=player.inventory().batteryCharge();
@@ -278,23 +284,28 @@ void originals(const std::filesystem::path& directory)
     std::filesystem::create_directories("build/map-debug");
     check(SDL_SaveBMP(surface.get(),"build/map-debug/level1-map.bmp"),"Cannot save map preview");
     session.beginFrame(0); session.update(21./160,true); draw(session.state());
+    const auto markedMap=surfaceBytes(surface.get());
+    check(session.state()->markerVisible && markedMap!=firstMap,"Marker did not appear at tick 21");
     check(SDL_SaveBMP(surface.get(),"build/map-debug/level1-marker.bmp"),"Cannot save marker preview");
     draw(nullptr); check(surfaceBytes(surface.get())==normal,"Closing map did not restore HUD/scene/palette");
-    draw(session.state()); check(surfaceBytes(surface.get())!=normal,"Reopened map missing");
+    draw(session.state()); check(surfaceBytes(surface.get())==markedMap,"Reopened map lost its marker");
     draw(nullptr); check(surfaceBytes(surface.get())==normal,"Repeated close left map pixels");
     // The full-screen enhanced modal must cover both lower corners, rather
     // than being routed through the helmet-shaped HUD margin composition.
     bool enhanced=true;
     view.setEnhancedMapPreference(&enhanced);
     draw(session.state());
-    check(surfaceBytes(surface.get())!=firstMap,"Enhanced option still drew the DOS sprite map");
+    check(surfaceBytes(surface.get())!=markedMap,"Enhanced option still drew the DOS sprite map");
     for(int x:{4,315}) {
         Uint8 r=0,g=0,b=0,a=0;
         check(SDL_ReadSurfacePixel(surface.get(),x,220,&r,&g,&b,&a) &&
               g>=18 && g>r && g>b && a==255,"Helmet stencil clipped an enhanced-map corner");
     }
     enhanced=false;
-    draw(session.state()); check(surfaceBytes(surface.get())==firstMap,"Classic map changed after toggling enhanced map off");
+    draw(session.state()); check(surfaceBytes(surface.get())==markedMap,"Classic map changed after toggling enhanced map off");
+    session.beginFrame(0); session.update(21./160,true); draw(session.state());
+    check(!session.state()->markerVisible && surfaceBytes(surface.get())==firstMap,
+          "Classic map did not recover its initial frame on the second blink");
     draw(nullptr); check(surfaceBytes(surface.get())==normal,"Enhanced map damaged the live HUD frame");
     std::cout<<"30 original maps, real IJEKAH transfer, modal enemies and SDL palette/HUD restoration passed\n";
 }

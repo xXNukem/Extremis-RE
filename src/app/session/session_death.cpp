@@ -1,3 +1,4 @@
+#include <vortex/platform/sdl_presentation.h>
 #include <filesystem>
 #include "app_session.h"
 
@@ -33,16 +34,13 @@ AppSession::DeathFrame AppSession::advanceDeathPresentation(SDL_Window* window, 
         return DeathFrame::Inactive;
     }
 
-    const auto* keys=SDL_GetKeyboardState(nullptr);
-    bool held=false; for(int i=0;i<SDL_SCANCODE_COUNT;++i) held|=keys[i];
     if(SDL_GetKeyboardFocus()==window)
-        deathPresentation.advance(elapsedSeconds,deathKey,held);
+        deathPresentation.advance(elapsedSeconds,deathKey,vortex::input::anyKeyHeld());
     if(deathPresentation.takeSoundStart()) gameAudio.beginDeath(
         deathPresentation.cause()==player::DeathCause::Oxygen ? GameAudio::DeathSound::Oxygen :
         deathPresentation.cause()==player::DeathCause::SelfDestruction ? GameAudio::DeathSound::SelfDestruction : GameAudio::DeathSound::Health);
     if(deathPresentation.takeSoundStop()) gameAudio.stopEffects();
-    if(!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
-       !drawDeath(firstPerson,deathPresentation) || !SDL_RenderPresent(renderer)) {
+    if(!vortex::presentation::presentFrame(renderer,[&]{return drawDeath(firstPerson,deathPresentation);})) {
         SDL_Log("Death presentation failed: %s",SDL_GetError()); return DeathFrame::Error;
     }
     // DOS body scroll has no explicit wait. The port uses 32 ms
@@ -72,8 +70,7 @@ AppSession::DeathFrame AppSession::beginDeathPresentation(SDL_Renderer* renderer
         deathPresentation->begin(deathCause,firstPerson.frame());
         items.clearInput(); playerInput.invalidateContext();
         doorControl.beginFrame(false);
-        if(!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer) ||
-           !drawDeath(firstPerson,*deathPresentation) || !SDL_RenderPresent(renderer)) {
+        if(!vortex::presentation::presentFrame(renderer,[&]{return drawDeath(firstPerson,*deathPresentation);})) {
             SDL_Log("Death presentation failed: %s",SDL_GetError()); return DeathFrame::Error;
         }
         return DeathFrame::Presented;

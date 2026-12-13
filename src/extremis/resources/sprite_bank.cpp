@@ -22,19 +22,14 @@ std::vector<std::uint8_t> read(const std::filesystem::path& path)
         throw std::runtime_error("Truncated monster resource");
     return bytes;
 }
-Bank colorImages(std::vector<spr_format::Image> indexed,
+Bank colorImages(const std::vector<spr_format::Image>& indexed,
                  const std::array<wall_textures::Rgb, 256>& palette)
 {
     Bank bank;
-    bank.images.reserve(indexed.size());
-    for (auto& source : indexed) {
-        Image image{{source.width, source.height, {}}, source.anchorX, source.anchorY,
-                    std::move(source.indices)};
-        if (source.width>0 && source.height>0)
-            image.texture=vortex::expandIndexedTexture(image.indices.data(),source.width,source.height,
-                1,source.width,source.width,source.height,palette);
-        bank.images.push_back(std::move(image));
-    }
+    bank.appendIndexed(indexed,[](const auto& s,auto) {
+        return vortex::sprites::IndexedImageSource{{s.indices.data(),s.indices.size(),s.width,s.height},
+                                                  s.anchorX,s.anchorY};
+    },&palette);
     return bank;
 }
 } // namespace

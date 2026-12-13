@@ -4,6 +4,7 @@
 #include "extremis/cinematics/original_elevator.h"
 #include "extremis/audio/game_audio.h"
 #include <SDL3/SDL.h>
+#include <vortex/platform/sdl_presentation.h>
 #include <iostream>
 #include <string_view>
 
@@ -25,9 +26,9 @@ int main(int argc,char** argv) {
             return 0;
         }
         if(!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
-        SDL_Window* window=nullptr;SDL_Renderer* renderer=nullptr;
-        if(!SDL_CreateWindowAndRenderer("Extremis elevator preview",960,720,0,&window,&renderer))
-            throw std::runtime_error(SDL_GetError());
+        vortex::presentation::Display display;
+        if(!display.open({"Extremis elevator preview",960,720})) throw std::runtime_error(SDL_GetError());
+        auto [window,renderer]=display.handles();
         int status=0;
         {
             GameAudio audio;audio.load(argv[1]);
@@ -39,6 +40,6 @@ int main(int argc,char** argv) {
                 if(result!=StartupCreditsResult::Continue) {status=result==StartupCreditsResult::Error?1:0;break;}
             }
         }
-        SDL_DestroyRenderer(renderer);SDL_DestroyWindow(window);SDL_Quit();return status;
+        display.close();SDL_Quit();return status;
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';SDL_Quit();return 1;}
 }

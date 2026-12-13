@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include "extremis/resources/game_lab.h"
-#include "vortex/core/geometry/point.h"
+#include "vortex/core/geometry/opening_geometry.h"
 
 #include <array>
 #include <optional>
@@ -14,16 +14,19 @@ namespace doors {
 namespace dos {
 constexpr std::uint16_t opening = 0x0100;
 constexpr std::uint16_t locked = 0x0400;
+// The leaf is already retracted at 60. Passage starts at 61 on the
+// ascending stroke and crossing refreshes phase 64, retaining the lock.
+inline constexpr vortex::OpeningPhases phases{{90,opening},60,61,64,locked,true};
 constexpr std::uint8_t phase(std::uint16_t state) { return state & 0xff; }
 // DOS 0x11484–0x1148b: BL after shifting the original counter word.
 constexpr std::uint8_t increment(std::uint16_t counter) { return (counter >> 1) & 0xff; }
 std::uint16_t update(std::uint16_t state, std::uint8_t delta);
 // One snapshot, one update per entry; neither reads a clock nor resets it.
 void updateTable(std::vector<std::uint16_t>& states, std::uint16_t counter);
-constexpr bool leafVisible(std::uint16_t state) { return phase(state) < 60; }
-constexpr bool connected(std::uint16_t state) { return (state & 0x01ff) != 0; }
+constexpr bool leafVisible(std::uint16_t state) { return phases.visible(state); }
+constexpr bool connected(std::uint16_t state) { return phases.active(state); }
 // Entry condition only: movement geometry still decides whether passage occurs.
-constexpr bool passageBranchEnabled(std::uint16_t state) { return (state & 0x01ff) > 0x013c; }
+constexpr bool passageBranchEnabled(std::uint16_t state) { return phases.passable(state); }
 } // namespace dos
 
 using Point = vortex::Point;

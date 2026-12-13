@@ -1,5 +1,5 @@
 #pragma once
-#include <vortex/core/graphics/overlay_layout.h>
+#include <vortex/core/graphics/overlay_frame.h>
 #include <cstdint>
 #include <vector>
 #include "extremis/ui/ambient_effects.h"
@@ -14,17 +14,17 @@
 #include "extremis/ui/original_hud.h"
 #include "extremis/ui/original_interactions.h"
 #include "extremis/ui/original_map.h"
-#include "vortex/render/first_person/scene_renderer.h"
+#include "vortex/render/first_person/ray_world.h"
 #include "extremis/render/first_person/scene/ray_queries.h"
 #include "extremis/render/first_person/presentation/video_render_settings.h"
-#include "platform/sdl/video/frame_texture.h"
+#include <vortex/platform/sdl_presentation.h>
 
 #include <memory>
 #include <utility>
 
 struct SDL_Renderer;
 struct SDL_Texture;
-namespace extremis::render_detail { class StaticRayGrid; class GpuView; }
+namespace extremis::render_detail { class GpuView; }
 namespace platform::sdl::video_profiling { class FrameProfiler; }
 namespace vortex::first_person { class RenderWorkers; }
 
@@ -51,11 +51,14 @@ public:
     void enableRenderWorkers();
     // Borrow the live Gameplay preference, just as this renderer borrows video settings.
     void setEnhancedMapPreference(const bool* enabled) { enhancedMapPreference_=enabled; }
-    // Call when replacing the active level or its static geometry.
     void clearSurfacePaint();
+    // Import static walls and material IDs, repeating on level replacement
+    // or static edits. Without an explicit binding draw reads live geometry.
     void setRaycastLevel(const game_lab::Level& level);
     const std::vector<std::uint32_t>& frame() const;
-    bool hasResidentFrame() const { return residentFrame_; }
+    bool hasResidentFrame() const {
+        return overlay_.ready() && overlay_.request().key==vortex::OverlayKey::zero;
+    }
     bool drawResidentEntry(extremis::PaletteTint,unsigned fade=0,bool logical=false);
     bool drawFrame(const std::vector<std::uint32_t>& pixels);
     bool draw(const game_lab::Level& level, const Camera& camera,
@@ -76,34 +79,22 @@ public:
               const vortex::effects::ParticleVisuals* particleVisuals = nullptr);
 
 private:
-    bool resizeFrame(int width, int height, bool withHud);
-    bool presentFrame(bool withHud, int outputWidth, int outputHeight,
-                      const hud::Renderer* hudRenderer = nullptr, extremis::PaletteTint tint = {});
+    bool presentFrame(int outputWidth, int outputHeight, const hud::Renderer*, extremis::PaletteTint);
 
     SDL_Renderer* renderer_;
     const VideoRenderSettings& video_;
     const bool* enhancedMapPreference_ = nullptr;
     [[maybe_unused]] platform::sdl::video_profiling::FrameProfiler* profiler_;
-    std::unique_ptr<extremis::render_detail::StaticRayGrid> rayGrid_;
+    vortex::first_person::RayWorld rayWorld_;
+    const game_lab::Level* rayLevel_{};
 #ifdef EXTREMIS_VORTEX_GPU
     std::unique_ptr<extremis::render_detail::GpuView> gpu_;
 #endif
-    platform::sdl::FrameTexture uploadTexture_;
-    platform::sdl::FrameTexture pickupTexture_;
-    std::vector<std::uint32_t> pixels_;
-    std::vector<std::uint32_t> composed_;
-    std::vector<std::uint32_t> tinted_;
-    // Widescreen composition: extended world with the original 320x200 HUD
-    // overlaid in the middle; cinematics still use their native 4:3 frame.
-    vortex::OverlayCoordinates overlayCoordinates_;
-    std::vector<std::uint32_t> wideComposed_;
+    vortex::presentation::FrameTarget uploadTexture_;
+    vortex::presentation::FrameTarget pickupTexture_;
+    vortex::OverlayFrame overlay_;
+    vortex::OverlayComposer compositor_;
     vortex::first_person::RenderBuffers worldBuffers_;
     vortex::FisheyeEffect fisheye_{{5.0 / 6.0, 0.20}};
-    std::vector<std::uint32_t> mapBackground_;
-    bool showingMap_ = false, frameReady_ = false;
-    int width_ = 0, height_ = 0;
-    bool residentFrame_=false;
-    bool withHud_ = false;
-    bool nativeComposed_ = false; // Native device output vs integer DOS scaling.
     std::unique_ptr<vortex::first_person::RenderWorkers> renderWorkers_;
 };

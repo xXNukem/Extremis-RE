@@ -1,4 +1,5 @@
 #include <vortex/core/geometry/box_contact.h>
+#include <vortex/core/math/heading.h>
 #include <cstddef>
 #include <cstdint>
 #include "extremis/world/objet_collision.h"
@@ -62,12 +63,7 @@ Point constrainObjets(const game_lab::Level& level, unsigned sectorIndex,
             const int normal=normals[unsigned(face)];
             // DOS 0x10ff7 / 0x3e9e: normalize each angle to [-360,360]
             // before subtracting; preserve the sign at the antipodal tie.
-            const auto signedAngle = [](int angle) {
-                while (angle > 360) angle -= 720;
-                while (angle < -360) angle += 720;
-                return angle;
-            };
-            const int delta = signedAngle(signedAngle(*enemyAngle)-signedAngle(normal));
+            const int delta=vortex::signedHeadingDelta(*enemyAngle,normal,720);
             *enemyAngle = std::uint16_t((int(*enemyAngle)+(delta < 0 ? -80 : 80)+720)%720);
         }
     });

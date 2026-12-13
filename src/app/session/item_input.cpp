@@ -13,30 +13,21 @@ bool ItemSession::requestContextualAction(const Camera& camera, const collision:
 
 bool ItemSession::handleEvent(const SDL_Event& event, std::uint32_t windowId)
 {
-    if (event.type==SDL_EVENT_WINDOW_FOCUS_LOST && event.window.windowID==windowId) {
+    using vortex::input::ModalEvent;
+    const auto transition=keysDown_.handle(event,windowId);
+    if (transition==ModalEvent::focusLost) {
         action_=Action::None; inventoryRequested_=take_=injector_=oxygen_=false;
-        resumeAnimation_=true; keysDown_.clear();
+        resumeAnimation_=true;
         return false;
     }
-    if (event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_MOUSE_BUTTON_UP)
-        return event.button.windowID==windowId && (modal() || inventoryRequested_);
-    if (event.type==SDL_EVENT_MOUSE_MOTION)
-        return event.motion.windowID==windowId && (modal() || inventoryRequested_);
-    if (event.type==SDL_EVENT_MOUSE_WHEEL)
-        return event.wheel.windowID==windowId && (modal() || inventoryRequested_);
-    if ((event.type!=SDL_EVENT_KEY_DOWN && event.type!=SDL_EVENT_KEY_UP) ||
-        event.key.windowID!=windowId) return false;
+    if (transition==ModalEvent::pointer) return modal() || inventoryRequested_;
+    if (transition==ModalEvent::ignored || transition==ModalEvent::focusGained) return false;
+    if (transition==ModalEvent::invalidKey) return modal();
     const auto key=event.key.scancode;
-    if (key<=SDL_SCANCODE_UNKNOWN || key>=SDL_SCANCODE_COUNT) return modal();
     const bool gameplayAction=key==SDL_SCANCODE_E || key==SDL_SCANCODE_I ||
                               key==SDL_SCANCODE_Z || key==SDL_SCANCODE_X;
-    if (event.type==SDL_EVENT_KEY_UP) {
-        keysDown_.update(key,false,false);
-        return modal() || inventoryRequested_ || gameplayAction;
-    }
-    const bool held=keysDown_[key];
-    keysDown_.update(key,true,event.key.repeat);
-    if (held || event.key.repeat) return modal() || gameplayAction;
+    if (transition==ModalEvent::release) return modal() || inventoryRequested_ || gameplayAction;
+    if (transition==ModalEvent::repeat) return modal() || gameplayAction;
     if (!modal() && inventoryRequested_) {
         // I and Escape may arrive in one SDL pump before the opening update.
         if (key==SDL_SCANCODE_I || key==SDL_SCANCODE_ESCAPE)

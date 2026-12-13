@@ -1,6 +1,7 @@
 #pragma once
 #include <vortex/effects/indexed_starfield.h>
-#include <vortex/core/frame_sequence.h>
+#include <vortex/core/timeline.h>
+#include "extremis/world/pit_clock.h"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -41,14 +42,16 @@ private:
     Resources resources_;
     Scene scene_=Scene::Startup;
     bool escape_=false,cut_=false,waiting_=false,textDone_=false,tick_=true,fade_=false;
-    unsigned frame_=0,ticks_=0,total_=0,script_=0,characters_=1,hangarStep_=0,c_=0,delta_=0,brightness_=100;
+    vortex::PulsedFrames<std::uint16_t> movie_;
+    vortex::StageSequence<Scene,std::uint16_t> hangar_{Scene::Hangar};
+    unsigned ticks_=0,total_=0,script_=0,characters_=1,delta_=0,brightness_=100;
     int y_=150;
-    std::array<int,9> states_{};
+    vortex::RevealSequence<9> instruments_;
     vortex::effects::IndexedStarfield stars_;
     std::array<std::uint32_t,256> palette_{};
     std::vector<std::uint8_t> canvas_,background_;
     std::vector<std::uint32_t> pixels_=std::vector<std::uint32_t>(64000,255);
     std::vector<int> cues_;
-    vortex::FixedFrameClock pit_,retrace_;
+    vortex::PresentationClock clock_{extremis::pit::rate,70,vortex::CounterMode::count,0,vortex::PulseMode::discard};
 };
 }

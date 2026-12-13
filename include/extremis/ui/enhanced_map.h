@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+#include <vortex/core/graphics/vector_map.h>
 
 struct Camera;
 namespace game_lab { struct Level; }
@@ -20,11 +21,7 @@ struct Landmark {
 std::vector<Landmark> landmarks(const game_lab::Level& level);
 // Projected markers are grouped when multiple same-kind panels occupy nearly
 // the same pixels. Badges never overlap; displaced badges retain their anchor.
-struct Badge {
-    LandmarkKind kind;
-    int anchorX,anchorY,x,y,radiusX,radiusY;
-    unsigned count;
-};
+using Badge=vortex::MapLabel<LandmarkKind>;
 std::vector<Badge> layoutBadges(const game_lab::Level& level,const Camera& camera);
 
 // Draw an independent 320x200 phosphor display; the application presents it as

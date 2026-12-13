@@ -13,6 +13,8 @@
 #include "view_layout.h"
 
 #include <SDL3/SDL.h>
+#include <vortex/platform/sdl_presentation.h>
+#include <vortex/input/sdl_input.h>
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -91,24 +93,27 @@ void measure(SDL_Renderer* renderer, const game_lab::Level& level, const Camera&
     FirstPersonRenderer firstPerson(renderer, &settings, profile ? &profiler : nullptr);
     firstPerson.enableRenderWorkers();
     firstPerson.setRaycastLevel(level);
-    int width=0, height=0, sync=0;
-    require(SDL_GetRenderOutputSize(renderer,&width,&height) && SDL_GetRenderVSync(renderer,&sync));
+    int width=0, height=0;
+    const auto interval=vortex::presentation::syncInterval(renderer);
+    require(SDL_GetRenderOutputSize(renderer,&width,&height) && interval.has_value());
+    const int sync=*interval;
     const auto layout=viewLayout(width,height,true,settings);
     std::array<std::vector<double>, 3 + stages.size()> samples;
     for (auto& values:samples) values.reserve(frames);
     for (int i=-12; i<frames; ++i) {
-        SDL_Event event;
-        while (SDL_PollEvent(&event))
-            if (event.type==SDL_EVENT_QUIT || event.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED)
-                throw std::runtime_error("Benchmark interrupted");
+        if (vortex::input::pollWindow(0,[](const SDL_Event& event) {
+                return !vortex::input::closeRequested(event,0,true);
+            })!=vortex::input::PumpStatus::ready) throw std::runtime_error("Benchmark interrupted");
         if (profile) profiler.beginFrame();
         const auto start=SDL_GetTicksNS();
-        require(SDL_SetRenderDrawColor(renderer,0,0,0,255) && SDL_RenderClear(renderer));
-        require(firstPerson.draw(level,camera,nullptr,&walls,&doors,planes,&objects,&hud,{},
-                                 nullptr,nullptr,nullptr,&enemies.scene(),&enemies.effects().objects(),nullptr,nullptr,tint,nullptr,
-                                 &enemies.goreDecals(),&enemies.goreVisuals()));
-        const auto queued=SDL_GetTicksNS();
-        require(SDL_RenderPresent(renderer));
+        Uint64 queued=0;
+        require(vortex::presentation::presentFrame(renderer,[&] {
+            const bool ok=firstPerson.draw(level,camera,nullptr,&walls,&doors,planes,&objects,&hud,{},
+                    nullptr,nullptr,nullptr,&enemies.scene(),&enemies.effects().objects(),nullptr,nullptr,tint,nullptr,
+                    &enemies.goreDecals(),&enemies.goreVisuals());
+            queued=SDL_GetTicksNS();
+            return ok;
+        }));
         const auto presented=SDL_GetTicksNS();
         if (i<0) continue;
         samples[0].push_back((queued-start)*1e-6);
@@ -125,16 +130,15 @@ void measure(SDL_Renderer* renderer, const game_lab::Level& level, const Camera&
             require(presenter.draw(level,camera,nullptr,&walls,&doors,planes,&objects,&hud,{},
                                  nullptr,nullptr,nullptr,&enemies.scene(),&enemies.effects().objects(),nullptr,nullptr,tint,nullptr,
                                  &enemies.goreDecals(),&enemies.goreVisuals()));
-            SDL_Surface* read=SDL_RenderReadPixels(renderer,nullptr);
-            require(read!=nullptr);
-            auto* rgba=SDL_ConvertSurface(read,SDL_PIXELFORMAT_RGBA32);
-            SDL_DestroySurface(read);
-            require(rgba!=nullptr);
+            auto rgba=vortex::presentation::readFrame(renderer);
+            require(bool(rgba));
             return rgba;
         };
         FirstPersonRenderer cpu(renderer,&settings);
-        auto* expected=capture(cpu);
-        auto* actual=capture(firstPerson);
+        auto expected=capture(cpu);
+        auto actual=capture(firstPerson);
+        if (expected->w!=actual->w || expected->h!=actual->h)
+            throw std::runtime_error("Mismatched capture dimensions");
         size_t differences=0;
         for(int y=0;y<actual->h;++y) for(int x=0;x<actual->w;++x) {
             auto* a=static_cast<Uint8*>(actual->pixels)+y*actual->pitch+x*4;
@@ -145,13 +149,13 @@ void measure(SDL_Renderer* renderer, const game_lab::Level& level, const Camera&
                  <<" differences="<<differences<<"/"<<actual->w*actual->h<<"\n";
         if(differences && SDL_getenv("EXTREMIS_CAPTURE_DIR")) {
             auto base=std::filesystem::path(SDL_getenv("EXTREMIS_CAPTURE_DIR"))/(preset+"-"+view+"-"+std::to_string(bool(planes))+"-"+std::to_string(settings.preferences.fisheyeEnabled));
-            SDL_SaveBMP(expected,(base.string()+"-cpu.bmp").c_str());
-            SDL_SaveBMP(actual,(base.string()+"-gpu.bmp").c_str());
+            SDL_SaveBMP(expected.get(),(base.string()+"-cpu.bmp").c_str());
+            SDL_SaveBMP(actual.get(),(base.string()+"-gpu.bmp").c_str());
         }
         if (const char* path=SDL_getenv("EXTREMIS_FRAME_REFERENCE")) {
-            auto* file=SDL_LoadBMP(path);
-            auto* reference=file ? SDL_ConvertSurface(file,SDL_PIXELFORMAT_RGBA32) : nullptr;
-            if (file) SDL_DestroySurface(file);
+            using vortex::presentation::FrameSurface;
+            FrameSurface file(SDL_LoadBMP(path));
+            FrameSurface reference(file ? SDL_ConvertSurface(file.get(),SDL_PIXELFORMAT_RGBA32) : nullptr);
             bool matches=reference && reference->w==actual->w && reference->h==actual->h;
             for (int y=0;matches && y<actual->h;++y) {
                 const auto* row=static_cast<const Uint8*>(reference->pixels)+y*reference->pitch;
@@ -162,14 +166,8 @@ void measure(SDL_Renderer* renderer, const game_lab::Level& level, const Camera&
                     break;
                 }
             }
-            if (reference) SDL_DestroySurface(reference);
-            if (!matches || differences) {
-                SDL_DestroySurface(actual);
-                SDL_DestroySurface(expected);
-                throw std::runtime_error("Original frame comparison failed");
-            }
+            if (!matches || differences) throw std::runtime_error("Original frame comparison failed");
         }
-        SDL_DestroySurface(actual);SDL_DestroySurface(expected);
     }
 
     // Inspect candidates outside the timed presentation loop.
@@ -223,37 +221,23 @@ int main(int argc,char** argv)
         if (profile) throw std::runtime_error("Profile requires a build with EXTREMIS_DEBUG_MENU");
 #endif
         require(SDL_Init(windowed?SDL_INIT_VIDEO:SDL_INIT_EVENTS));
-        auto* window=windowed?SDL_CreateWindow("Extremis render benchmark",960,600,
-            (fullscreen?SDL_WINDOW_FULLSCREEN:0) | SDL_WINDOW_HIGH_PIXEL_DENSITY):nullptr;
-        if (windowed) require(window!=nullptr);
-        auto* surface=windowed?nullptr:SDL_CreateSurface(1920,1080,SDL_PIXELFORMAT_RGBA8888);
-        if (!windowed) require(surface!=nullptr);
-        auto* renderer=windowed?platform::sdl::createBackendRenderer(window):SDL_CreateSoftwareRenderer(surface);
-        require(renderer!=nullptr);
+        vortex::presentation::Display output;
+        if (windowed) {
+            require(output.open({"Extremis render benchmark",960,600,
+                    (fullscreen?SDL_WINDOW_FULLSCREEN:0) | SDL_WINDOW_HIGH_PIXEL_DENSITY},
+                    [](SDL_Window* w){return platform::sdl::createBackendRenderer(w);}));
+        } else require(output.openSurface(1920,1080));
+        auto* renderer=output.renderer();
         const char* backend=SDL_getenv("EXTREMIS_RENDER_BACKEND");
         if ((mode=="presentation" || (SDL_getenv("EXTREMIS_FRAME_REFERENCE") && backend &&
             std::string_view(backend)=="gpu")) && !platform::sdl::activeGpuApi(renderer))
             throw std::runtime_error("Presentation validation requires an active Vortex GPU backend");
-        int defaultSync=0;
-        require(SDL_GetRenderVSync(renderer,&defaultSync));
-        const auto display=window?SDL_GetDisplayForWindow(window):0;
-        const auto* displayMode=display?SDL_GetCurrentDisplayMode(display):nullptr;
-        int maxW=0,maxH=0;
-        if (displayMode) {
-            maxW=int(std::lround(displayMode->w*displayMode->pixel_density));
-            maxH=int(std::lround(displayMode->h*displayMode->pixel_density));
-        }
-        int count=0;
-        if (auto** modes=display?SDL_GetFullscreenDisplayModes(display,&count):nullptr) {
-            for (int i=0;i<count;++i) {
-                const int w=int(std::lround(modes[i]->w*modes[i]->pixel_density));
-                const int h=int(std::lround(modes[i]->h*modes[i]->pixel_density));
-                if (std::int64_t(w)*h>std::int64_t(maxW)*maxH) {maxW=w; maxH=h;}
-            }
-            SDL_free(modes);
-        }
+        const auto defaultSync=vortex::presentation::syncInterval(renderer);
+        require(defaultSync.has_value());
+        const auto info=vortex::presentation::displayInfo(output.window(),{},true,vortex::presentation::DisplayBasis::current);
+        const auto maxW=info.maximum.width,maxH=info.maximum.height;
         std::cerr << "SDL " << SDL_GetVersion() << ' ' << SDL_GetRendererName(renderer)
-                  << " default_sync=" << defaultSync << " Hz=" << (displayMode?displayMode->refresh_rate:0)
+                  << " default_sync=" << *defaultSync << " Hz=" << info.refreshHz
                   << " max=" << maxW << 'x' << maxH << '\n';
         auto data=game_lab::loadLevel(argv[1],zone);
         auto& level=data.level;
@@ -308,7 +292,7 @@ int main(int argc,char** argv)
         } else if(mode=="presentation") {
             require(verifyLevelPresentation(renderer,level,camera,doors,walls,objects,enemies,hud,directory));
         } else if (mode=="integration") {
-            require(SDL_SetRenderVSync(renderer,0));
+            require(vortex::presentation::changeSync(renderer,0).applied);
             enemies.setEnhancedGore(true);
             auto world=collision::staticWorld(level);
             player::Vitals vitals;
@@ -341,13 +325,13 @@ int main(int argc,char** argv)
             }
         } else if (mode=="sync") {
             settings.preferences.aspectChoice=0;
-            for (int i=0;i<repeats;++i) for (int interval:{defaultSync,1,0}) {
-                require(SDL_SetRenderVSync(renderer,interval));
+            for (int i=0;i<repeats;++i) for (int interval:{*defaultSync,1,0}) {
+                require(vortex::presentation::changeSync(renderer,interval).applied);
                 measure(renderer,level,camera,doors,walls,&planes,objects,enemies,hud,settings,
                         "sync","arrival",frames,false);
             }
         } else {
-            require(SDL_SetRenderVSync(renderer,0));
+            require(vortex::presentation::changeSync(renderer,0).applied);
             for (int i=0;i<repeats;++i) for (int view=0;view<2;++view) {
                 const auto& pose=view?open:camera;
                 std::vector<SDL_Point> sizes{{320,200},{1280,720},{1920,1080}};
@@ -364,9 +348,7 @@ int main(int argc,char** argv)
                 }
             }
         }
-        SDL_DestroyRenderer(renderer);
-        if (surface) SDL_DestroySurface(surface);
-        if (window) SDL_DestroyWindow(window);
+        output.close();
         SDL_Quit();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
