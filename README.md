@@ -82,7 +82,6 @@ Enhanced gore is disabled by default to preserve the original experience. Both r
 
 Metal has been validated natively on macOS. Native Direct3D 12 testing identified storage buffer and window presentation incompatibilities addressed in beta.2 and beta.3.
 
-The current public release is [v0.2.0-beta.5](https://github.com/xXNukem/Extremis-RE/releases/tag/v0.2.0-beta.5). Extended gameplay and cross-platform validation remain ongoing.
 
 ### Feature status
 
