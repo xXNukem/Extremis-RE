@@ -231,3 +231,12 @@ if(EXTREMIS_TEST_DATA_DIR)
     add_test(NAME native_menu COMMAND port_menu_tests "${PROJECT_BINARY_DIR}/native-menu" "${EXTREMIS_TEST_DATA_DIR}/CASQUE.SPR")
     add_test(NAME native_anm COMMAND anm_tests "${EXTREMIS_TEST_DATA_DIR}/A_ARME.ANM")
 endif()
+
+if(EXTREMIS_TEST_DATA_DIR)
+    add_test(NAME extremis_world COMMAND extremis_levels "${test_lab}" 0)
+    set_tests_properties(extremis_world PROPERTIES PASS_REGULAR_EXPRESSION
+        "regions=15 vertices=302 polygons=52 routes=100 boundaries=295 portals=30 entities=37 dynamics=15.*images=120 texels=447430")
+    add_test(NAME extremis_catalog COMMAND extremis_levels "${test_lab}" all)
+    set_tests_properties(extremis_catalog PROPERTIES FAIL_REGULAR_EXPRESSION
+        "boundaries=0 |entities=0 |images=0 |texels=0 ")
+endif()

@@ -177,11 +177,12 @@ Select **LOAD GAME** in the main menu and enter one of the following **eight-cha
 - Your own legally obtained copy of *In Extremis*
 
 ```sh
-git submodule update --init --recursive
 cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DVORTEX_ENABLE_GPU=ON
 cmake --build build/release -j4
 ctest --test-dir build/release --output-on-failure
 ```
+
+Use the canonical sibling `../VortexEngine` with ARCH-022 or the installed package described below. Run `build/release/extremis_levels /path/to/GAME.LAB all` with the matching `DATA` directory next to the file.
 
 For a CPU-only build, configure CMake with `-DVORTEX_ENABLE_GPU=OFF`.
 
@@ -234,4 +235,4 @@ The source-code license is in [LICENSE](LICENSE); attribution information is in 
 
 Bug reports and corrections to the technical documentation are welcome. Please do not upload copyrighted original game assets to issues or pull requests.
 
-The default build uses Vortex revision `da6111eff23d25dbdcee99cff19a3596b2c25988` from the `external/Vortex-Engine` submodule.
+The local ARCH-022 build uses the canonical sibling `../VortexEngine`. For another checkout set `EXTREMIS_VORTEX_SOURCE_DIR`. For the installed SDK set `EXTREMIS_USE_INSTALLED_VORTEX=ON` and `Vortex_DIR` to its CMake package directory. The older submodule pin predates the catalog API. See [level inspection](docs/README.md#level-inspection).

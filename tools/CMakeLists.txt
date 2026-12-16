@@ -50,3 +50,6 @@ if(TARGET Vortex::GPU)
     add_executable(dxgi_gdi_repro EXCLUDE_FROM_ALL dxgi_gdi_repro.cpp)
     target_link_libraries(dxgi_gdi_repro PRIVATE Vortex::GPU Vortex::PresentationSDL SDL3::SDL3)
 endif()
+
+vortex_add_level_provider(extremis_source level_source.cpp enemies wall_material)
+vortex_add_level_inspector(extremis_levels extremis_source)
