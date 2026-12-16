@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <vortex/world/trial.h>
 
 namespace app {
 struct LaunchOptions {
@@ -9,6 +10,7 @@ struct LaunchOptions {
     bool shuttleDebug;
     bool vitalsDebug;
     bool destructionDebug;
+    const vortex::world::TrialSession* trial=nullptr;
 };
 
 std::optional<LaunchOptions> parseLaunchOptions(int argc, char* argv[]);

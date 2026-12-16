@@ -212,7 +212,9 @@ void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchO
                                     SDL_GetRendererName(renderer), vsync.value_or(0), bool(vsync),
                                     double(display.refreshHz));
     }
+    bool announced=false;
     while (running) {
+        if (trial_ && !trial_->running([&]{ SDL_PumpEvents(); SDL_Delay(12); sessionTime.sample(SDL_GetTicks()); })) break;
         if (extremis::shot_trace::mode) ++extremis::shot_trace::frame;
 #ifdef EXTREMIS_DEBUG_MENU
         profiler.beginFrame();
@@ -454,6 +456,11 @@ void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchO
             break;
         }
 
+        if (trial_ && !announced) {
+            trial_->presented();
+            announced=true;
+            if (trial_->capture) break;
+        }
 #ifdef EXTREMIS_DEBUG_MENU
         // Sample after SDL_RenderPresent, so its cost is reflected in FPS.
         if (data && show3D && camera && !debugMenu.open() && !mapSession.state()) {

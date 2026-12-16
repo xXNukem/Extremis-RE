@@ -110,6 +110,13 @@ bool AppSession::presentFrame(SDL_Renderer* renderer, FirstPersonRenderer& first
             !diagnostics::drawGameplayFps(renderer, gameplayFps, profiler.snapshot()))
             return false;
 #endif
+        if (trial_ && trial_->capture) {
+            auto* image=SDL_RenderReadPixels(renderer,nullptr);
+            if (!image) return false;
+            const auto ok=SDL_SaveBMP(image,(trial_->directory/"frame.bmp").u8string().c_str());
+            SDL_DestroySurface(image);
+            if (!ok) return false;
+        }
         if (pendingDisclosure && !drawContinuationNotice(renderer, *pendingDisclosure)) return false;
         extremis::shot_trace::event("render", "view3d=%d modal=%d flash=%d barrel=%u sprites=%zu", show3D, modalBlocked,
                         hudState.firing,hudState.barrelPhase,

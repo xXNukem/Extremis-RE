@@ -55,6 +55,7 @@ public:
              const continuation::Checkpoint* checkpoint = nullptr);
 
 private:
+    const vortex::world::TrialSession* trial_=nullptr;
     void loadInitialInterface(const std::filesystem::path& directory, unsigned paletteBank);
 
     struct EventBatch {

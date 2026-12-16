@@ -202,6 +202,15 @@ The original `DATA` directory must be alongside `GAME.LAB`. Original game assets
 
 CPU and GPU rendering have been validated on macOS, including live backend switching and automatic fallback. Native Windows GPU validation and complete campaign testing remain outstanding.
 
+### Level tool integration
+
+The optional source adapter publishes the closed portal with the two
+original material bindings, state index, door word and lock flag. Its World
+drive uses a continuous approximation of the PIT half-tick stroke. DOS
+visibility, passage at phase 61 and refresh at phase 64 still run through
+the game's existing opening and collision code. Rebuild the adapter with
+the same Vortex SDK as its host when the public World records change.
+
 ## Technical documentation
 
 The [technical field guide](docs/README.md) describes the file formats, implementation and reverse-engineering findings. Confirmed original behaviour, port-specific adaptations and unresolved questions are distinguished in the notes.

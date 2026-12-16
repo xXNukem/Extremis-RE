@@ -1,4 +1,5 @@
 #include <cstddef>
+#include "extremis/world/play_trial.h"
 #include <cstdint>
 #include <filesystem>
 #include <utility>
@@ -109,7 +110,9 @@ bool AppSession::loadInitialLevel(const LaunchOptions& options)
         const auto lab = std::filesystem::u8path(options.labPath);
         const auto directory = lab.parent_path() / "DATA";
         const bool startOnLevel22 = options.destructionDebug || options.shuttleDebug || options.communicationDebug;
-        data = game_lab::loadLevel(lab, startOnLevel22 ? 21 : 0);
+        trial_=options.trial;
+        data = game_lab::loadLevel(lab,trial_?unsigned(trial_->input.ordinal):startOnLevel22 ? 21 : 0);
+        if (trial_) extremis::applyTrial(data->level,trial_->input);
         applyDebugStart(data->level, options);
         const auto& level = data->level;
         items.load(level);

@@ -65,19 +65,19 @@ int run(app::LaunchOptions options)
     if (!session.loadInitialLevel(options)) return 1;
 
     const auto labDirectory = std::filesystem::u8path(options.labPath).parent_path();
-    const auto settingsPath = userSettingsPath();
+    const auto settingsPath = options.trial?options.trial->directory/"settings.cfg":userSettingsPath();
     auto settings = loadUserSettings(settingsPath, labDirectory / "EXTREMIS.CFG");
     const localization::ScopedLanguage languageScope(settings.language);
     vortex::presentation::Display display;
     if (!display.open({session.windowTitle().c_str(),960,600,
-                       SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_FULLSCREEN},
+                       SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (options.trial?0:SDL_WINDOW_FULLSCREEN)},
                       [&](SDL_Window* window){return createPortRenderer(window,settings);})) {
         SDL_Log("Display creation failed: %s", SDL_GetError());
         return 1;
     }
     auto [window,renderer]=display.handles();
     const auto savedMode=settings.render.mode;
-    initializePortVideo(window,renderer,settings);
+    if (!options.trial) initializePortVideo(window,renderer,settings);
     if (savedMode.nativeMax!=settings.render.mode.nativeMax ||
         savedMode.renderScale!=settings.render.mode.renderScale)
         saveUserSettings(settingsPath,settings);
@@ -85,7 +85,7 @@ int run(app::LaunchOptions options)
     int exitCode = 0;
     const auto dataDirectory = labDirectory / "DATA";
     const continuation::Checkpoint* checkpoint=nullptr;
-    const auto credits=app::playStartupSequence(window,renderer,options,dataDirectory,
+    const auto credits=options.trial?StartupCreditsResult::SkipAll:app::playStartupSequence(window,renderer,options,dataDirectory,
                                                 session.hasLevel(),settings,settingsPath,exitCode,checkpoint);
     if (credits==StartupCreditsResult::Continue || credits==StartupCreditsResult::SkipAll)
         session.run(window,renderer,options,dataDirectory,settings,settingsPath,exitCode,checkpoint);
@@ -96,7 +96,16 @@ int run(app::LaunchOptions options)
 
 int main(int argc, char* argv[])
 {
-    const auto options = app::parseLaunchOptions(argc, argv);
+    std::optional<vortex::world::TrialSession> trial;
+    std::string lab;
+    std::optional<app::LaunchOptions> options;
+    if (argc==3 && std::string(argv[1])=="--vortex-play") {
+        try {
+            trial.emplace(std::filesystem::u8path(argv[2]));
+            lab=trial->input.resources.u8string();
+            options.emplace(app::LaunchOptions{lab.c_str(),false,false,false,false,&*trial});
+        } catch (const std::exception& e) { SDL_Log("%s",e.what()); return 1; }
+    } else options=app::parseLaunchOptions(argc, argv);
     if (!options) return 1;
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         SDL_Log("SDL initialization failed: %s", SDL_GetError());
@@ -109,9 +118,10 @@ int main(int argc, char* argv[])
     std::ofstream diagnosticLog;
     int exitCode = 1;
     try {
-        openDiagnosticLog(diagnosticLog);
+        if (!trial) openDiagnosticLog(diagnosticLog);
         exitCode = run(*options);
     } catch (const std::exception& error) {
+        if (trial) trial->report(error.what());
         SDL_Log("Application failed: %s", error.what());
     }
     if (diagnosticLog.is_open()) SDL_SetLogOutputFunction(previous, previousContext);
