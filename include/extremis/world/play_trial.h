@@ -20,6 +20,8 @@ inline void applyTrial(game_lab::Level& level,const vortex::world::Trial& trial)
     };
     const auto doorsAtLoad=doors::closedDoors(level);
     std::set<std::size_t> states;
+    const auto originalStart=level.playerStart;
+    bool placed=false;
     for (const auto& change:trial.changes) {
         auto i=change.id;
         const auto& v=change.values;
@@ -42,11 +44,24 @@ inline void applyTrial(game_lab::Level& level,const vortex::world::Trial& trial)
             }
             require(bound,"Cannot reshape a connection leaf");
         } else if (change.kind==C::start) {
+            require(!placed && change.slot<=1 && std::isfinite(v[2]),"Invalid start edit");
+            placed=true;
+            const auto turns=std::remainder(v[2],2*vortex::math::pi)*360/vortex::math::pi;
+            const auto angle=std::uint16_t((std::lround(turns)+720)%720);
+            // A native spawn can lie exactly on a polygon edge. A heading edit
+            // keeps its original owner. Play from camera always locates anew.
+            if (!change.slot && originalStart) {
+                const auto& start=*originalStart;
+                const auto& sector=level.sectors.at(start.sector);
+                if (v[0]==double(sector.gx)+start.x && v[1]==double(sector.gy)+start.y) {
+                    level.playerStart->angle=angle;
+                    continue;
+                }
+            }
             const auto location=collision::locate(level,{v[0],v[1]});
             require(bool(location),"Start is outside the playable polygons");
             auto p=local(level.sectors.at(location->sector),v[0],v[1]);
-            auto turns=std::remainder(v[2],2*vortex::math::pi)*360/vortex::math::pi;
-            level.playerStart=game_lab::PlayerStart{location->sector,p.x,p.y,std::uint16_t((std::lround(turns)+720)%720)};
+            level.playerStart=game_lab::PlayerStart{location->sector,p.x,p.y,angle};
         } else if (change.kind==C::entity) {
             bool bound=false;
             for (auto& s:level.sectors) {

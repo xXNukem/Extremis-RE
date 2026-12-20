@@ -70,3 +70,6 @@ target_link_libraries(InExtremisPort PRIVATE
     original_ending_player original_elevator original_intro
     port_menu extremis_render weapon_fire enemies session_interfaces player_control wall_animation
     wall_material sprites Vortex::Core Vortex::CPU Vortex::InputSDL Vortex::PresentationSDL SDL3::SDL3 sdl_input sdl_audio)
+
+vortex_record_product(InExtremisPort Vortex::CPU Vortex::GPU
+    Vortex::Audio Vortex::PresentationSDL Vortex::AudioSDL Vortex::InputSDL)

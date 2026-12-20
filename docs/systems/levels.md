@@ -134,3 +134,11 @@ The rule is simple: identify a strange byte sequence, check how DOS uses it, *th
 ## Campaign checkpoints and the working LAB
 
 DOS displays fixed quick-access passwords during eligible level entries. The password selects one of 16 authored starts with its own sector, position, equipment and vitals. New and continued parties copy the original `DATA/DATA.LAB` into a fresh working `GAME.LAB`. Within a party, DOS writes level changes back to that working file when releasing a level, preserving door unlocks while clearing door motion and open state. The next party gets pristine levels and a fresh session. The port's LOAD GAME uses those starts and clears its in-memory level snapshots. The original LAB stays unchanged. See the [complete checkpoint list, input rules and disk routines](../reference/exe/password-continuation.md).
+
+## Optional lighting in development sessions
+
+The level provider describes distance attenuation and the original palette effects. A trial can carry a 32-unit intensity field. The first-person session binds it only on the requested zone and keeps the HUD separate. It modulates the scene through the existing CPU or GPU light-field path. The `Exposure1` trailer is a static monochrome approximation at a single height. It is not historical data. Omit the trailer for native shading. Use Vortex Preview for RGB animation and moving shadows. The session reads original resources without rewriting them. Building this adapter requires the matching local Vortex SDK or canonical source override and a rebuilt provider. Repository pins have not changed.
+
+## Native trial placement
+
+A heading-only start edit preserves the original sector and local coordinates when the world coordinates match exactly. Round radians to the nearest of 720 native steps. A translated start, including a combined translation and rotation, goes through the normal polygon locator and integer validation. The camera slot always uses that path. The original door campaign test includes a boundary start regression. The editor scale has no place in this adapter. Compare the projected eye height separately from the player's base Z when checking rendered captures.

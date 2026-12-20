@@ -1,5 +1,6 @@
 #include "test_check.h"
 #include "extremis/world/door_control.h"
+#include "extremis/world/play_trial.h"
 #include "extremis/gameplay/player/player_control.h"
 #include "extremis/gameplay/player/weapon_fire.h"
 
@@ -531,6 +532,31 @@ void timing()
     w.control.resetLevel(zero+60s);
     check(!w.control.beginFrame(true,zero+61s),"Level travel replayed loading time");
 }
+void originalTrialStart(const std::filesystem::path& path)
+{
+    using namespace vortex::world;
+    const auto original=game_lab::loadLevel1(path).level;
+    const auto start=original.playerStart.value();
+    const auto& sector=original.sectors.at(start.sector);
+    check(sector.gx+start.x==3500 && sector.gy+start.y==320,"Native start fixture changed");
+    Trial trial;
+    trial.changes.push_back({Change::start,0,0,{3500,320,start.angle*pi/360+.625}});
+    auto level=original;
+    extremis::applyTrial(level,trial);
+    const auto after=level.playerStart.value();
+    check(after.sector==start.sector && after.x==start.x && after.y==start.y &&
+          after.angle==(start.angle+72)%720,"Heading edit changed native placement");
+    for (unsigned slot:{0u,1u}) {
+        auto& placement=trial.changes.front();
+        placement.slot=slot;
+        placement.values[0]=-1;
+        bool rejected=false;
+        try { extremis::applyTrial(level,trial); }
+        catch (const std::runtime_error&) { rejected=true; }
+        check(rejected,"Invalid placement accepted");
+    }
+}
+
 void originalSecurity(const std::filesystem::path& path)
 {
     auto level=game_lab::loadLevel1(path).level;
@@ -595,7 +621,7 @@ int main(int argc,char** argv)
         crossing();
         access();
         timing();
-        if (argc==2) { originalSecurity(argv[1]); originalDoorCampaign(argv[1]); }
+        if (argc==2) { originalTrialStart(argv[1]); originalSecurity(argv[1]); originalDoorCampaign(argv[1]); }
         std::cout<<"DOS connection movement, sectors, access and timing passed.\n";
     } catch(const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }
 }

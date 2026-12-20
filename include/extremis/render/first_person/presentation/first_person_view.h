@@ -1,4 +1,5 @@
 #pragma once
+#include <vortex/core/graphics/indexed_light_grid.h>
 #include "extremis/ui/ambient_effects.h"
 #include "extremis/resources/game_lab.h"
 #include "extremis/resources/texture_bank.h"
@@ -46,6 +47,8 @@ public:
                                  const VideoRenderSettings* video = nullptr,
                                  platform::sdl::video_profiling::FrameProfiler* profiler = nullptr);
     ~FirstPersonRenderer();
+    // Optional trial field. Borrowed until the next draw completes.
+    const vortex::IndexedLightField* exposure = nullptr;
     void enableRenderWorkers();
     // Borrow the live Gameplay preference, just as this renderer borrows video settings.
     void setEnhancedMapPreference(const bool* enabled) { enhancedMapPreference_=enabled; }

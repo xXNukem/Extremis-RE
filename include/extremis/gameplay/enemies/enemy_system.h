@@ -65,7 +65,10 @@ private:
     std::vector<std::uint16_t> objectRecords_;
     DeathEffects effects_;
     std::vector<game_lab::EnemyRecord> records_;
-    vortex::effects::ParticleScene gore_{vortex::effects::Limits{160,1024,true,static_cast<std::size_t>(-1)},false};
+    // Per level. Preserve existing paint and continue repainting at saturation.
+    static constexpr std::size_t paintTiles=10240;
+    vortex::effects::ParticleScene gore_{
+        vortex::effects::Limits{160,1024,true,paintTiles,{},128u*1024*1024,paintTiles},false};
     collision::World goreWorld_;
     std::vector<doors::EnemyDoorAttempt> doorRequestCandidates_;
     std::vector<collision::Point> origins_;

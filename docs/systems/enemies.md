@@ -141,3 +141,33 @@ With `floor_and_ceiling=1`, a prototype split visible plane spans at world tile 
 | 3420×1169 | 8.152 → 8.162 | 8.170 → 8.175 |
 
 A separate same-frame comparison rendered both paths from the same wall framebuffer before sprites and fisheye. Maximum differing color pixels reached 733 at 3420×1343 with eight render threads and 2,226 at 3420×1177 in serial. The exact source of these differences remains unresolved. The trial was discarded. Local captures, analysis and the discarded patch (SHA-256 `f69ce9e5651ad870f268d0788f131f20ea26fccdfa77150cfc6ca7c42875db55`) are under `build/plane-paint-trial/`.
+
+## Enhanced liquid and the shared SDK
+
+The optional effect uses the public `vortex::effects::directedSplash()`
+template for contact parameters and three ordered release jets.
+`enhanced_gore.cpp` computes relative damage, excess damage, impulse and
+fatal gain locally. Only a normalized `Spray` and the contact preset reach
+`emitSpray`. The port derives the seed from position, tick, bank and actor.
+`enemy_system.cpp` owns the damage tables, 18 Hz update and end of the
+death sequence.
+The release has its own event. The native sprite layers, pulse on proximity,
+palette, resource selection and end-of-level exceptions remain local.
+The moving particle colour is shade 4 of the same eight-step material
+ramp as surface paint. The pool admits 160 live particles. Accumulated
+paint accepts 10,240 distinct tiles per level with a matching atlas quota
+and a 128 MiB logical payload budget. An intensive sweep of all 30 original
+levels reached 8,069 tiles. The allowance leaves about 27 percent above
+that workload. At capacity, existing tiles continue to accept strokes and
+new tiles are rejected in arrival order. Repeated hits reuse a tile.
+Each new region costs one 32 by 32 `StainLayer` plus
+the decal, indexing and renderer storage. Disabling the option clears the
+simulation and resident paint. Level loads clear the scene. The clock
+and frame selection for death remain independent of particle admission.
+
+Use a Vortex SDK providing emitSpray, SplashProfile and Material::shade or the matching
+sibling checkout. A pre-extension SDK lacks these declarations. The local
+level 18 replay compared 13 frames on software and 13 on Metal at identical
+times before and after the extraction, with identical RGB output and
+particle, decal and sprite counts in each backend. This is a fixed-camera
+regression sample. No original data files are included.

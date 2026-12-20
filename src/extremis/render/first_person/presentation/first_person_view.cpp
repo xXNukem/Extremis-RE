@@ -308,9 +308,10 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
 #endif
     const auto renderWorld=[&](auto& pixels) {
         const auto timing=renderTiming(profiler_);
-        const auto view=prepareProfiledScene(world,level,camera,doors,
+        auto view=prepareProfiledScene(world,level,camera,doors,
             {width,height,camera.viewHeight(),wallHeight,horizontalFov,
              hudRenderer ? projectionReferenceWidth : 0,projectionReferenceWidth},timing);
+        view.lightField = exposure;
 #ifdef EXTREMIS_VORTEX_GPU
         if (gpu_) return gpu_->world(view,style,walls);
 #endif

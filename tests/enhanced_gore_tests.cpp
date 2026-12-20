@@ -92,11 +92,14 @@ int main()
                decal.surface==Surface::Ceiling);
     }
     // Every confirmed gunshot can emit blood at its real world-space impact
-    // position before death. Vortex owns severity, motion and decals.
+    // position before death. The port chooses intensity. Vortex owns motion and decals.
     {
         System bleed({128,128});
         enemies::gore::emitHit(bleed,{110,100,124},0.0,3,14,14,1,16,2);
-        assert(!bleed.particles().empty() && bleed.decals().empty());
+        assert(bleed.particles().size()==26 && bleed.decals().empty());
+        System fatal({128,128});
+        enemies::gore::emitHit(fatal,{110,100,124},0.0,5,1,5,1,16,2);
+        assert(fatal.particles().size()==55 && fatal.decals().empty());
         for (const auto& particle:bleed.particles()) {
             // v8 distributes shot droplets inside an 8-unit world-space radius.
             const double radius=std::hypot(particle.point.x-110.0,particle.point.y-100.0,particle.point.z-124.0);

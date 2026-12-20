@@ -76,6 +76,9 @@ public:
 
     std::size_t count() const override { return count_; }
     std::string title(w::Id index) const override { return "Zone " + std::to_string(index + 1); }
+    w::LightProfile lighting() const override {
+        return {"Distance attenuation and native palette effects. Static luminance trial.",32,1,false,-1};
+    }
     std::filesystem::path prepare(w::Trial& trial) const override {
         if (trial.ordinal>=count_) throw std::out_of_range("Unknown level");
         auto level=game_lab::loadLevel(lab_,unsigned(trial.ordinal)).level;

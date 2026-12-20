@@ -67,6 +67,8 @@ bool AppSession::presentFrame(SDL_Renderer* renderer, FirstPersonRenderer& first
 #endif
 )
 {
+    firstPerson.exposure = trial_ && !trial_->input.exposure.pixels().empty() && data &&
+        data->level.zoneIndex == trial_->input.ordinal ? &trial_->input.exposure : nullptr;
     auto renderCamera=camera;
     if (renderCamera && !modalBlocked && bombFrame.shock) {
         renderCamera->x += bombFrame.shakeX;
