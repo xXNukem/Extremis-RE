@@ -1,3 +1,4 @@
+#include "extremis/render/first_person/materials/wall_animation.h"
 #include "extremis/gameplay/enemies/enemy_system.h"
 #include "extremis/render/first_person/camera/camera_start.h"
 #include "extremis/render/first_person/materials/wall_material.h"
@@ -40,6 +41,41 @@ std::vector<w::Id> images(w::Level& level, const sprites::Bank& bank, const std:
         level.materials.back().anchor = std::array<int,2>{image.anchorX,image.anchorY};
     }
     return ids;
+}
+
+// Publish a finite set of fully composited images for authoring. The game
+// still updates only the original patches with its wrapping 16-bit clock.
+void wallClips(w::Level& level, const std::filesystem::path& data, unsigned palette,
+               const std::map<w::Id,w::Id>& aliases) {
+    if (level.materials.size()<14) return;
+    auto source=wall_textures::loadWallOverlays(data,palette);
+    wall_textures::Bank work;
+    work.textures.resize(14);
+    for (unsigned id=11;id<=13;++id) work.textures[id]=level.images.at(id).rgb;
+    const auto period=vortex::animation::interval(1./wall_animation::Clock::provisionalTickSeconds);
+    for (unsigned id=11;id<=13;++id) {
+        const unsigned length=id==11?64:id==12?24:4;
+        const unsigned step=id==13?32:1;
+        std::vector<vortex::animation::Frame> frames;
+        std::map<unsigned,unsigned> catalog;
+        for (unsigned i=0;i<length;++i) {
+            const auto tick=std::uint16_t(i*step);
+            const auto patches=wall_animation::overlays(tick);
+            unsigned key=0;
+            for (const auto& patch:patches)
+                if (patch.material==id) key=key*32+unsigned(patch.image);
+            auto [entry,fresh]=catalog.emplace(key,0);
+            if (fresh) {
+                wall_animation::compose(work,source,tick);
+                entry->second=unsigned(level.addMaterial("Panel "+std::to_string(id)+" / "+
+                                                        std::to_string(i+1),work.textures[id]));
+            }
+            frames.push_back({entry->second,period*step});
+        }
+        level.animations.emplace(id,vortex::animation::Clip(frames));
+        const auto alias=aliases.find(id);
+        if (alias!=aliases.end()) level.animations.emplace(alias->second,vortex::animation::Clip(frames));
+    }
 }
 
 void actors(w::Level& level, const game_lab::Level& native, const std::filesystem::path& data)
@@ -229,6 +265,7 @@ public:
                                       {{"fallback", 1}}});
         }
         actors(level, native, data);
+        if (count>=14) wallClips(level,data,native.palBank,shortened);
         return level;
     }
 

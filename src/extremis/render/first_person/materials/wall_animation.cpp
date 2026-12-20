@@ -1,5 +1,6 @@
 #include "extremis/render/first_person/materials/wall_animation.h"
 
+#include <vortex/core/animation.h>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -28,9 +29,9 @@ bool isAnimated(std::size_t material)
 std::array<Overlay, 10> overlays(std::uint16_t tick)
 {
     std::array<Overlay, 10> result{{
-        {12, std::size_t(4 + (tick & 7)), 10, 25},
-        {12, std::size_t(12 + tick % 6), 36, 25},
-        {13, std::size_t((tick >> 5) & 3), 11, 17}
+        {12, std::size_t(4 + vortex::animation::tickFrame(tick,8)), 10, 25},
+        {12, std::size_t(12 + vortex::animation::tickFrame(tick,6)), 36, 25},
+        {13, vortex::animation::tickFrame(tick,4,32), 11, 17}
     }};
     const unsigned mask = indicatorMasks[tick & 31];
     for (unsigned row = 0; row < 7; ++row) {

@@ -51,9 +51,9 @@ if(TARGET Vortex::GPU)
     target_link_libraries(dxgi_gdi_repro PRIVATE Vortex::GPU Vortex::PresentationSDL SDL3::SDL3)
 endif()
 
-vortex_add_level_provider(extremis_source level_source.cpp enemies wall_material extremis_render)
+vortex_add_level_provider(extremis_source level_source.cpp enemies wall_material extremis_render wall_animation)
 vortex_export_level_provider(extremis_source "In Extremis" FILE
-    extremis_render enemies sprites texture_bank vga_palette player_vitals player_control
+    extremis_render enemies sprites wall_animation texture_bank vga_palette player_vitals player_control
     door_control player_collision doors game_lab wall_material Vortex::CPU)
 vortex_add_level_inspector(extremis_levels extremis_source)
 target_compile_definitions(extremis_source PRIVATE VORTEX_GAME_EXECUTABLE="$<TARGET_FILE:InExtremisPort>")

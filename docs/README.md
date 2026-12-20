@@ -168,3 +168,5 @@ The ARCH-022 source in `tools/level_source.cpp` validates an optional Vortex tri
 Eligible edits include integral sector-local endpoints, ordinary wall slots, native placements, a start in a playable sector and connection phase/lock data. Angles resolve to 720 units per turn and movement phases to native steps. Connection geometry, shared object vertices and new records can require generic playback. This covers the initial level load. Leaving and reloading the level through game progression follows the port's own travel behavior. No new DOS findings are implied.
 
 Self-review against ARCH-013 and ARCH-014 is **COMPLIANT**. World owns the request, the provider owns mapping and the existing application owns the loop. Validate with the original frame and catalog tests plus a downstream trial that moves a shared vertex, changes a finish, relocates a placement and initializes a door. Compare a first presentation against the direct zone loader under the same settings.
+
+See [Original wall clocks and exported cycles](systems/image-cycles.md) for editor interchange and regression coverage.
