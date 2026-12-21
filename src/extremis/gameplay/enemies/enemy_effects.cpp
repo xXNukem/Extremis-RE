@@ -12,7 +12,7 @@ namespace enemies {
 namespace {
 const vortex::effects::SpriteBurstStyle& deathStyle(unsigned bank)
 {
-    constexpr auto count = std::size(original::effects);
+    static constexpr auto count = std::size(original::effects);
     if (bank < 1 || bank > count) throw std::runtime_error("Missing native monster death descriptor");
     static const auto styles=[] {
         std::array<vortex::effects::SpriteBurstStyle, count> result;

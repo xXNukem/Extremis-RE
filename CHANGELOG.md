@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.5.1
+
+- Fix MSVC C3493 in the enemy effect table and ceiling light placement. Both constants now have static storage. No changes to lighting parameters, gameplay or the Vortex Engine revision.
+
 ## v0.5.0
 
 - **Vortex lighting.** Ceiling lights now illuminate rooms that have walls without navigation polygons, including the entrance to ATILAHUN. Partially visible light strips retain their share of the light. Moving enemies trigger less work on the lighting field, especially in CENTRAL7. [Campaign audit and timings](docs/systems/lighting-campaign.md).

@@ -236,7 +236,7 @@ WorldLights::WorldLights(const vortex::first_person::View& view, const game_lab:
     if (bank_ == 0 || bank_ > std::size(layouts)) return;
     const auto grid = field_.grid();
     constexpr double period = wall_textures::solRepeatPeriod;
-    constexpr double unit = period/128;
+    static constexpr double unit = period/128;
     const auto first = [](double origin, double step, double texel) {
         const auto offset = texel*unit;
         return std::ceil((origin-offset)/step)*step + offset;

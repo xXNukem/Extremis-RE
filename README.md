@@ -60,7 +60,7 @@ The project has now entered its **public testing phase**. Community feedback wil
 
 Future development will also explore **gameplay improvements**, including more advanced enemy AI and many other potential enhancements. These features are not yet defined or scheduled and will be planned separately from beta bug fixes.
 
-### New in v0.5.0
+### New in v0.5.1
 
 - **Vortex lighting** — Select Off, Original or Vortex under Graphics. Ceiling lights, animated displays, weapon flashes, projectiles and explosions illuminate nearby surfaces. Blackouts affect electrical lights while night vision remains available.
 - **Dynamic shadows** — Scenery and moving enemies cast shadows. Sprites, particles and persistent blood respond to nearby lights. Lighting preparation has been optimized in crowded scenes, including level 23.

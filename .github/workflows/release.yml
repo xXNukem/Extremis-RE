@@ -90,8 +90,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          # Publish v0.5.0 as Latest after both package checks.
-          if [ "$TAG" = "v0.5.0" ]; then
+          # Publish the 0.5 lighting release and its Windows build fix after both package checks.
+          if [ "$TAG" = "v0.5.0" ] || [ "$TAG" = "v0.5.1" ]; then
             set -euo pipefail
             cd release-assets
             sha256sum Extremis-RE-macOS.zip Extremis-RE-Windows.zip > SHA256SUMS.txt
