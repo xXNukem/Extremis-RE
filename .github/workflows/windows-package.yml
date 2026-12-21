@@ -1,6 +1,9 @@
 name: Windows x64 package
 
 on:
+  push:
+    branches:
+      - 'release-check/**'
   workflow_call:
   workflow_dispatch:
   pull_request:

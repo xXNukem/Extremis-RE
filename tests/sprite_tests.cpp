@@ -89,7 +89,7 @@ void wallImpactDepth()
     sprites::Scene scene;
     scene.bank.images.push_back(image());
     scene.objects.push_back({100,0,128,50,0});
-    constexpr int w=100,h=100;
+    static constexpr int w=100,h=100;
     const auto makeDepth = [] {
         std::vector<double> values(w*h);
         for (int y=0;y<h;++y) for (int x=0;x<w;++x)

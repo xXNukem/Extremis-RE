@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.5.2
+
+- Fix MSVC C3493 in the sprite wall-impact depth test by giving the dimensions static storage. The depth calculation and assertions are unchanged.
+- Allow Windows packaging checks on release candidate branches before tagging.
+
 ## v0.5.1
 
 - Fix MSVC C3493 in the enemy effect table and ceiling light placement. Both constants now have static storage. No changes to lighting parameters, gameplay or the Vortex Engine revision.
