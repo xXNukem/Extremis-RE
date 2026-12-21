@@ -136,7 +136,7 @@ unsigned PortMenuState::rowCount() const
     case PortMenuPage::Video: return 6;
     case PortMenuPage::Graphics: return 5;
     case PortMenuPage::Audio: case PortMenuPage::Controls: return 2;
-    case PortMenuPage::Gameplay:
+    case PortMenuPage::Gameplay: return 5;
     case PortMenuPage::Language: return 4;
     case PortMenuPage::Password: return 3;
     }
@@ -205,13 +205,18 @@ std::string PortMenuState::label(unsigned row) const
         const auto& video = settings_.render.preferences;
         if (row == 0) return toggle("options.fisheye", video.fisheyeEnabled);
         if (row == 1) return toggle("options.floor_ceiling", video.floorAndCeiling);
-        if (row == 2) return toggle("options.colored_lights", video.coloredLights);
+        if (row == 2) {
+            const auto mode = video.lighting;
+            return text("options.lighting") + " : " + (mode == LightingMode::Vortex ? "VORTEX" :
+                text(mode == LightingMode::Original ? "options.lighting_original" : "options.lighting_off"));
+        }
         return toggle("options.enhanced_gore", video.enhancedGore);
     }
     case PortMenuPage::Gameplay:
         if (row == 0) return toggle("options.ignore_locker_codes", settings_.ignoreLockerCodes);
         if (row == 1) return toggle("options.multiple_weapon_slots", settings_.enableMultipleWeaponSlots);
-        return toggle("options.enhanced_map", settings_.enhancedMap);
+        if (row == 2) return toggle("options.enhanced_map", settings_.enhancedMap);
+        return toggle("options.simplified_names", settings_.simplifiedNames);
     case PortMenuPage::Audio:
         return text("options.master_volume") + " : " + std::to_string(settings_.masterVolume);
     case PortMenuPage::Controls:
@@ -284,7 +289,7 @@ void PortMenuState::changeValue(int delta)
         switch(selection_) {
         case 0: video.fisheyeEnabled=!video.fisheyeEnabled; break;
         case 1: video.floorAndCeiling=!video.floorAndCeiling; break;
-        case 2: video.coloredLights=!video.coloredLights; break;
+        case 2: video.lighting = static_cast<LightingMode>((int(video.lighting) + delta + 3) % 3); break;
         case 3: video.enhancedGore=!video.enhancedGore; break;
         }
         break;
@@ -298,6 +303,7 @@ void PortMenuState::changeValue(int delta)
         if(selection_==0) settings_.ignoreLockerCodes=!settings_.ignoreLockerCodes;
         else if(selection_==1) settings_.enableMultipleWeaponSlots=!settings_.enableMultipleWeaponSlots;
         else if(selection_==2) settings_.enhancedMap=!settings_.enhancedMap;
+        else if(selection_==3) settings_.simplifiedNames=!settings_.simplifiedNames;
         break;
     case PortMenuPage::Language:
         if (selection_<3) settings_.language=languageValues[selection_];

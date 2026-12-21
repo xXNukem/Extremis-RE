@@ -60,6 +60,13 @@ The project has now entered its **public testing phase**. Community feedback wil
 
 Future development will also explore **gameplay improvements**, including more advanced enemy AI and many other potential enhancements. These features are not yet defined or scheduled and will be planned separately from beta bug fixes.
 
+### New in v0.5.0
+
+- **Vortex lighting** — Select Off, Original or Vortex under Graphics. Ceiling lights, animated displays, weapon flashes, projectiles and explosions illuminate nearby surfaces. Blackouts affect electrical lights while night vision remains available.
+- **Dynamic shadows** — Scenery and moving enemies cast shadows. Sprites, particles and persistent blood respond to nearby lights. Lighting preparation has been optimized in crowded scenes, including level 23.
+- **Consumables and HUD** — Full-screen oxygen and injector sequences pause play. The suit flashes when you take damage. Oxygen swaps preserve the remaining supply and require a fuller reserve. The inventory shows its charge. Using an injector at full health no longer consumes a dose.
+- **Simplified names** — The optional Gameplay setting uses consistent numbers for all 30 levels and explains the uses of 28 cards. English, Spanish and French are supported.
+
 ### New in v0.2.0-beta.5
 
 - **Adjustable field of view (60°–120°):** configurable from the video menu, with 70° as the original reference, including ultrawide and CPU/GPU support.
@@ -74,7 +81,7 @@ Future development will also explore **gameplay improvements**, including more a
 - **Real-time backend switching:** change renderers without restarting the game or losing the current game state.
 - **Automatic CPU fallback:** continue playing when GPU initialization fails.
 - **Enhanced alien gore:** optional particle effects, blood splashes and persistent surface painting.
-- **Graphics settings:** dedicated options for fisheye, floor and ceiling rendering, colored lighting and enhanced gore.
+- **Graphics settings:** dedicated options for fisheye, floor and ceiling rendering, [lighting](docs/systems/lighting.md) (Off, Original or Vortex) and enhanced gore.
 - **GPU-accelerated postprocessing:** fisheye and surface effects designed to scale more efficiently at high resolutions.
 - **Modular engine architecture:** reusable public interfaces, independent CPU/GPU builds and shared shader tooling.
 
@@ -89,7 +96,7 @@ Metal has been validated natively on macOS. Native Direct3D 12 testing identifie
 |:--|:--|:--|
 | Original game data and 30 levels | Implemented | All level definitions load; complete campaign playthrough remains |
 | Vortex Engine and 3D renderer | Functional | Multithreaded CPU rendering, GPU acceleration, live backend switching, widescreen and scalable resolution |
-| Lighting and visual effects | Functional | Colored lights, floor/ceiling rendering, infrared optics, fisheye and optional enhanced gore |
+| Lighting and visual effects | Functional | Original proximity lamps, optional Vortex RGB lighting, floor/ceiling rendering, infrared optics, fisheye and optional enhanced gore |
 | Player controls and survival | Functional | Modern and classic controls, health, oxygen, running and collision |
 | Enemies and combat | Functional | Weapons, enemy AI, radar and generators; remaining edge cases require testing |
 | Doors, terminals and level travel | Functional | Access cards, elevators, shuttle and inter-level persistence |
@@ -181,7 +188,7 @@ cmake --build build/release -j4
 ctest --test-dir build/release --output-on-failure
 ```
 
-Use the canonical sibling `../VortexEngine` with ARCH-022 or the installed package described below. Run `build/release/extremis_levels /path/to/GAME.LAB all` with the matching `DATA` directory next to the file.
+Use the canonical sibling `../VortexEngine` with ARCH-022 and `vortex/render/first_person/ray_lighting.h`, or an installed package built from that source (ABI 4). Run `build/release/extremis_levels /path/to/GAME.LAB all` with the matching `DATA` directory next to the file.
 
 For a CPU-only build, configure CMake with `-DVORTEX_ENABLE_GPU=OFF`.
 
@@ -243,4 +250,4 @@ The source-code license is in [LICENSE](LICENSE); attribution information is in 
 
 Bug reports and corrections to the technical documentation are welcome. Please do not upload copyrighted original game assets to issues or pull requests.
 
-The local ARCH-022 build uses the canonical sibling `../VortexEngine`. For another checkout set `EXTREMIS_VORTEX_SOURCE_DIR`. For the installed SDK set `EXTREMIS_USE_INSTALLED_VORTEX=ON` and `Vortex_DIR` to its CMake package directory. The older submodule pin predates the catalog API. See [level inspection](docs/README.md#level-inspection).
+The local ARCH-022 build uses the canonical sibling `../VortexEngine`. For another checkout set `EXTREMIS_VORTEX_SOURCE_DIR`. For the installed SDK set `EXTREMIS_USE_INSTALLED_VORTEX=ON` and `Vortex_DIR` to its CMake package directory. The release workflow builds against the pinned external/Vortex-Engine submodule. See [level inspection](docs/README.md#level-inspection).

@@ -35,6 +35,10 @@ Each level begins with the IDs of four resource banks:
 
 These aren't separate files per level. They're **sections inside the same level record**, reached through offsets relative to its beginning. The parser validates the offsets it uses. The enemy-generator table is documented from DOS and LAB evidence and has no port loader yet. For the exact implementation, see [`src/extremis/resources/game_lab.cpp`](../../src/extremis/resources/game_lab.cpp) and [`include/extremis/resources/game_lab.h`](../../include/extremis/resources/game_lab.h).
 
+### Campaign numbers
+
+The optional [Simplified names](interfaces.md#simplified-names) display uses the directory ordinal plus one for every zone. For example, `C200` is level 1, `A009` is level 10 and `G629` is level 30. A return trip or a continuation such as `CARTOON0` keeps the same number. Several zones can share a physical lift floor. See the [complete zone table](../reference/exe/code-terminals.md#inventario).
+
 ## Sectors: a room is more than four walls
 
 A sector has a local origin `(gx, gy)`, a list of neighbours and its own vertices. Positions in the sector are **local**, so global coordinates are obtained by adding the sector origin:

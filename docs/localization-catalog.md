@@ -16,13 +16,18 @@ IDs estables propuestos con prefijo por superficie. EN reproduce el literal visi
 | options.controls | CONTROLS | CONTROLES | COMMANDES | C++ opciones | El francés debe distinguir controles de mando si conviene | Traducido; fuente verificada |
 | options.language | LANGUAGE | IDIOMA | LANGUE | C++ opciones | — | Traducido; fuente verificada |
 | options.gameplay | GAMEPLAY | JUGABILIDAD | JOUABILITÉ | Menú principal y de pausa | Acentos | Implementado |
+| options.simplified_names | SIMPLIFIED NAMES | NOMENCLATURA SIMPLIFICADA | NOMENCLATURE SIMPLIFIÉE | Jugabilidad en título y pausa | Estado persistente | Implementado |
+| names.level | LEVEL | NIVEL | NIVEAU | HUD, mapas, teclados, consultas y ascensores | Número fijo de 1 a 30 | Implementado |
+| names.short_level | L | N | N | [Usos de tarjetas](reference/exe/code-terminals.md#nomenclatura-simplificada) | Hasta 44 caracteres por fila y 25 por línea en taquillas | Implementado |
 | options.ignore_locker_codes | IGNORE LOCKER CODES | IGNORAR CÓDIGOS DE TAQUILLAS | IGNORER LES CODES DES CASIERS | Opciones de jugabilidad | Ancho con el estado activado y desactivado | Implementado |
 | options.back | BACK | VOLVER | RETOUR | C++ opciones | — | Traducido; fuente verificada |
 | options.aspect_ratio | ASPECT RATIO | RELACIÓN DE ASPECTO | FORMAT D’IMAGE | C++ vídeo | «AUTO» queda igual | Traducido; fuente verificada |
 | options.resolution | RESOLUTION | RESOLUCIÓN | RÉSOLUTION | C++ vídeo | Valores numéricos invariables | Traducido; fuente verificada |
 | options.fisheye | FISHEYE EFFECT | EFECTO OJO DE PEZ | EFFET FISHEYE | C++ vídeo | Comprobar ancho | Traducido; fuente verificada |
 | options.floor_ceiling | FLOOR AND CEILING | SUELO Y TECHO | SOL ET PLAFOND | C++ vídeo | Etiqueta larga | Traducido; fuente verificada |
-| options.colored_lights | COLORED LIGHTS | LUCES DE COLORES | ÉCLAIRAGE COLORÉ | C++ vídeo | Etiqueta larga | Traducido; fuente verificada |
+| options.lighting | LIGHTING | ILUMINACIÓN | ÉCLAIRAGE | C++ vídeo | Selector | Traducido |
+| options.lighting_off | OFF | DESACTIVADA | DÉSACTIVÉ | C++ vídeo | Selector | Traducido |
+| options.lighting_original | ORIGINAL | ORIGINAL | ORIGINAL | C++ vídeo | Selector | Traducido |
 | options.vsync | VSYNC | SINCRONIZACIÓN VERTICAL | SYNCHRONISATION VERTICALE | C++ vídeo | Puede requerir abreviar | Traducido; fuente verificada |
 | options.master_volume | MASTER VOLUME | VOLUMEN GENERAL | VOLUME GÉNÉRAL | C++ audio | Número 0–100 invariable | Traducido; fuente verificada |
 | options.control_scheme | CONTROL SCHEME | ESQUEMA DE CONTROL | PROFIL DE COMMANDES | C++ controles | Valores MODERN/CLASSIC | Traducido; fuente verificada |
@@ -480,6 +485,7 @@ Fuente exacta: `original_interactions.cpp`, `item_session.cpp`, `item_animation.
 | inventory.injector_1 | Use injector-1 | Usar inyector 1 | Utiliser injecteur 1 | Distinguir ranura |
 | inventory.injector_2 | Use injector-2 | Usar inyector 2 | Utiliser injecteur 2 | Distinguir ranura |
 | inventory.use_bomb | Use bomb | Usar bomba | Utiliser la bombe | Inventario |
+| inventory.oxygen_level | Reserve {n}% | Reserva {n}% | Réserve {n}% | Carga de la botella de reserva, redondeada hacia abajo |
 | inventory.use_oxygen | Use oxygen bottle | Usar botella de oxígeno | Utiliser la bouteille d'oxygène | Inventario |
 | inventory.use_injector | Use injector | Usar inyector | Utiliser l'injecteur | Inventario |
 | inventory.do_not_use | Do not use | No usar | Ne pas utiliser | Inventario |

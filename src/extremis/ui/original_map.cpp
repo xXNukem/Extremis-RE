@@ -1,4 +1,5 @@
 #include "extremis/ui/original_map.h"
+#include "extremis/ui/campaign_names.h"
 
 #include "extremis/ui/interface_font.h"
 #include "extremis/world/original_travel.h"
@@ -79,7 +80,8 @@ void Renderer::image(std::vector<std::uint32_t>& pixels, const spr_format::Image
     vortex::composeIndexed(material,s.width,{0,0,s.width,s.height},
                            pixels.data(),320,200,320,{x,y,s.width,s.height});
 }
-bool Renderer::draw(std::vector<std::uint32_t>& pixels, const State& state,bool preserveWorld) const
+bool Renderer::draw(std::vector<std::uint32_t>& pixels, const State& state,bool preserveWorld,
+                    bool simplifiedNames) const
 {
     if (pixels.size()!=320*200 || state.zone>=levelCount) return false;
     const auto& map=resources_.maps[state.zone];
@@ -94,7 +96,7 @@ bool Renderer::draw(std::vector<std::uint32_t>& pixels, const State& state,bool 
     image(pixels,resources_.compass[p->direction+1],
           8+compassOffsets[p->direction][0],16+compassOffsets[p->direction][1]);
     interface_font::draw(pixels,resources_.font,colors_[102],
-                         "ZONE "+std::string(zoneCode(state.zone)),6,52);
+                         simplifiedNames ? campaign_names::level(state.zone) : "ZONE "+std::string(zoneCode(state.zone)),6,52);
     return true;
 }
 }

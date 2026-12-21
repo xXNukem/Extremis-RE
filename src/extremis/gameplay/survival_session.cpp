@@ -89,6 +89,7 @@ hud::State SurvivalSession::hudState() const
 {
     hud::State result;
     result.health = vitals_.health();
+    result.suitFlashes = vitals_.suitFlashes();
     result.oxygen = vitals_.oxygen();
     result.messages = messages_.visible();
     result.batteryCharge=inventory_.batteryCharge(); result.batteryInUse=inventory_.batteryMode()!=player::BatteryMode::Off;

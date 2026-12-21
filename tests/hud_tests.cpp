@@ -3,6 +3,7 @@
 #include "test_sdl.h"
 #include "extremis/render/first_person/camera/camera_start.h"
 #include "extremis/ui/original_hud.h"
+#include "extremis/ui/original_interactions.h"
 #include "extremis/ui/frame_composition.h"
 #include "extremis/ui/localization.h"
 #include "extremis/render/first_person/presentation/view_scale.h"
@@ -107,6 +108,30 @@ void slimeComposition()
     state.slimePhase=30; auto clean=std::vector<std::uint32_t>(320*200,0x123456ff);
     renderer.draw(clean,state); check(clean==normal,"Finished slime left framebuffer residue");
 }
+
+void suitLayers()
+{
+    auto resources = fixture();
+    resources.casque[25].indices[0] = 0;
+    const hud::Renderer renderer(std::move(resources));
+    hud::State state;
+    state.health = 850;
+    std::vector<std::uint32_t> base(64000, 0);
+    check(renderer.draw(base, state), "Clean visor failed");
+    constexpr int layers[][3] = {{129,175,23}, {141,175,24}, {125,161,21},
+                                  {147,161,22}, {135,164,25}, {134,155,26}};
+    auto pixels = base;
+    for (unsigned i = 0; i < 6; ++i) {
+        state.suitFlashes = 1u << i;
+        const auto [x,y,index] = layers[i];
+        check(renderer.draw(pixels, state) && pixels[y * 320 + x + 1] == color(index),
+              "CASQUE marker used the wrong position or palette");
+        check(pixels[155 * 320 + 134] == color(20), "Transparent helmet pixel overwrote the suit");
+    }
+    state.suitFlashes = 0;
+    check(renderer.draw(pixels, state) && pixels == base, "Previous suit layer was not erased");
+}
+
 void weaponViews()
 {
     auto r=fixture();
@@ -315,6 +340,23 @@ void pickupPresentation(const std::filesystem::path& directory)
     const hud::Renderer visor(hud::load(directory));
     const auto resources=interaction::load(directory);
     const interaction::Renderer interfaces(resources);
+    for (auto item : {interaction::Consumable::Injector, interaction::Consumable::Oxygen}) {
+        const auto& film = resources.movie(item);
+        const auto count = item == interaction::Consumable::Injector ? 10u : 8u;
+        check(interfaces.hasMovie(item) && film.frames.size() == count && film.hasCompleteFrames(),
+              "Missing original consumable frames");
+        interaction::State movie;
+        movie.phase = interaction::Phase::Movie;
+        movie.consumable = item;
+        std::vector<std::uint32_t> pixels(64000, 0x123456ff);
+        for (movie.frame = 0; movie.frame < count; ++movie.frame) {
+            check(interfaces.draw(pixels, movie), "Invalid movie page");
+            const auto& page = film.frames[movie.frame];
+            for (std::size_t p = 0; p < pixels.size(); ++p)
+                check(pixels[p] == film.palette[page[p]], "Movie was cropped, tinted or overlaid");
+        }
+        check(!interfaces.draw(pixels, movie), "Out-of-range movie page accepted");
+    }
     const auto keypadInk=resources.palette[102];
     VideoRenderSettings video;
     video.preferences.fisheyeEnabled=true;
@@ -412,7 +454,15 @@ void pickupPresentation(const std::filesystem::path& directory)
                           "Pickup capture save failed");
                 }
             }
-            check(equal(*normal,*draw(nullptr)),"Returning from pickup altered gameplay presentation");
+            for (auto item : {interaction::Consumable::Injector, interaction::Consumable::Oxygen}) {
+                interaction::State movie;
+                movie.phase = interaction::Phase::Movie;
+                movie.consumable = item;
+                movie.frame = 4;
+                const auto actual = draw(&movie, {0,{},true});
+                check(equal(*actual, *referenceFrame(movie)), "Consumable escaped the full-screen movie path");
+            }
+            check(equal(*normal,*draw(nullptr)),"Returning from a movie altered gameplay presentation");
         }
     }
     interaction::State playing;
@@ -479,6 +529,12 @@ void originals(const std::filesystem::path& directory)
           && SDL_RenderPresent(display.renderer()),"Original level/HUD integration failed");
     std::filesystem::create_directories("build/hud-debug");
     check(SDL_SaveBMP(display.surface(),"build/hud-debug/level1-hud.bmp"),"Cannot save diagnostic HUD frame");
+    auto hurt = preview;
+    hurt.health = 750;
+    hurt.suitFlashes = 63;
+    check(view.draw(level,startCamera,nullptr,&materials,&doors,&planes,&scene,&hudRenderer,hurt) &&
+          SDL_RenderPresent(display.renderer()), "Native damage presentation failed");
+    check(SDL_SaveBMP(display.surface(),"build/hud-debug/suit-damage.bmp"), "Cannot save damaged suit");
     for(unsigned id=0;id<6;++id) {
         preview.weapon=id;
         check(view.draw(level,startCamera,nullptr,&materials,&doors,&planes,&scene,&hudRenderer,preview)
@@ -583,6 +639,7 @@ int main(int argc, char* argv[])
         composition();
         radarComposition();
         slimeComposition();
+        suitLayers();
         weaponViews();
         firingComposition();
         realVitalsBars();

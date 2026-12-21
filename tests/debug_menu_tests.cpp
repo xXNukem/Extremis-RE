@@ -62,6 +62,7 @@ struct DebugMenuChecks {
                 menu.category_ = category;
                 menu.row_ = 0;
                 require(menu.draw(display.renderer(), 0));
+                require(menu.draw(display.renderer(), 0, true));
             }
         }
         key(SDL_SCANCODE_F8); require(!menu.open());

@@ -76,7 +76,8 @@ private:
     std::vector<unsigned> sounds_;
     std::vector<unsigned> recoil5_;
     double accumulator_=0;
-    unsigned reaction_=0, attackSound_=0, ticks_=0;
+    unsigned reaction_=0, attackIndex_=0, ticks_=0;
+    unsigned newSuitFlashes_=0;
     vortex::ActiveIntervals intervals_;
     unsigned bank_=1;
     double speed_=30, baseElevation_=0;

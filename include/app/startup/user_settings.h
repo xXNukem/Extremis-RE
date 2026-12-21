@@ -19,6 +19,7 @@ struct UserSettings {
     bool ignoreLockerCodes = false;
     bool enableMultipleWeaponSlots = false;
     bool enhancedMap = false;
+    bool simplifiedNames = false;
 
     platform::sdl::RenderBackend backend=platform::sdl::RenderBackend::Automatic;
 

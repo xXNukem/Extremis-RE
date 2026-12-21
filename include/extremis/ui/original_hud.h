@@ -1,16 +1,17 @@
 #pragma once
 
-#include <vortex/core/graphics/overlay_frame.h>
-#include <cstdint>
-#include <filesystem>
-#include <vector>
+#include "extremis/gameplay/enemies/motion_detector.h"
 #include "extremis/resources/spr_format.h"
 #include "extremis/resources/texture_bank.h"
-#include "extremis/gameplay/enemies/motion_detector.h"
+
+#include <vortex/core/graphics/overlay_frame.h>
 
 #include <array>
+#include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 namespace hud {
 constexpr int width = 320, height = 200, viewHeight = 150;
@@ -33,6 +34,7 @@ struct State {
     unsigned cards = 0, injectors = 0; // Occupied original slots, including empty injectors.
     std::string_view message; // Already visible text; no invented typewriter clock.
     std::array<std::string_view,5> messages{};
+    unsigned suitFlashes = 0; // Six temporary CASQUE layers, in DOS table order.
 };
 
 struct Resources {
@@ -55,6 +57,8 @@ public:
     // Composes onto a complete 320x200 software framebuffer. Localized messages may allocate.
     // Returns false, without writes, for an invalid framebuffer size.
     bool draw(std::vector<std::uint32_t>& pixels, const State& state) const;
+    void drawLevel(std::vector<std::uint32_t>& pixels, unsigned zone,
+                   const std::vector<std::uint8_t>& font) const;
     // One untouched background pixel per scanline, directly from CASQUE[1].
     // Never sample the composed HUD: its edges can contain radar/other overlays.
     std::uint32_t panelBackgroundEdge(int row, bool right) const;
@@ -73,5 +77,6 @@ private:
     Resources resources_;
     vortex::OverlayBorder border_;
     std::array<std::uint32_t, 256> colors_{};
+    std::vector<std::uint32_t> panel_;
 };
 } // namespace hud

@@ -777,8 +777,9 @@ permissions, security flags/count, or the remaining countdown.
 
 Both NO paths and acknowledged errors restore sector38/local (300,900), angle0;
 connection45 remains closed/unlocked and can be approached again. Common cleanup
-clears the port's player impact reaction and movement/input context. The six DOS
-HUD damage-marker records have no separate implemented counterpart to clear.
+clears the port's player impact reaction and movement/input context. Since the
+[suit HUD implementation](consumables-and-suit.md), `endDoorSequence` also
+clears the six active marker timers without changing health.
 On success the **unchanged** `showOriginalShuttle` runs to completion before any
 destination load. Only Continue queues the existing level-transfer path to
 level23/sector1/local (320,300), angle0. Floor8 is represented by the existing

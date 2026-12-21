@@ -157,6 +157,8 @@ The table follows `0x73e7–0x73ff` and `0x74e2–0x75a4` after the separate ent
 
 ## Port status and verification boundary
 
+**Adapted presentation.** The lamp blend described here applies to Original. Off suppresses it. [Vortex lighting](../../systems/lighting-atmosphere.md) tags and skips only the lamp request and lights the world from placed fixtures. The existing optics and transient priorities still apply. This is a port rendering choice and adds no DOS evidence.
+
 **Port implementation.** Inventory uses a single mode for off, radar or
 optics. The existing battery slot offers the three choices above. A cabinet
 with a charged battery in the inventory asks whether to take the cabinet's

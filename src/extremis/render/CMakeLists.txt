@@ -24,6 +24,7 @@ set(extremis_render_sources
     first_person/presentation/view_layout.cpp
     first_person/scene/ray_queries.cpp
     first_person/scene/ray_scene.cpp
+    first_person/scene/world_lights.cpp
     first_person/materials/wall_columns.cpp)
 add_library(extremis_render STATIC ${extremis_render_sources})
 # Keep the historical Debug profiling distinction between the port and diagnostics.
@@ -31,7 +32,7 @@ add_library(extremis_render_diagnostics STATIC ${extremis_render_sources})
 target_compile_definitions(extremis_render PRIVATE $<$<CONFIG:Debug>:EXTREMIS_DEBUG_MENU=1>)
 foreach(render_target IN ITEMS extremis_render extremis_render_diagnostics)
     target_link_libraries(${render_target} PUBLIC original_hud sdl_video Vortex::CPU
-        PRIVATE Vortex::PresentationSDL wall_material doors player_control)
+        PRIVATE Vortex::PresentationSDL wall_material wall_animation doors player_collision player_control)
     if(VORTEX_ENABLE_GPU)
         target_compile_definitions(${render_target} PUBLIC EXTREMIS_VORTEX_GPU=1)
         target_sources(${render_target} PRIVATE first_person/presentation/gpu_view.cpp)

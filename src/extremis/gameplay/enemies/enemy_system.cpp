@@ -84,7 +84,13 @@ void System::waitFrame(game_lab::EnemyRecord& enemy, bool mirrorOnWrap) const
 void System::startReaction()
 {
     reaction_ = 8;
-    sounds_.push_back(9 + (attackSound_++ & 1));
+    // EXE 0x7e8e..0x7eb0, 0xe329..0xe37d. The sound and HUD share a ten-hit cursor.
+    static constexpr unsigned standard[]{5,2,4,3,5,4,2,3,4,3};
+    static constexpr unsigned alternate[]{5,0,3,1,2,0,5,1,3,2};
+    const auto& sequence = bank_ == 2 || bank_ == 3 || bank_ == 8 ? alternate : standard;
+    sounds_.push_back(9 + (attackIndex_ & 1));
+    newSuitFlashes_ |= 1u << sequence[attackIndex_];
+    attackIndex_ = vortex::stepLoop(attackIndex_, std::size(sequence));
 }
 
 void System::load(const game_lab::Level& level, const std::filesystem::path& directory)
@@ -112,7 +118,7 @@ void System::load(const game_lab::Level& level, const std::filesystem::path& dir
     recoil5_.assign(level.enemies.size(),0);
     records_=level.enemies; origins_=std::move(origins); masks_=std::move(assets.masks);
     doorRequestCandidates_.clear();
-    scene_.bank=std::move(bank); accumulator_=0; reaction_=attackSound_=ticks_=0; intervals_.suspend();
+    scene_.bank=std::move(bank); accumulator_=0; reaction_=attackIndex_=ticks_=0; intervals_.suspend();
     sounds_.clear(); effects_.reset(); gore_.clear();
     goreWorld_=collision::staticWorld(level);
     gore_.configure(gore::particleMaterials());
@@ -162,8 +168,10 @@ void System::rebuildScene()
             " phase=" + std::to_string(e.phase) +
             " sprite=" + std::to_string(e.sprite));
         const auto origin = position(i);
-        return sprites::Instance{origin.x,origin.y,baseElevation_+double(e.elevation&255),
-                                 baseHeight_,image,(e.sprite&0x2000)!=0};
+        sprites::Instance actor{origin.x,origin.y,baseElevation_+double(e.elevation&255),
+                                baseHeight_,image,(e.sprite&0x2000)!=0};
+        actor.shadowYaw = e.angle * vortex::math::pi / 360.;
+        return actor;
     },scene_.objects,0,&objectRecords_);
 }
 void System::update(const game_lab::Level& level, const Camera& camera, const collision::World& walls,
@@ -188,6 +196,7 @@ void System::step(const game_lab::Level& level, const Camera& camera, const coll
                     const std::vector<doors::Door>& dynamicDoors, const sprites::Scene* objets)
 {
     ++ticks_; effects_.step(camera,walls);
+    newSuitFlashes_ = 0;
     auto environment=gore::world(level,goreWorld_,&dynamicDoors);
     gore_.update(stepSeconds,environment.collision());
     const auto location=collision::locate(level,{camera.x,camera.y},camera.sector);
@@ -230,7 +239,9 @@ void System::step(const game_lab::Level& level, const Camera& camera, const coll
             rebuildScene(); // Enemy collision boxes must use this tick's positions.
             recoilPlayer();
         }
-        vitals.applyDamage(2); --reaction_;
+        // A shared reaction can start multiple flashes. Its recoil tail adds no new hit.
+        vitals.applyDamage(2, newSuitFlashes_);
+        --reaction_;
     }
 }
 void System::advance(std::size_t i, const game_lab::Level& level, const Camera& camera,

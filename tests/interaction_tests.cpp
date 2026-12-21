@@ -632,6 +632,12 @@ void inventoryAndElevator()
     injector=0x2064; s.player.inventory().takeSupply(injector);
     injector=0x2064; s.player.inventory().takeSupply(injector);
     s.press(SDL_SCANCODE_I); s.press(SDL_SCANCODE_DOWN); s.press(SDL_SCANCODE_DOWN);
+    s.press(SDL_SCANCODE_SPACE);
+    const auto* panel = s.items.interfaceState();
+    check(panel && !panel->inventoryUse && !panel->consumable && panel->phase == interaction::Phase::Ready &&
+          panel->injectors == std::array<int,2>{100,100} && panel->injectors == s.player.inventory().injectors(),
+          "Full health offered an injector or changed the inventory");
+    s.player.vitals().applyDamage(1);
     s.press(SDL_SCANCODE_SPACE); s.press(SDL_SCANCODE_DOWN); s.press(SDL_SCANCODE_SPACE);
     check(s.player.inventory().injectors()==std::array<int,2>{100,0},"Selected injector-2 consumed injector-1");
     s.press(SDL_SCANCODE_ESCAPE);
@@ -944,9 +950,9 @@ void allPanelsLab(const char* path)
 void originalTravelLab(const char* path)
 {
     using namespace interaction::original;
-    std::array<bool,3> seen{};
+    std::array<bool,lifts.size()> seen{};
     unsigned destinations=0;
-    for(unsigned zone=0;zone<3;++zone) {
+    for(unsigned zone=0;zone<codes.size();++zone) {
         const auto data=game_lab::loadLevel(path,zone);
         for(const auto& sector:data.level.sectors) for(const auto& wall:sector.walls)
             if(wall.type==0x3002) {
@@ -972,7 +978,8 @@ void originalTravelLab(const char* path)
         }
     }
     check(std::all_of(seen.begin(),seen.end(),[](bool value){return value;}),"Unreferenced elevator table entry");
-    std::cout<<"Verified first three levels and "<<destinations<<" arrivals against GAME.LAB.\n";
+    check(destinations==55,"The stock campaign has 55 lift stops");
+    std::cout<<"Verified all 30 levels and "<<destinations<<" arrivals against GAME.LAB.\n";
 }
 void unifiedControls()
 {
@@ -1133,10 +1140,10 @@ void codeTerminal()
     check(s.items.interfaceState()->screen==interaction::Screen::Cards,"Code reader skipped card selection");
     s.press(SDL_SCANCODE_SPACE);
     check(s.items.interfaceState()->screen==interaction::Screen::Codes &&
-          s.items.interfaceState()->notice=="CODE ZONE C200  IJEKAH" && s.level.connectionStates[7]==0x400,
+          s.items.interfaceState()->codeZone==0 && s.items.interfaceState()->notice=="CODE ZONE C200  IJEKAH" && s.level.connectionStates[7]==0x400,
           "Code terminal opened a door or returned invented zone data");
     s.press(SDL_SCANCODE_SPACE);
-    check(s.items.interfaceState()->notice=="CODE ZONE B101  JBHGAD","Original code-target list not browsable");
+    check(s.items.interfaceState()->codeZone==1 && s.items.interfaceState()->notice=="CODE ZONE B101  JBHGAD","Original code-target list not browsable");
     s.press(SDL_SCANCODE_DOWN); s.press(SDL_SCANCODE_SPACE);
     check(!s.items.modal() && s.player.inventory().cards()[0]==0x1001,"Code reader consumed card or failed to exit");
     s.level.sectors[0].walls[0].type=0x3205;
@@ -1211,6 +1218,25 @@ void localizedInventory(const interaction::Renderer& renderer)
         const auto border = 180 + y * 320;
         check(english[border]==spanish[border] && english[border]==french[border],
               "Inventory section border changed with language");
+    }
+    state.selection = 1;
+    const auto bottleRow = [&](int reserve, bool prompt = false) {
+        state.oxygenReserve = reserve;
+        state.inventoryUse = prompt;
+        std::vector<std::uint32_t> pixels(320 * 200);
+        check(renderer.draw(pixels, state), "Oxygen inventory failed to render");
+        // The nine-pixel inventory font can put accents above either row.
+        return std::vector<std::uint32_t>(pixels.begin() + 145 * 320, pixels.begin() + 155 * 320);
+    };
+    using localization::Language;
+    for (auto locale : {Language::English, Language::Spanish, Language::French}) {
+        extremis_test::selectLanguage(language, locale);
+        const auto quarter = bottleRow(72000);
+        check(quarter == bottleRow(72000, true) && quarter == bottleRow(72001) &&
+              quarter != bottleRow(71999) && quarter != bottleRow(288000),
+              "Reserve percentage failed to follow the bottle or confirmation");
+        check(bottleRow(-1) != bottleRow(0) && bottleRow(0) != bottleRow(1),
+              "Missing, empty and sub-percent bottles were conflated");
     }
 }
 

@@ -1,5 +1,6 @@
 #include "app/diagnostics/debug_menu.h"
 #include "extremis/gameplay/items/level_items.h"
+#include "extremis/ui/campaign_names.h"
 #include "extremis/world/original_travel.h"
 #include "extremis/world/player_collision.h"
 
@@ -103,7 +104,7 @@ void DebugMenu::refresh(unsigned zone) {
                 const auto& c=interaction::original::codes[index];
                 value=std::string(c.zone)+" "+std::string(c.letters);
             }
-            entries_[Codes].push_back({id+" CONSULTA "+value,0,{}});
+            entries_[Codes].push_back({id+" CONSULTA "+value,0,{},index});
         }
     }
     for (auto c:cards) entries_[Cards].push_back({interaction::cardName(c-0x3000),c,{}});
@@ -147,7 +148,7 @@ bool DebugMenu::event(const SDL_Event& e, player::Inventory& inventory, unsigned
     return true;
 }
 std::optional<ItemSession::Travel> DebugMenu::takeTravel() { return std::exchange(travel_,{}); }
-bool DebugMenu::draw(SDL_Renderer* renderer, unsigned zone) {
+bool DebugMenu::draw(SDL_Renderer* renderer, unsigned zone, bool simplifiedNames) {
     refresh(zone);
     if(!open_) return true;
     int w,h;
@@ -177,14 +178,25 @@ bool DebugMenu::draw(SDL_Renderer* renderer, unsigned zone) {
         constexpr std::size_t rowsPerPage = 19;
         const auto start = row_ / rowsPerPage * rowsPerPage;
         for (auto i = start; i < list.size() && i < start + rowsPerPage; ++i) {
-            if (!SDL_RenderDebugTextFormat(renderer, 24, 72 + float(i - start) * 16, "%c %s",
-                                           i == row_ ? '>' : ' ', list[i].label.c_str()))
+            // Keep the raw identifiers available for diagnostics alongside the alias.
+            const auto& entry = list[i];
+            std::string alias;
+            if (simplifiedNames && category_ == Cards) alias = campaign_names::card(entry.contents - 0x3000).row();
+            if (simplifiedNames && entry.codeZone) alias = campaign_names::level(*entry.codeZone);
+            if (!SDL_RenderDebugTextFormat(renderer, 24, 72 + float(i - start) * 16, "%c %s%s%s",
+                                           i == row_ ? '>' : ' ', entry.label.c_str(),
+                                           alias.empty() ? "" : "  ", alias.c_str()))
                 return false;
         }
         if (list.empty() && !SDL_RenderDebugText(renderer, 24, 72, "SIN ENTRADAS ORIGINALES")) return false;
         if (!SDL_RenderDebugText(renderer, 16, 388, notice_.c_str())) return false;
         if (replacement_) {
-            if (!SDL_RenderDebugTextFormat(renderer, 16, 406, "CAMBIAR %u: %s POR %s (ARRIBA/ABAJO, ENTER, ESC)",
+            if (simplifiedNames) {
+                const auto current = campaign_names::card(cards_[slot_]).row();
+                const auto incoming = campaign_names::card(*replacement_ - 0x3000).row();
+                if (!SDL_RenderDebugTextFormat(renderer, 16, 406, "CAMBIAR %u: %s POR %s",
+                                               slot_ + 1, current.c_str(), incoming.c_str())) return false;
+            } else if (!SDL_RenderDebugTextFormat(renderer, 16, 406, "CAMBIAR %u: %s POR %s (ARRIBA/ABAJO, ENTER, ESC)",
                                            slot_ + 1, interaction::cardName(cards_[slot_]).c_str(),
                                            interaction::cardName(*replacement_ - 0x3000).c_str()))
                 return false;

@@ -82,7 +82,7 @@ The original starting values are simple enough:
 | Resource | Starting internal value | Behaviour |
 | --- | ---: | --- |
 | Health | **1,000** | Damage subtracts internal units; injector restores full health |
-| Oxygen | **288,000** | Consumed over time; a reserve **exchanges** values rather than simply adding them |
+| Oxygen | **288,000** | Consumed over time. A [fuller reserve](items.md#a-bottle-that-swaps-instead-of-filling) exchanges values with the active tank |
 | PIT clock | **~160 ticks/s** | Nominal timer rate, derived from divisor 7457 |
 
 In the port, [`player_vitals.cpp`](../../src/extremis/gameplay/player/player_vitals.cpp) tracks this state separately from the HUD. Nominal oxygen consumption uses the 160 Hz clock, doubles for increased-use conditions, and pauses when gameplay simulation is inactive. Health and oxygen deaths are distinct causes. The UI merely displays what the simulation owns.

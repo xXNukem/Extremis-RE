@@ -52,13 +52,13 @@ void applySetting(UserSettings& settings, std::string_view key, unsigned value)
         const bool enabled = value != 0;
         if (key == "fisheye") video.fisheyeEnabled = enabled;
         else if (key == "floor_and_ceiling") video.floorAndCeiling = enabled;
-        else if (key == "colored_lights") video.coloredLights = enabled;
         else if (key == "enhanced_gore") video.enhancedGore = enabled;
         else if (key == "vsync") settings.vsync = enabled;
         else if (key == "classic_controls") settings.classicControls = enabled;
         else if (key == "ignore_locker_codes") settings.ignoreLockerCodes = enabled;
         else if (key == "enable_multiple_weapon_slots") settings.enableMultipleWeaponSlots = enabled;
         else if (key == "enhanced_map") settings.enhancedMap = enabled;
+        else if (key == "simplified_names") settings.simplifiedNames = enabled;
     }
 }
 } // namespace
@@ -79,6 +79,7 @@ UserSettings loadUserSettings(const std::filesystem::path& path,
     if (path.empty()) return settings;
 
     std::ifstream input(path, std::ios::binary);
+    bool hasLighting = false;
     for (std::string line; std::getline(input, line);) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         const auto separator = line.find('=');
@@ -90,7 +91,14 @@ UserSettings loadUserSettings(const std::filesystem::path& path,
         const auto parsed = std::from_chars(begin, end, value);
         if (parsed.ec != std::errc{} || parsed.ptr != end) continue;
 
-        applySetting(settings, key, value);
+        if (key == "lighting" && value <= unsigned(LightingMode::Vortex)) {
+            settings.render.preferences.lighting = static_cast<LightingMode>(value);
+            hasLighting = true;
+        } else if (key == "colored_lights" && value <= 1 && !hasLighting) {
+            settings.render.preferences.lighting = value ? LightingMode::Original : LightingMode::Off;
+        } else {
+            applySetting(settings, key, value);
+        }
     }
     return settings;
 }
@@ -114,7 +122,7 @@ bool saveUserSettings(const std::filesystem::path& path, const UserSettings& set
            << "resolution=" << (mode.nativeMax ? 0 : mode.renderScale) << '\n'
            << "fisheye=" << video.fisheyeEnabled << '\n'
            << "floor_and_ceiling=" << video.floorAndCeiling << '\n'
-           << "colored_lights=" << video.coloredLights << '\n'
+           << "lighting=" << unsigned(video.lighting) << '\n'
            << "enhanced_gore=" << video.enhancedGore << '\n'
            << "vsync=" << settings.vsync << '\n'
            << "master_volume=" << settings.masterVolume << '\n'
@@ -122,6 +130,7 @@ bool saveUserSettings(const std::filesystem::path& path, const UserSettings& set
            << "ignore_locker_codes=" << settings.ignoreLockerCodes << '\n'
            << "enable_multiple_weapon_slots=" << settings.enableMultipleWeaponSlots << '\n'
            << "enhanced_map=" << settings.enhancedMap << '\n'
+           << "simplified_names=" << settings.simplifiedNames << '\n'
            << "language=" << unsigned(settings.language) << '\n';
     output.close();
     std::error_code error;

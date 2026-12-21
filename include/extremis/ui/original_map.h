@@ -27,7 +27,8 @@ class Renderer {
 public:
     explicit Renderer(Resources resources);
     // Consumes the freshly composed, frozen game frame; never changes game palettes.
-    bool draw(std::vector<std::uint32_t>& pixels, const State& state,bool preserveWorld=false) const;
+    bool draw(std::vector<std::uint32_t>& pixels, const State& state,bool preserveWorld=false,
+              bool simplifiedNames=false) const;
     std::uint32_t backdropColor(unsigned sum) const { return colors_[std::min(254u,255u-sum/6)]; }
     const std::vector<std::uint32_t>& backdropPalette() const { return backdrop_; }
     const std::vector<std::uint8_t>& interfaceFont() const { return resources_.font; }

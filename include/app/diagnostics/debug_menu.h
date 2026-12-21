@@ -13,14 +13,19 @@ class DebugMenu {
 public:
     void load(const std::filesystem::path& lab);
     bool event(const SDL_Event& event, player::Inventory& inventory, unsigned zone);
-    bool draw(SDL_Renderer* renderer, unsigned zone);
+    bool draw(SDL_Renderer* renderer, unsigned zone, bool simplifiedNames = false);
     bool open() const;
     bool enemiesEnabled() const;
     std::optional<ItemSession::Travel> takeTravel();
 private:
     friend struct DebugMenuChecks;
     enum Category : unsigned { Levels, Weapons, Enemies, Supplies, Cards, Codes, CategoryCount };
-    struct Entry { std::string label; std::uint16_t contents=0; std::optional<ItemSession::Travel> travel; };
+    struct Entry {
+        std::string label;
+        std::uint16_t contents = 0;
+        std::optional<ItemSession::Travel> travel;
+        std::optional<unsigned> codeZone = {};
+    };
     std::array<std::vector<Entry>, CategoryCount> entries_;
     std::vector<game_lab::Level> levels_;
     void refresh(unsigned zone);

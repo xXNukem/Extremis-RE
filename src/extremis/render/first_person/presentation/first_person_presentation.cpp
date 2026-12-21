@@ -7,11 +7,11 @@
 #include <cstdint>
 #include <vector>
 
-bool FirstPersonRenderer::presentFrame(int outputWidth,int outputHeight,const hud::Renderer* hud,
+bool FirstPersonRenderer::presentFrame(int outputWidth,int outputHeight,const vortex::OverlayBorder* border,
                                        extremis::PaletteTint tint)
 {
     const auto& request=overlay_.request();
-    const auto extent=request.layout.output(hud!=nullptr,false,hud::displayAspect);
+    const auto extent=request.layout.output(border!=nullptr,false,hud::displayAspect);
     const auto* upload=[&] {
 #ifdef EXTREMIS_DEBUG_MENU
         using namespace platform::sdl::video_profiling;
@@ -20,8 +20,8 @@ bool FirstPersonRenderer::presentFrame(int outputWidth,int outputHeight,const hu
         vortex::ChannelTables tables;
         const bool filter=tint.percent || tint.optics;
         if (filter) tables=extremis::tintChannels(tint,false,0);
-        return compositor_.compose(request.layout,overlay_.world(),hud ? &overlay_.image() : nullptr,
-            vortex::OverlayKey::capturedWorld,hud ? &hud->border() : nullptr,filter ? &tables : nullptr);
+        return compositor_.compose(request.layout,overlay_.world(),border ? &overlay_.image() : nullptr,
+            vortex::OverlayKey::capturedWorld,border,filter ? &tables : nullptr);
     }();
     if (!upload) return SDL_SetError("Invalid HUD composition");
 #ifdef EXTREMIS_DEBUG_MENU
@@ -30,7 +30,7 @@ bool FirstPersonRenderer::presentFrame(int outputWidth,int outputHeight,const hu
 #endif
     const auto* previous=uploadTexture_.texture();
     if (!uploadTexture_.prepare(renderer_,extent.width,extent.height)) return false;
-    if (hud && previous!=uploadTexture_.texture())
+    if (border && previous!=uploadTexture_.texture())
         SDL_Log("VORTEX VIDEO: salida SDL=%dx%d; selector=%dx%d; mundo 3D=%dx%d; HUD DOS=320x200",
                 outputWidth,outputHeight,video_.mode.requestedSize.width,video_.mode.requestedSize.height,
                 request.layout.width,request.layout.height);

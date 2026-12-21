@@ -25,7 +25,7 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -DBUILD_TESTING=ON
           -DEXTREMIS_MACOS_BUNDLE=ON
-          -DVORTEX_ENABLE_GPU=ON
+          -DVORTEX_ENABLE_GPU=ON -DEXTREMIS_VORTEX_SOURCE_DIR="${{ github.workspace }}/external/Vortex-Engine"
           -DCMAKE_PREFIX_PATH="$(brew --prefix sdl3)"
       - name: Build
         run: cmake --build build/package-macos --parallel 4
@@ -90,7 +90,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          # Publish v0.5.0 as Latest after both package checks.
+          if [ "$TAG" = "v0.5.0" ]; then
+            set -euo pipefail
+            cd release-assets
+            sha256sum Extremis-RE-macOS.zip Extremis-RE-Windows.zip > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+            gh release create "$TAG" Extremis-RE-macOS.zip Extremis-RE-Windows.zip SHA256SUMS.txt \
+              --verify-tag --title "Extremis RE $TAG — Vortex Lighting" \
+              --notes-file "../.github/release-notes/$TAG.md" --latest
+          elif gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/Extremis-RE-macOS.zip release-assets/Extremis-RE-Windows.zip --clobber
             gh release edit "$TAG" --notes-file ".github/release-notes/$TAG.md" --prerelease
           else

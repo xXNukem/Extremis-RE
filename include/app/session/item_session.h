@@ -51,6 +51,7 @@ public:
     bool busy() const;
     void clearInput();
     const interaction::State* interfaceState() const;
+    void finishUseMovie();
     void setAvailable(bool available);
 private:
     enum class Action { None, Left, Right, Up, Down, Confirm, Cancel };
@@ -73,10 +74,12 @@ private:
     Action action_ = Action::None;
     unsigned blink_ = 0;
     vortex::FramePlayback animation_;
+    bool quickUse_ = false;
     vortex::FixedFrameClock planClock_;
     bool resumeAnimation_ = false;
     std::optional<std::uint16_t> pendingCard_;
     void startPhase(interaction::Phase phase);
+    bool useConsumable(SurvivalSession& player, interaction::Consumable item, std::optional<unsigned> slot = {});
     void closePanel(GameAudio& audio);
     bool animate(double seconds, SurvivalSession& player, GameAudio& audio, DoorControl* security);
     void finishPhase(SurvivalSession& player, GameAudio& audio, DoorControl* security);

@@ -1,4 +1,5 @@
 #include "extremis/ui/enhanced_map.h"
+#include "extremis/ui/campaign_names.h"
 #include "extremis/resources/game_lab.h"
 #include "extremis/resources/map_geometry.h"
 #include "extremis/ui/interface_font.h"
@@ -155,7 +156,8 @@ std::vector<Badge> layoutBadges(const game_lab::Level& level,const Camera& camer
 }
 
 bool Renderer::draw(std::vector<std::uint32_t>& pixels,const game_lab::Level& level,
-                    const original_map::State& state,const std::vector<std::uint8_t>& originalFont) const
+                    const original_map::State& state,const std::vector<std::uint8_t>& originalFont,
+                    bool simplifiedNames) const
 {
     if(pixels.size()!=std::size_t(W)*H || state.zone!=level.zoneIndex ||
        !std::isfinite(state.camera.x) || !std::isfinite(state.camera.y) ||
@@ -180,6 +182,7 @@ bool Renderer::draw(std::vector<std::uint32_t>& pixels,const game_lab::Level& le
     for(const auto& badge:badges(level,*p,centre)) drawMarker(display,originalFont,badge);
     vortex::drawMapSymbol(display,centre,state.camera.angle,playerSymbol);
     interface_font::draw(pixels,originalFont,textInk,
+        simplifiedNames ? campaign_names::level(state.zone) :
         std::string(localization::byId("map.enhanced_zone",localization::current()))+" "+
         std::string(original_map::zoneCode(state.zone)),18,12);
     if (!drawLegend(pixels, originalFont)) return false;

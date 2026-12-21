@@ -28,7 +28,7 @@ PaletteTint lampTint(const game_lab::Level& level, unsigned index, double x, dou
         });
     if (lamp==sector.entitiesA.end()) return {};
     return {80u-static_cast<unsigned>(distance)/2,(lamp->type&255u)==2 ?
-        std::array<unsigned,3>{63,0,0} : std::array<unsigned,3>{0,63,0}};
+        std::array<unsigned,3>{63,0,0} : std::array<unsigned,3>{0,63,0},false,false,true};
 }
 
 vortex::ChannelTables tintChannels(PaletteTint tint,bool quantize,unsigned fade) {
@@ -60,7 +60,8 @@ bool PowerSurge::update(std::uint16_t ticks, bool higherPriorityEffect)
 {
     surge_.advance(ticks);
     const bool active=surge_.expired();
-    darkness_ = active && !higherPriorityEffect ? (randomWord() & 63u) + 30u : 0;
+    pulse_.blackout = active;
+    pulse_.percent = active && !higherPriorityEffect ? (randomWord() & 63u) + 30u : 0;
     if (surge_.overrun()>640) surge_.restart(9600+randomWord());
     return active;
 }
@@ -74,12 +75,13 @@ bool PowerSurge::updateElapsed(double seconds, bool higherPriorityEffect)
     return update(static_cast<std::uint16_t>(whole), higherPriorityEffect);
 }
 
-PaletteTint PowerSurge::tint() const { return {darkness_, {0, 0, 0}}; }
+PaletteTint PowerSurge::tint() const { return pulse_; }
 
 PaletteTint ambientTint(PaletteTint lamp, PaletteTint transient, bool optics)
 {
     auto tint=transient.percent ? transient : optics ? PaletteTint{} : lamp;
     tint.optics=optics;
+    tint.blackout=transient.blackout;
     return tint;
 }
 }

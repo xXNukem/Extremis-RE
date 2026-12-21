@@ -3,6 +3,7 @@
 #include "extremis/world/door_control.h"
 #include "extremis/render/first_person/presentation/first_person_view.h"
 #include "extremis/audio/game_audio.h"
+#include "extremis/gameplay/player/survival_session.h"
 #include "extremis/cinematics/level22_communication.h"
 #include "extremis/cinematics/original_shuttle_player.h"
 #include "extremis/cinematics/original_ending_player.h"
@@ -31,9 +32,10 @@ void beginDoorSequence(GameAudio& audio, ItemSession& items, PlayerInput& input,
     doorControl.rebuildWorld();
 }
 
-void endDoorSequence(enemies::System* enemies, ItemSession& items, PlayerInput& input)
+void endDoorSequence(enemies::System* enemies, SurvivalSession& survival, ItemSession& items, PlayerInput& input)
 {
     if (enemies) enemies->clearPlayerImpact();
+    survival.vitals().clearSuitFlashes();
     vortex::input::resetKeyboard();
     items.clearInput();
     input.invalidateContext();
@@ -54,7 +56,7 @@ StartupCreditsResult AppSession::playCommunication(SDL_Window* window, SDL_Rende
     camera->x=position.x;camera->y=position.y;camera->angle=position.angle;
     camera->sector=position.sector;
     survival.clearMessages();
-    endDoorSequence(enemySystem ? &*enemySystem : nullptr, items, playerInput);
+    endDoorSequence(enemySystem ? &*enemySystem : nullptr, survival, items, playerInput);
     doorControl.resetLevel();sessionTime.sample(SDL_GetTicks());
     return result;
 }
@@ -76,7 +78,7 @@ StartupCreditsResult AppSession::playShuttle(SDL_Window* window, SDL_Renderer* r
         }
     }
     if (!shuttleTravel) camera = cameraAtStart(data->level, shuttle::refusal);
-    endDoorSequence(enemySystem ? &*enemySystem : nullptr, items, playerInput);
+    endDoorSequence(enemySystem ? &*enemySystem : nullptr, survival, items, playerInput);
     return result;
 }
 

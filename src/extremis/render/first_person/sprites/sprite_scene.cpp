@@ -134,6 +134,12 @@ Scene loadScene(const game_lab::Level& level, const std::filesystem::path& direc
 {
     auto bank = load(directory, level.objetBank, level.palBank);
     auto scene=makeScene(level,std::move(bank));
+    // Animated material patches can include transparent electric arcs.
+    // Preserve the actual fitting's mask before the first composition.
+    for (const auto& patch : original::animation(scene.objetBank).patches) {
+        auto& image = scene.bank.editImage(patch.destination);
+        if (image.shadowMask.empty()) image.shadowMask = image.indices;
+    }
     scene.animateImages=true;
     composeImages(scene,0,false);
     return scene;

@@ -23,7 +23,7 @@
 #include <vector>
 
 struct SDL_Renderer;
-namespace extremis::render_detail { class GpuView; }
+namespace extremis::render_detail { class GpuView; class WorldLights; }
 namespace platform::sdl::video_profiling { class FrameProfiler; }
 namespace vortex::first_person { class RenderWorkers; }
 
@@ -50,8 +50,12 @@ public:
     // Optional trial field. Borrowed until the next draw completes.
     const vortex::IndexedLightField* exposure = nullptr;
     void enableRenderWorkers();
+    // Only advance during active play, with the same delta as combat presentation.
+    void advanceLighting(double seconds) { lightingSeconds_ += seconds; }
     // Borrow the live Gameplay preference, just as this renderer borrows video settings.
     void setEnhancedMapPreference(const bool* enabled) { enhancedMapPreference_=enabled; }
+    void setSimplifiedNamesPreference(const bool* enabled) { simplifiedNamesPreference_=enabled; }
+    bool simplifiedNames() const { return simplifiedNamesPreference_ && *simplifiedNamesPreference_; }
     void clearSurfacePaint();
     // Import static walls and material IDs, repeating on level replacement
     // or static edits. Without an explicit binding draw reads live geometry.
@@ -81,13 +85,17 @@ public:
               const vortex::effects::ParticleVisuals* particleVisuals = nullptr);
 
 private:
-    bool presentFrame(int outputWidth, int outputHeight, const hud::Renderer*, extremis::PaletteTint);
+    void startRenderWorkers();
+    bool presentFrame(int outputWidth, int outputHeight, const vortex::OverlayBorder*, extremis::PaletteTint);
 
     SDL_Renderer* renderer_;
     const VideoRenderSettings& video_;
     const bool* enhancedMapPreference_ = nullptr;
+    const bool* simplifiedNamesPreference_ = nullptr;
     [[maybe_unused]] platform::sdl::video_profiling::FrameProfiler* profiler_;
     vortex::first_person::RayWorld rayWorld_;
+    std::unique_ptr<extremis::render_detail::WorldLights> lights_;
+    double lightingSeconds_{};
     const game_lab::Level* rayLevel_{};
 #ifdef EXTREMIS_VORTEX_GPU
     std::unique_ptr<extremis::render_detail::GpuView> gpu_;
@@ -96,7 +104,9 @@ private:
     vortex::presentation::FrameTarget pickupTexture_;
     vortex::OverlayFrame overlay_;
     vortex::OverlayComposer compositor_;
+    vortex::OverlayBorder surgeBorder_;
     vortex::first_person::RenderBuffers worldBuffers_;
     vortex::FisheyeEffect fisheye_;
+    bool workersStarted_{};
     std::unique_ptr<vortex::first_person::RenderWorkers> renderWorkers_;
 };

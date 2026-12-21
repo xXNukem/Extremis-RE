@@ -29,6 +29,7 @@ std::vector<Badge> layoutBadges(const game_lab::Level& level,const Camera& camer
 class Renderer {
 public:
     bool draw(std::vector<std::uint32_t>& pixels, const game_lab::Level& level,
-              const original_map::State& state, const std::vector<std::uint8_t>& originalFont) const;
+              const original_map::State& state, const std::vector<std::uint8_t>& originalFont,
+              bool simplifiedNames=false) const;
 };
 }

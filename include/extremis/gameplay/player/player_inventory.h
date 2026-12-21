@@ -27,8 +27,10 @@ public:
     void populatePreviousWeaponSlots(int ammunition = 150); // DOS continuation templates only.
     int weaponSlotAmmunition(unsigned index) const; // -1 when not owned.
     Transfer replaceCard(std::uint16_t& panelContents, unsigned slot);
+    bool canUseInjector(const Vitals& vitals) const;
     bool useInjector(Vitals& vitals);
     bool useInjector(Vitals& vitals, unsigned slot);
+    bool canUseOxygen(const Vitals& vitals) const;
     bool useOxygen(Vitals& vitals);
     const std::array<int,3>& cards() const;
     const std::array<int,2>& injectors() const;

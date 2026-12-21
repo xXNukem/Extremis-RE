@@ -1,4 +1,4 @@
-Extremis RE — instalación de los archivos originales
+Extremis RE v0.5.0 — instalación de los archivos originales
 ====================================================
 
 Extremis RE requiere una copia propia y legítima de In Extremis (1993).

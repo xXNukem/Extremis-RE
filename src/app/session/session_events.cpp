@@ -81,6 +81,11 @@ AppSession::EventBatch AppSession::pollEvents(SDL_Window*& window, SDL_Renderer*
 #endif
             ;
         const auto* panel=items.interfaceState();
+        if (panel && panel->consumable) {
+            items.handleEvent(event, windowId);
+            playerInput.handleEvent(event, false);
+            return true;
+        }
         const bool keypad=panel && panel->screen==interaction::Screen::Code;
         if (pressed && ((event.key.scancode==SDL_SCANCODE_ESCAPE && !keypad) ||
             (classicGameplay && event.key.scancode==SDL_SCANCODE_P))) {

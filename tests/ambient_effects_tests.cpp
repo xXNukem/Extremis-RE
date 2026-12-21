@@ -39,16 +39,18 @@ extremis::PaletteTint lampAndSurgePriority()
     extremis::PowerSurge surge;
     check(!surge.update(9600) && !surge.tint().percent, "Surge started at zero");
     check(surge.update(1), "Surge failed to start");
+    check(surge.tint().blackout,"Missing active circuit event");
     check(surge.tint().percent >= 30 && surge.tint().percent <= 93, "Surge intensity range");
     const auto mixed = extremis::ambientTint(lamp, surge.tint());
-    check(mixed.dac[1] == 0 && mixed.percent == surge.tint().percent, "Surge lost priority");
+    check(!mixed.proximity && mixed.dac[1] == 0 && mixed.percent == surge.tint().percent, "Surge lost priority");
     const auto lightsOff = extremis::lampTint(level, 0, 1100, 460, false);
     check(!lightsOff.percent && extremis::ambientTint(lightsOff,surge.tint(),true).optics &&
           extremis::ambientTint(lightsOff,surge.tint()).percent == mixed.percent,
           "Colored Lights OFF changed optics or a power surge");
     check(surge.update(639, true) && !surge.tint().percent, "Overridden surge lost its cue");
-    check(surge.update(1), "Last active surge update lost");
-    check(!surge.update(0) && !surge.tint().percent, "Rearm left the old tint");
+    check(extremis::ambientTint(lamp,surge.tint(),true).blackout,"Suppressed pulse restored supply");
+    check(surge.update(1) && surge.tint().blackout, "Last active surge update lost");
+    check(!surge.update(0) && !surge.tint().percent && !surge.tint().blackout, "Rearm left the old tint");
     check(extremis::ambientTint(lamp, surge.tint()).dac[1] == 63, "Lamp failed to restore");
     return lamp;
 }
@@ -158,7 +160,7 @@ void originalLamps(const char* lab)
                 const auto vertex = originalSector.vertices.at(entity.vertex);
                 const auto tint = extremis::lampTint(original,index,
                     originalSector.gx + vertex.x,originalSector.gy + vertex.y);
-                check(tint.percent == 80 && tint.dac[image-2] == 63,
+                check(tint.proximity && tint.percent == 80 && tint.dac[image-2] == 63,
                       "Original lamp center or color mismatch");
                 check(!extremis::lampTint(original,index,originalSector.gx + vertex.x,
                                           originalSector.gy + vertex.y,false).percent,

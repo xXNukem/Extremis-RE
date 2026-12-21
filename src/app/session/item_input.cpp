@@ -20,6 +20,8 @@ bool ItemSession::handleEvent(const SDL_Event& event, std::uint32_t windowId)
         resumeAnimation_=true;
         return false;
     }
+    // Let ModalKeyboard track releases, but never queue actions or skip a use movie.
+    if (interface_ && interface_->consumable) return true;
     if (transition==ModalEvent::pointer) return modal() || inventoryRequested_;
     if (transition==ModalEvent::ignored || transition==ModalEvent::focusGained) return false;
     if (transition==ModalEvent::invalidKey) return modal();

@@ -1,7 +1,13 @@
 #include "resource_fixture.h"
 #include "test_check.h"
+#include "app/session/item_session.h"
+#include "extremis/audio/game_audio.h"
 #include "extremis/gameplay/enemies/enemy_system.h"
+#include "extremis/gameplay/player/continuation.h"
 #include "extremis/gameplay/player/player_control.h"
+#include "extremis/gameplay/player/survival_session.h"
+
+#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <cmath>
@@ -46,6 +52,49 @@ struct Session {
         while(duration>1e-12) {const double dt=std::min(duration,1./fps);frame(dt,input);duration-=dt;}
     }
 };
+void injectionUnderAttack(const std::filesystem::path& directory)
+{
+    const auto* checkpoint = continuation::find("CARTOON0");
+    check(checkpoint, "Missing consumable checkpoint");
+    Session arena(directory);
+    SurvivalSession player;
+    player.vitals().startWith(checkpoint->health, checkpoint->oxygen);
+    player.inventory().startWith(checkpoint->inventory);
+    ItemSession items;
+    GameAudio audio;
+    const auto advance = [&](double seconds) {
+        const bool wasModal = items.modal();
+        items.update(&arena.camera, true, arena.walls, player, audio, nullptr, seconds);
+        const bool active = !wasModal && !items.modal();
+        arena.enemies.update(arena.level, arena.camera, arena.walls, player.vitals(), seconds, active);
+        player.update(seconds, active, audio);
+    };
+    // The enemy is one fixed step away from a real eight-step damage reaction.
+    SDL_Event event{};
+    event.key.windowID = 17;
+    event.key.scancode = SDL_SCANCODE_Z;
+    for (auto type : {SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP}) {
+        event.type = type;
+        items.handleEvent(event, 17);
+    }
+    advance(0);
+    for (int i = 0; i < 60; ++i) {
+        advance(1.0 / 60);
+        check(player.vitals().health() == 1000 && player.hudState().health == 1000,
+              "Enemy undid healing during the injection movie");
+        check(!player.hudState().suitFlashes, "Enemy hit the suit during playback");
+    }
+    advance(10.0 / 160);
+    check(!items.modal(), "Movie did not return to gameplay");
+    advance(0); // Resume interval.
+    for (int i = 1; i <= 8; ++i) {
+        advance(1.0 / 18);
+        check(player.hudState().health == 1000 - 2 * i, "Lost or replayed damage after injection");
+        check(player.hudState().suitFlashes == ((i & 4) ? 32u : 0u),
+              "First attack after healing did not flash the helmet on the original phase");
+    }
+}
+
 void cases(const std::filesystem::path& directory)
 {
     for(int fps:{30,60,120}) {
@@ -82,6 +131,7 @@ int main(int argc,char** argv)
     try {
         check(argc == 2, "Expected fixture directory");
         extremis_test::writeMonsterBank(argv[1], 1, 20, "Cannot write recoil fixture");
+        injectionUnderAttack(argv[1]);
         cases(argv[1]);
         std::cout<<"Fixed-step recoil, walls/enemies, turn, crouch, restart, pause and 30/60/120 FPS passed\n";
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

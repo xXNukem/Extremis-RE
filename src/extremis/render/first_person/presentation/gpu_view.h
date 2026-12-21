@@ -17,7 +17,7 @@ public:
     static bool validate(SDL_Renderer*);
     void clearPaint() { scene.clearPaint(); }
     bool world(const vortex::first_person::View&, const vortex::first_person::SceneStyle&, const WallMaterials&);
-    bool present(const vortex::OverlayFrame& frame, const hud::Renderer*, PaletteTint, int outW, int outH,
+    bool present(const vortex::OverlayFrame& frame, const vortex::OverlayBorder*, PaletteTint, int outW, int outH,
                  const original_map::Renderer* map = nullptr, bool entry = false, unsigned fade = 0,
                  bool logical = false);
 private:

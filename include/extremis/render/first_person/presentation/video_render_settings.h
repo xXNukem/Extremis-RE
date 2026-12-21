@@ -2,12 +2,14 @@
 
 #include "extremis/render/first_person/presentation/requested_video_size.h"
 
+enum class LightingMode : unsigned { Off, Original, Vortex };
+
 struct VideoPreferences {
     static constexpr unsigned minFov=60, maxFov=120, fovStep=5;
     unsigned aspectChoice = 3; // AUTO
     bool fisheyeEnabled = false;
     bool floorAndCeiling = true;
-    bool coloredLights = true;
+    LightingMode lighting = LightingMode::Original;
     bool enhancedGore = false;
     unsigned fovDegrees = 70; // Original 4:3 horizontal field of view.
     bool effectiveGore(const char* overrideValue) const {

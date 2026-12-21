@@ -1,4 +1,5 @@
 #include "extremis/gameplay/player/player_inventory.h"
+#include "extremis/gameplay/player/player_vitals.h"
 
 #include <algorithm>
 #include <array>
@@ -166,6 +167,12 @@ int Inventory::weaponSlotAmmunition(unsigned index) const
     return index<weaponAmmo_.size() ? weaponAmmo_[index] : -1;
 }
 
+bool Inventory::canUseInjector(const Vitals& vitals) const
+{
+    return vitals.alive() && vitals.health() < Vitals::maximumHealth &&
+           std::any_of(injectors_.begin(), injectors_.end(), [](int charge) { return charge > 0; });
+}
+
 bool Inventory::useInjector(Vitals& vitals)
 {
     for (unsigned slot=0;slot<injectors_.size();++slot)
@@ -174,14 +181,20 @@ bool Inventory::useInjector(Vitals& vitals)
 }
 bool Inventory::useInjector(Vitals& vitals, unsigned slot)
 {
-    if (!vitals.alive() || slot>=injectors_.size() || injectors_[slot]<=0) return false;
+    if (slot >= injectors_.size() || injectors_[slot] <= 0 || !canUseInjector(vitals)) return false;
     vitals.restoreHealth(); injectors_[slot]=0; return true;
+}
+
+bool Inventory::canUseOxygen(const Vitals& vitals) const
+{
+    // Port rule: compare actual ticks, even when both displayed percentages match.
+    return vitals.alive() && oxygenReserve_ > 0 && oxygenReserve_ > vitals.oxygen();
 }
 
 bool Inventory::useOxygen(Vitals& vitals)
 {
-    // EXE 0x1bd21..0x1bd36 excludes both absent and empty bottles from use.
-    return oxygenReserve_ > 0 && vitals.exchangeOxygen(oxygenReserve_);
+    // Keep the remaining oxygen in the other bottle (EXE 0x1bd59..0x1bd6e).
+    return canUseOxygen(vitals) && vitals.exchangeOxygen(oxygenReserve_);
 }
 
 const std::array<int,3>& Inventory::cards() const { return cards_; }

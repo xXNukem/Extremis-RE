@@ -32,6 +32,54 @@ void initialAndDamage()
     check(state.health() == 1000 && state.oxygen() == 288000 && state.alive(),"Reset retained death state");
 }
 
+void suitFlashes()
+{
+    for (const int fps : {18,30,60,144}) {
+        player::Vitals state;
+        state.applyDamage(2, 1u << 5);
+        for (int i = 0; i < fps; ++i) {
+            state.update(1.0 / fps, true);
+            const int tick = (i + 1) * 18 / fps;
+            check(state.suitFlashes() == ((tick & 4) ? 32u : 0u), "Suit blink depends on FPS");
+        }
+        state.update(2.0 / 18, true);
+        state.applyDamage(2, 1u << 2);
+        state.applyDamage(0);
+        state.update(300, false);
+        check(state.suitFlashes() == 36, "Pause or rejected damage changed overlapping suit flashes");
+        state.update(24.0 / 18, true);
+        check(state.suitFlashes() == 36, "First flash expired early");
+        state.update(8.0 / 18, true);
+        check(state.suitFlashes() == 4, "A later hit extended the previous flash");
+        state.update(24.0 / 18, true);
+        check(!state.suitFlashes() && state.health() == 996, "Expired flashes affected vitals");
+    }
+
+    player::Vitals state;
+    state.update(4.0 / 18, true);
+    state.applyDamage(250);
+    check(state.suitFlashes() == 63, "Unspecified damage selected a body part");
+    state.update(49.0 / 18, true);
+    check(state.suitFlashes() == 63, "Suit missed the final lit tick");
+    state.update(1.0 / 18, true);
+    check(!state.suitFlashes(), "Suit kept flashing beyond 50 ticks");
+    state.applyDamage(2);
+    state.restoreHealth();
+    state.applyDamage(2, 1);
+    check(state.suitFlashes() == 1, "Healing left old flashes on the next hit");
+    state.clearSuitFlashes();
+    check(!state.suitFlashes() && state.health() == 998, "Clearing the visor changed health");
+    state.applyDamage(2);
+    state.startWith(500, 72000);
+    state.update(4.0 / 18, true);
+    check(!state.suitFlashes(), "Checkpoint inherited suit damage from a previous game");
+    state.applyDamage(500);
+    check(!state.suitFlashes(), "Death retained suit flashes");
+    state.reset();
+    state.update(4.0 / 18, true);
+    check(!state.suitFlashes(), "New game retained suit flashes");
+}
+
 void clockAndPause()
 {
     for (int fps : {1,18,30,60,144,240}) {
@@ -102,6 +150,7 @@ int main()
 {
     try {
         initialAndDamage();
+        suitFlashes();
         clockAndPause();
         depletionAndExchange();
         largeReserve();

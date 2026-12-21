@@ -1,6 +1,7 @@
 #include "extremis/render/first_person/presentation/first_person_view.h"
 #include "../materials/wall_columns.h"
 #include "../scene/ray_scene.h"
+#include "../scene/world_lights.h"
 #include "extremis/diagnostics/shot_trace.h"
 #include "extremis/gameplay/enemies/gore_palette.h"
 #include "extremis/render/first_person/presentation/view_scale.h"
@@ -15,6 +16,7 @@
 #endif
 
 #include <SDL3/SDL.h>
+#include <vortex/core/graphics/frame_operations.h>
 #include <vortex/platform/sdl_flat_view.h>
 #include <vortex/render/first_person/render_workers.h>
 
@@ -22,6 +24,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <memory>
 #include <new>
 #include <optional>
@@ -93,10 +96,10 @@ bool drawFlatView(SDL_Renderer* renderer, const game_lab::Level& level, const Ca
 constexpr std::size_t enemyLayer = 1;
 using SpriteLayers = std::array<cpu::SpriteLayer, 6>;
 
-cpu::SpriteLayer sceneLayer(const sprites::Scene* scene)
+cpu::SpriteLayer sceneLayer(const sprites::Scene* scene, bool selfLit = false)
 {
     if (!scene) return {};
-    return {&scene->bank, &scene->objects};
+    return {&scene->bank, &scene->objects, selfLit};
 }
 
 cpu::SceneStyle sceneStyle(const cpu::WallCatalog& walls, const wall_textures::PlaneBank* planes,
@@ -196,6 +199,13 @@ void FirstPersonRenderer::enableRenderWorkers()
 #ifdef EXTREMIS_VORTEX_GPU
     if(platform::sdl::activeGpuApi(renderer_)) return;
 #endif
+    startRenderWorkers();
+}
+
+void FirstPersonRenderer::startRenderWorkers()
+{
+    if (workersStarted_) return;
+    workersStarted_ = true;
     const char* setting = SDL_getenv("EXTREMIS_RENDER_WORKERS");
     if (!setting || std::string_view(setting) != "1") {
         try {
@@ -222,6 +232,8 @@ void FirstPersonRenderer::setRaycastLevel(const game_lab::Level& level)
     }
 #endif
     overlay_.invalidate();
+    lights_.reset();
+    lightingSeconds_ = 0;
     loadRayWorld(rayWorld_,level,cpu::RayIndex::automatic);
     rayLevel_=&level;
 }
@@ -242,6 +254,7 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
                      const std::vector<vortex::effects::Decal>* enhancedDecals,
                                const vortex::effects::ParticleVisuals* particleVisuals)
 {
+    const bool aliases = simplifiedNames();
     const bool enhancedMap=enhancedMapPreference_ && *enhancedMapPreference_;
     // Unbound levels may be edited in place between frames.
     cpu::RayWorld live;
@@ -259,13 +272,13 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
     if (outputWidth <= 0 || outputHeight <= 0) return true;
     // Both screens replace the entire original canvas, including the corners.
     const bool fullMap=enhancedMap && hudRenderer && map && mapState;
-    const bool pickup=hudRenderer && interactionRenderer && interactionState &&
-                      interaction::isPickupMovie(interactionState->phase);
-    if (fullMap || pickup) {
+    const bool movie=hudRenderer && interactionRenderer && interactionState &&
+                     interaction::isMovie(interactionState->phase);
+    if (fullMap || movie) {
         if (!pickupTexture_.prepare(renderer_,hud::width,hud::height)) return false;
         auto& canvas=overlay_.canvas(hud::width,hud::height);
         if (fullMap) {
-            if (!enhanced_map::Renderer{}.draw(canvas,level,*mapState,map->interfaceFont()))
+            if (!enhanced_map::Renderer{}.draw(canvas,level,*mapState,map->interfaceFont(),aliases))
                 return SDL_SetError("Invalid enhanced map framebuffer");
         } else if (!interactionRenderer->draw(canvas,*interactionState))
             return SDL_SetError("Invalid original interaction framebuffer");
@@ -289,16 +302,18 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
     const cpu::WallCatalog walls{materials,provisionalTexture,extremis::render_detail::originalWalls};
     const auto* particles = particleVisuals ? &particleVisuals->instances() : nullptr;
     // Keep the six borrowed layers alive through the CPU or GPU draw.
-    const SpriteLayers layers{{
+    SpriteLayers layers{{
         sceneLayer(spriteScene),
         sceneLayer(enemyScene),
         {enemyScene ? &enemyScene->bank : nullptr, enemyEffects},
-        sceneLayer(bomb),
+        sceneLayer(bomb,true),
         {particles && !particles->empty() ? &particleVisuals->bank() : nullptr, particles},
-        sceneLayer(projectileScene),
+        sceneLayer(projectileScene,true),
     }};
     const auto& preferences = video_.preferences;
-    auto style = sceneStyle(walls, preferences.floorAndCeiling ? planes : nullptr, layers, enhancedDecals,
+    // Only the proximity wash is replaced by local world emitters.
+    if (preferences.lighting == LightingMode::Vortex && tint.proximity) tint.percent = 0;
+    auto style=sceneStyle(walls, preferences.floorAndCeiling ? planes : nullptr, layers, enhancedDecals,
                             preferences.fisheyeEnabled ? &fisheye_ : nullptr);
 
     cpu::LayerCapture capture;
@@ -306,12 +321,33 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
 #ifdef EXTREMIS_DEBUG_MENU
     std::optional<profiling::FrameProfiler::Scope> hudTimer;
 #endif
+    bool panelSurge = false;
+    const auto* border = hudRenderer ? &hudRenderer->border() : nullptr;
     const auto renderWorld=[&](auto& pixels) {
         const auto timing=renderTiming(profiler_);
         auto view=prepareProfiledScene(world,level,camera,doors,
             {width,height,camera.viewHeight(),wallHeight,horizontalFov,
              hudRenderer ? projectionReferenceWidth : 0,projectionReferenceWidth},timing);
         view.lightField = exposure;
+        if (preferences.lighting == LightingMode::Vortex && !exposure && !tint.optics &&
+            !provisionalTexture && !view.scene.walls.empty()) {
+            try {
+                if (!lights_ || &world == &live)
+                    lights_ = std::make_unique<extremis::render_detail::WorldLights>(view,level);
+#ifdef EXTREMIS_VORTEX_GPU
+                if (gpu_) startRenderWorkers();
+#endif
+                lights_->prepare(view,materials,spriteScene,projectileScene,bomb,hudState,
+                                 lightingSeconds_,tint.blackout,renderWorkers_.get(),enemyScene);
+                if (const auto* lit = lights_->litObjects()) layers.front().objects = lit;
+                // The field already accounts for power loss. Applying the black
+                // DAC pulse globally would also extinguish independent effects.
+                panelSurge = tint.blackout && tint.percent && tint.dac == std::array<unsigned,3>{};
+            } catch (const std::exception& e) {
+                lights_.reset();
+                return SDL_SetError("Vortex lighting: %s",e.what());
+            }
+        } else lights_.reset();
 #ifdef EXTREMIS_VORTEX_GPU
         if (gpu_) return gpu_->world(view,style,walls);
 #endif
@@ -340,24 +376,35 @@ bool FirstPersonRenderer::draw(const game_lab::Level& level, const Camera& camer
     };
     const auto paintHud=[&](auto& image) {
         if (!hudRenderer->draw(image,hudState)) return SDL_SetError("Invalid HUD framebuffer");
+        if (aliases && map) hudRenderer->drawLevel(image, level.zoneIndex, map->interfaceFont());
         if (interactionRenderer && interactionState && !interactionRenderer->draw(image,*interactionState))
             return SDL_SetError("Invalid original interaction framebuffer");
+        if (panelSurge) {
+            const auto channels = extremis::tintChannels(tint,false,0);
+            constexpr auto panel = hud::width * hud::viewHeight;
+            auto* start = image.data()+panel;
+            vortex::applyChannelTables(start,start,image.size()-panel,channels);
+            surgeBorder_ = hudRenderer->border();
+            auto& edges = surgeBorder_.edges;
+            vortex::applyChannelTables(edges.data(),edges.data(),edges.size(),channels);
+            border = &surgeBorder_;
+        }
         return true;
     };
     if (!overlay_.draw(request,renderWorld,paintHud,[&](auto& image) {
-        return map->draw(image,*mapState,resident) || SDL_SetError("Invalid original map framebuffer");
+        return map->draw(image,*mapState,resident,aliases) || SDL_SetError("Invalid original map framebuffer");
     })) return false;
 #ifdef EXTREMIS_DEBUG_MENU
     hudTimer.reset();
 #endif
     // A resumed map uses the original, untinted base on either renderer.
-    if (overlay_.retainedBase()) tint={};
+    if (overlay_.retainedBase() || panelSurge) tint={};
 #ifdef EXTREMIS_VORTEX_GPU
-    if (gpu_) return gpu_->present(overlay_,hudRenderer,tint,outputWidth,outputHeight,mapState ? map : nullptr);
+    if (gpu_) return gpu_->present(overlay_,border,tint,outputWidth,outputHeight,mapState ? map : nullptr);
 #endif
     if (traceShots && !capture.before.empty())
         traceCoverage(capture, overlay_, compositor_, style.fisheye, hudRenderer, paintHud);
-    return presentFrame(outputWidth,outputHeight,hudRenderer,tint);
+    return presentFrame(outputWidth,outputHeight,border,tint);
 }
 
 const std::vector<std::uint32_t>& FirstPersonRenderer::frame() const

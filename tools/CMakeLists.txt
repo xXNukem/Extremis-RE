@@ -57,3 +57,7 @@ vortex_export_level_provider(extremis_source "In Extremis" FILE
     door_control player_collision doors game_lab wall_material Vortex::CPU)
 vortex_add_level_inspector(extremis_levels extremis_source)
 target_compile_definitions(extremis_source PRIVATE VORTEX_GAME_EXECUTABLE="$<TARGET_FILE:InExtremisPort>")
+
+add_executable(lighting_validation EXCLUDE_FROM_ALL lighting_validation.cpp)
+target_link_libraries(lighting_validation PRIVATE Vortex::PresentationSDL Vortex::InputSDL
+    extremis_render enemies weapon_fire wall_animation)

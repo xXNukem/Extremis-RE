@@ -130,6 +130,8 @@ void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchO
 #endif
         );
         view->setEnhancedMapPreference(&settings.enhancedMap);
+        view->setSimplifiedNamesPreference(&settings.simplifiedNames);
+        if (interactionRenderer) interactionRenderer->setSimplifiedNamesPreference(&settings.simplifiedNames);
         if (data) {
             view->enableRenderWorkers();
             view->setRaycastLevel(data->level);
@@ -146,7 +148,7 @@ void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchO
         const auto location = collision::locate(data->level, {before.x, before.y}, before.sector);
         if (!location) return;
         lamp = extremis::lampTint(data->level, location->sector, candidate.x, candidate.y,
-                                  settings.render.preferences.coloredLights);
+                                  settings.render.preferences.lighting != LightingMode::Off);
         const auto corrected = collision::constrainObjets(data->level, location->sector,
             {before.x, before.y}, {candidate.x, candidate.y}, spriteScene ? &*spriteScene : nullptr);
         candidate.x = corrected.x;
@@ -283,6 +285,9 @@ void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchO
             const bool canInteract = !shuttleTravel && inputActive && !mapSession.blocksSimulation();
             items.update(camera ? &*camera : nullptr, canInteract, doorControl.movementWorld(),
                          survival, gameAudio, &doorControl, elapsedSeconds, false, settings.ignoreLockerCodes);
+            const auto* panel = items.interfaceState();
+            if (panel && panel->consumable && (!interactionRenderer || !interactionRenderer->hasMovie(*panel->consumable)))
+                items.finishUseMovie();
         }
         if (items.takeBombPlacement() && data && camera && camera->sector) {
             const auto index = *camera->sector;
@@ -341,7 +346,7 @@ void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchO
         playerInput.setAudioEnabled(gameAudio.enabled());
         lamp = data && camera
             ? extremis::lampTint(data->level, camera->sector.value_or(~0u), camera->x, camera->y,
-                                 settings.render.preferences.coloredLights)
+                                 settings.render.preferences.lighting != LightingMode::Off)
             : extremis::PaletteTint{};
         if (!playerInput.update(camera ? &*camera : nullptr, show3D && survival.alive() && !modalBlocked,
                                 modalBlocked?0:elapsedSeconds,activeEnemies && data)) {
@@ -433,6 +438,7 @@ void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchO
         const auto death=beginDeathPresentation(renderer,options.labPath,*view,
             deathPresentation ? &*deathPresentation : nullptr,gameAudio,playerInput,doorControl);
         if (consumeDeathFrame(death)) continue;
+        if (simulationActive) view->advanceLighting(elapsedSeconds);
         const auto hudState = updateCombat(activeEnemies, playerInput, doorControl, gameAudio,
                                            elapsedSeconds, simulationActive, modalBlocked, gameplayTicks);
         // A door cue belongs to the room the player occupies, not to the entire level.

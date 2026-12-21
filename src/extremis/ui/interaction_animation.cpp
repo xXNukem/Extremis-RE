@@ -1,10 +1,12 @@
 #include "extremis/ui/original_interactions.h"
+#include "extremis/ui/campaign_names.h"
 #include "extremis/ui/localization.h"
 #include "extremis/ui/utf8_glyph.h"
 
 #include <vortex/core/graphics/channel_fade.h>
 #include <vortex/core/graphics/frame_operations.h>
 #include <vortex/core/graphics/frame_tween.h>
+#include <vortex/core/graphics/indexed_material.h>
 #include <vortex/core/graphics/indexed_text.h>
 
 #include <algorithm>
@@ -57,7 +59,8 @@ void Renderer::shutters(std::vector<std::uint32_t>& pixels,const State& s) const
         const auto value=std::min(s.transfer,100u);
         char digits[4]{};
         vortex::visitDigits(value,3,[&](unsigned i,unsigned digit){digits[i]=char('0'+digit);});
-        smallText(pixels,digits,154,81); smallText(pixels,"ZONE "+s.zoneName,140,112);
+        smallText(pixels,digits,154,81);
+        smallText(pixels, simplified() ? campaign_names::level(s.elevatorZone) : "ZONE "+s.zoneName, 140, 112);
     } else {
         const unsigned kind=s.contents>>12;
         if (const auto* pos = contentPosition(weapon, kind))
@@ -96,7 +99,9 @@ void Renderer::movie(std::vector<std::uint32_t>& pixels,const State& s) const
 {
     unsigned frame = 0;
     unsigned percent = 100;
-    if (s.phase == Phase::MovieIn) {
+    if (s.consumable) {
+        frame = s.frame; // 0x1485d..0x148b6 selects the original palette immediately.
+    } else if (s.phase == Phase::MovieIn) {
         percent = std::min(100u, 4 * s.frame);
     } else if (s.phase == Phase::MovieOut) {
         frame = pickupClip.length - 1;
@@ -104,7 +109,7 @@ void Renderer::movie(std::vector<std::uint32_t>& pixels,const State& s) const
     } else {
         frame = pickupClip.sample(std::max(0.0, s.movieSeconds)).frame;
     }
-    const auto& film=resources_.pickupMovie;
+    const auto& film = s.consumable ? resources_.movie(*s.consumable) : resources_.pickupMovie;
     vortex::IndexedMaterial{film.frames[frame].data(),320,200,film.palette.data()}.writeChannels(
         pixels.data(),320,vortex::ChannelTransfer::brightness(percent));
 }
@@ -201,7 +206,7 @@ bool Renderer::animateContent(std::vector<std::uint32_t>& pixels, const State& s
 
 bool Renderer::sequence(std::vector<std::uint32_t>& pixels, const State& s) const
 {
-    if (isPickupMovie(s.phase)) {
+    if (isMovie(s.phase)) {
         movie(pixels, s);
         return true;
     }

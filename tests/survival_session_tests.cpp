@@ -3,10 +3,12 @@
 #include "keypad_fixture.h"
 #include "test_sdl.h"
 #include "extremis/gameplay/player/camera.h"
+#include "extremis/gameplay/player/continuation.h"
 #include "extremis/gameplay/player/player_inventory.h"
 #include "extremis/gameplay/player/player_vitals.h"
 #include "extremis/resources/game_lab.h"
 #include "extremis/ui/game_messages.h"
+#include "extremis/ui/original_hud.h"
 #include "extremis/ui/original_interactions.h"
 #include "extremis/world/door.h"
 #include "extremis/world/door_control.h"
@@ -19,6 +21,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -302,6 +305,279 @@ void itemSession(GameAudio& audio)
     items.update(&camera,true,obstacles,player,audio);
     check(player.inventory().injectors()[0] == 0,"Dead player transferred a new injector");
 }
+
+void usesAfterPlayback(GameAudio& audio, bool fromInventory, interaction::Consumable item)
+{
+    const auto* checkpoint = continuation::find("CARTOON0");
+    check(checkpoint && checkpoint->health == 900 && checkpoint->oxygen == 72000, "Invalid checkpoint");
+    const Camera camera{1280,3700,0};
+    SurvivalSession player;
+    player.vitals().startWith(checkpoint->health, checkpoint->oxygen);
+    player.inventory().startWith(checkpoint->inventory);
+    ItemSession items;
+    const bool heal = item == interaction::Consumable::Injector;
+    const auto press = [&](SDL_Scancode code) { modalPress(items, code, camera, player, audio); };
+    if (fromInventory) {
+        press(SDL_SCANCODE_I);
+        press(SDL_SCANCODE_DOWN);
+        if (heal) press(SDL_SCANCODE_DOWN);
+    }
+
+    for (int attempt = 1; attempt <= 10; ++attempt) {
+        const bool accepted = attempt == 1;
+        if (fromInventory) {
+            press(SDL_SCANCODE_E);
+            check(items.interfaceState() && items.interfaceState()->inventoryUse == accepted,
+                  "Inventory offered an unavailable use or blocked a valid one");
+            if (items.interfaceState()->inventoryUse) press(SDL_SCANCODE_E);
+        } else {
+            press(heal ? SDL_SCANCODE_Z : SDL_SCANCODE_X);
+        }
+        const auto* state = items.interfaceState();
+        const bool playing = state && state->phase == interaction::Phase::Movie && state->consumable == item;
+        check(playing == accepted, "Unexpected movie after the previous movie had finished");
+        finishTransition(items, camera, player, audio, nullptr);
+        state = items.interfaceState();
+        check(items.modal() == fromInventory && (!state || (!state->consumable && !state->inventoryUse)),
+              "Movie did not return to the correct input context");
+        const auto& inventory = player.inventory();
+        const auto hud = player.hudState();
+        const std::array<int,2> charges{heal ? 0 : 100, 100};
+        check(player.vitals().health() == (heal ? player::Vitals::maximumHealth : checkpoint->health) &&
+              hud.health == player.vitals().health() &&
+              inventory.injectors() == charges && hud.injectors == 2, "Health or injector state drifted");
+        check(player.vitals().oxygen() == (heal ? 72000 : 288000) && hud.oxygen == player.vitals().oxygen() &&
+              inventory.oxygenReserve() == (heal ? 288000 : 72000) && hud.oxygenBottle &&
+              hud.oxygen + inventory.oxygenReserve() == 360000, "Oxygen alternated or the total changed");
+        if (state)
+            check(state->oxygenReserve == inventory.oxygenReserve() && state->injectors == charges,
+                  "Inventory display did not reflect the last completed transaction");
+    }
+}
+
+void repeatedUse(GameAudio& audio, SDL_Scancode code)
+{
+    const auto* checkpoint = continuation::find("CARTOON0");
+    check(checkpoint && checkpoint->health == 900 && checkpoint->oxygen == 72000, "Invalid checkpoint");
+    const bool heal = code == SDL_SCANCODE_Z;
+    const Camera camera{1280,3700,0};
+    SurvivalSession player;
+    player.vitals().startWith(checkpoint->health, checkpoint->oxygen);
+    player.inventory().startWith(checkpoint->inventory);
+    ItemSession items;
+    const auto& inventory = player.inventory();
+    const auto tap = [&](SDL_Scancode scancode) {
+        auto event = key(scancode);
+        items.handleEvent(event, playerWindow);
+        event.type = SDL_EVENT_KEY_UP;
+        items.handleEvent(event, playerWindow);
+    };
+    const auto update = [&](double seconds) {
+        const bool wasModal = items.modal();
+        items.update(&camera, true, {}, player, audio, nullptr, seconds);
+        player.update(seconds, !wasModal && !items.modal(), audio);
+    };
+    tap(code);
+    update(0);
+    tap(code); // A second physical press before the next animation tick.
+    update(0);
+    for (int i = 1; i <= 60; ++i) {
+        if (i % 12 == 0) tap(code);
+        update(1.0 / 60);
+        check(inventory.injectors()[0] == (heal ? 0 : 100) && inventory.injectors()[1] == 100,
+              "Another Z consumed the second injector during the first movie");
+        check(inventory.oxygenReserve() == (heal ? 288000 : 72000),
+              "Another X reversed the exchange during the first movie");
+        check(items.modal() && items.interfaceState()->phase == interaction::Phase::Movie,
+              "Shortcut bypassed the full-screen movie phase");
+        const auto hud = player.hudState();
+        check(hud.health == (heal ? 1000 : 900) && hud.health == player.vitals().health() &&
+              hud.oxygen == (heal ? 72000 : 288000) && hud.oxygen == player.vitals().oxygen(),
+              "CARTOON0 vitals changed or diverged from the HUD during playback");
+    }
+    update((heal ? 10.0 : 8.0) / 160);
+    check(!items.busy(), "Repeated presses prolonged the movie");
+    update(0);
+    update(1);
+    check(player.hudState().health == (heal ? 1000 : 900) &&
+          player.hudState().oxygen == (heal ? 72000 : 288000) - 160,
+          "Movie exit reverted the effect or replayed suspended time");
+    tap(code);
+    update(0);
+    if (heal) {
+        check(!items.busy() && inventory.injectors()[1] == 100 &&
+              player.vitals().health() == player::Vitals::maximumHealth,
+              "A fresh Z at full health spent the second dose or started playback");
+        player.vitals().applyDamage(1);
+    } else {
+        check(!items.busy() && inventory.oxygenReserve() == 72000 && player.vitals().oxygen() == 287840,
+              "A fresh X replaced a fuller active bottle");
+        update(1350); // Active oxygen falls below the retained 72000.
+    }
+    tap(code);
+    update(0);
+    check(items.busy() && (heal ? inventory.injectors()[1] == 0 :
+          inventory.oxygenReserve() == 71840 && player.vitals().oxygen() == 72000),
+          "A fresh press with a usable item did not apply exactly once");
+    update(2);
+    check(!items.modal() && player.vitals().health() == (heal ? 1000 : 900),
+          "Second movie did not finish cleanly");
+    if (heal) {
+        tap(code);
+        update(0);
+        check(!items.busy() && inventory.injectors()[0] == 0 && inventory.injectors()[1] == 0 &&
+              player.hudState().health == 1000, "Exhausted Z restarted playback or rolled back healing");
+    }
+}
+
+void consumableAnimations(GameAudio& audio)
+{
+    using interaction::Consumable;
+    const Camera camera{50,100,0};
+    ItemSession items;
+    SurvivalSession player;
+    const auto press = [&](SDL_Scancode code) { modalPress(items, code, camera, player, audio); };
+    const auto update = [&](double seconds, bool active = true) {
+        items.update(&camera, active, {}, player, audio, nullptr, seconds);
+    };
+    const auto frame = [&](Consumable item, unsigned expected) {
+        const auto* state = items.interfaceState();
+        check(state && state->phase == interaction::Phase::Movie && state->consumable == item &&
+              state->frame == expected, "Wrong consumable or playback frame");
+    };
+    player.vitals().applyDamage(1);
+    press(SDL_SCANCODE_Z);
+    press(SDL_SCANCODE_X);
+    check(!items.modal() && player.vitals().health() == player::Vitals::maximumHealth - 1,
+          "Missing items played a clip or restored health");
+    player.inventory().startWith({{-1,-1,-1}, {0,0}, -1, 0, -1, 1, 20});
+    press(SDL_SCANCODE_Z);
+    press(SDL_SCANCODE_X);
+    check(!items.modal(), "Empty items played a clip");
+
+    for (const int fps : {30,60,144}) {
+        const auto& checkpoint = *continuation::find("CARTOON0");
+        player.inventory().startWith(checkpoint.inventory);
+        player.vitals().startWith(checkpoint.health, checkpoint.oxygen);
+        player.vitals().applyDamage(2);
+        player.vitals().update(4.0 / 18, true);
+        check(player.hudState().suitFlashes == 63, "Live damage did not reach the HUD");
+        auto held = key(SDL_SCANCODE_Z);
+        items.handleEvent(held, playerWindow);
+        update(0);
+        frame(Consumable::Injector, 0);
+        check(items.busy() && player.vitals().health() == 1000 && !player.hudState().suitFlashes,
+              "Injection did not suspend play or retained damage");
+        held.key.repeat = true;
+        for (int i = 1; i <= fps; ++i) {
+            items.handleEvent(held, playerWindow);
+            update(1.0 / fps);
+            frame(Consumable::Injector, unsigned(i * 160 / (17 * fps)));
+        }
+        update(10, false);
+        update(10);
+        frame(Consumable::Injector, 9);
+        update(10.0 / 160);
+        check(!items.modal(), "Injector clip outlived its final interval");
+
+        items.handleEvent(held, playerWindow);
+        update(0.1);
+        held.type = SDL_EVENT_KEY_UP;
+        held.key.repeat = false;
+        items.handleEvent(held, playerWindow);
+        check(!items.busy() && player.inventory().injectors()[1] == 100 &&
+              player.hudState().health == 1000, "Held Z retriggered or restored old health");
+
+        player.vitals().reset();
+        press(SDL_SCANCODE_X);
+        check(!items.modal(), "Equal oxygen levels started a movie");
+        player.vitals().startWith(1000, 72000);
+        press(SDL_SCANCODE_X);
+        frame(Consumable::Oxygen, 0);
+        for (int i = 1; i <= fps; ++i) {
+            update(1.0 / fps);
+            player.update(1.0 / fps, !items.modal(), audio);
+            frame(Consumable::Oxygen, unsigned(i * 160 / (21 * fps)));
+        }
+        check(items.busy() && player.vitals().oxygen() == 288000, "Movie leaked oxygen time");
+        update(8.0 / 160);
+        check(!items.modal(), "Oxygen clip outlived its final interval");
+    }
+
+    player.vitals().startWith(1000, 36000);
+    press(SDL_SCANCODE_X);
+    update(0.3);
+    for (auto code : {SDL_SCANCODE_Z, SDL_SCANCODE_X, SDL_SCANCODE_ESCAPE, SDL_SCANCODE_BACKSPACE,
+                      SDL_SCANCODE_E, SDL_SCANCODE_I}) {
+        auto event = key(code);
+        check(items.handleEvent(event, playerWindow), "Movie leaked a key press");
+        event.type = SDL_EVENT_KEY_UP;
+        items.handleEvent(event, playerWindow);
+        update(0);
+        frame(Consumable::Oxygen, 2);
+    }
+    items.load({});
+    check(!items.modal(), "Level load retained a clip");
+
+    player.inventory().startWith({{-1,-1,-1}, {100,-1}, -1, 20000, -1, 1, 20});
+    player.vitals().applyDamage(150);
+    items.handleEvent(key(SDL_SCANCODE_X), playerWindow);
+    items.handleEvent(key(SDL_SCANCODE_Z), playerWindow);
+    update(3);
+    frame(Consumable::Injector, 0);
+    check(player.vitals().health() == 1000 && player.inventory().oxygenReserve() == 20000,
+          "Simultaneous shortcuts consumed two items or charged time before use");
+    items.finishUseMovie(); // Missing ANM in the application.
+    check(!items.modal() && player.inventory().injectors()[0] == 0 && player.vitals().health() == 1000,
+          "Skipping an unavailable clip undid a valid use");
+    items.load({});
+
+    const auto& checkpoint = *continuation::find("CARTOON0");
+    player.inventory().startWith(checkpoint.inventory);
+    player.vitals().startWith(checkpoint.health, checkpoint.oxygen);
+    press(SDL_SCANCODE_I);
+    press(SDL_SCANCODE_DOWN);
+    press(SDL_SCANCODE_E);
+    press(SDL_SCANCODE_DOWN);
+    press(SDL_SCANCODE_E);
+    check(items.modal() && !items.interfaceState()->consumable &&
+          player.vitals().oxygen() == 72000, "Declining an inventory action started playback");
+    press(SDL_SCANCODE_E);
+    press(SDL_SCANCODE_E);
+    frame(Consumable::Oxygen, 0);
+    update(21.0 / 160);
+    frame(Consumable::Oxygen, 1);
+    check(player.vitals().oxygen() == 288000 && player.inventory().oxygenReserve() == 72000,
+          "Inventory oxygen did not exchange once");
+    update(147.0 / 160);
+    check(items.modal() && !items.interfaceState()->consumable && items.interfaceState()->selection == 1 &&
+          items.interfaceState()->oxygenReserve == 72000, "Oxygen did not return to updated inventory");
+    press(SDL_SCANCODE_DOWN);
+    press(SDL_SCANCODE_E);
+    press(SDL_SCANCODE_DOWN);
+    press(SDL_SCANCODE_E);
+    frame(Consumable::Injector, 0);
+    check(items.modal() && player.inventory().injectors()[0] == 100 && player.inventory().injectors()[1] == 0 &&
+          player.hudState().health == 1000, "Selected injector or inventory ownership changed");
+    update(170.0 / 160);
+    check(items.modal() && !items.interfaceState()->consumable && items.interfaceState()->selection == 2 &&
+          items.interfaceState()->injectors == player.inventory().injectors() && player.hudState().health == 1000,
+          "Injection restored stale inventory or health");
+    press(SDL_SCANCODE_E);
+    check(!items.interfaceState()->inventoryUse && player.inventory().injectors()[0] == 100,
+          "Inventory offered the remaining dose at full health");
+    player.vitals().applyDamage(1);
+    press(SDL_SCANCODE_E);
+    press(SDL_SCANCODE_E);
+    frame(Consumable::Injector, 0);
+    check(player.inventory().injectors()[0] == 0, "Single remaining injector was not consumed");
+    update(17.0 / 160);
+    frame(Consumable::Injector, 1);
+    player.vitals().applyDamage(1000);
+    update(0);
+    check(!items.modal(), "Death retained consumable playback");
+}
+
 void batteryClock(GameAudio& audio)
 {
     using player::BatteryMode;
@@ -443,6 +719,13 @@ int main(int argc, char* argv[])
         presentedDeath(audio);
         deadInput();
         itemSession(audio);
+        for (bool fromInventory : {false, true}) {
+            usesAfterPlayback(audio, fromInventory, interaction::Consumable::Oxygen);
+            usesAfterPlayback(audio, fromInventory, interaction::Consumable::Injector);
+        }
+        repeatedUse(audio, SDL_SCANCODE_Z);
+        repeatedUse(audio, SDL_SCANCODE_X);
+        consumableAnimations(audio);
         messageQueue();
         batteryClock(audio);
         runningOxygen(audio);

@@ -13,6 +13,9 @@ struct PaletteTint {
     unsigned percent = 0;
     std::array<unsigned, 3> dac{};
     bool optics = false;
+    // The circuit can be down even while a higher-priority tint is visible.
+    bool blackout = false;
+    bool proximity = false;
 };
 
 PaletteTint lampTint(const game_lab::Level& level, unsigned sector, double x, double y, bool enabled = true);
@@ -28,7 +31,7 @@ private:
     unsigned randomWord();
     vortex::Countdown surge_{9600,vortex::Expiry::belowZero};
     std::uint32_t random_ = 0x7481c5d3u;
-    unsigned darkness_ = 0;
+    PaletteTint pulse_{};
     vortex::FixedFrameClock pit_;
 };
 

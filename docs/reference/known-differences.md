@@ -2,6 +2,28 @@
 
 This page is the anti-hype section. Extremis RE is already able to do a lot, but **“loads all thirty levels” isn't the same as “every level has been completed and checked against DOS.”** Here's what we know still needs attention.
 
+## Gameplay options
+
+- [x] **Simplified names implemented.** The [campaign mapping](exe/code-terminals.md#nomenclatura-simplificada) covers 30 levels and 28 cards. The default retains DOS identifiers.
+- [ ] **Manual acceptance.** Try switching names in a paused inventory, read the destination of a multi-page code terminal, use a multi-stop elevator in both directions and check persistence after relaunch.
+
+## Lighting backlog (2026-12-21)
+
+- [x] **EXT-LIGHT-001.** [Spatial lamps, SOL emission, painted surfaces and masked moving shadows](../systems/lighting-atmosphere.md) integrated for Vortex. Off and Original keep their existing rendering.
+- [x] **EXT-LIGHT-005.** [Campaign audit](../systems/lighting-campaign.md), closed ceiling footprints, SOL4/5/8 placement, moving mask reuse and paired CPU/Metal diagnostics. The EXT-LIGHT-004 appearance was accepted during play.
+- [ ] **Manual acceptance.** Check the entrance and suspended object at ATILAHUN, the clipped groups in CENTRAL7 and sustained combat from that code. Confirm the restored ceiling coverage in levels 6, 16 and 18.
+- [ ] **Performance follow-up.** Investigate dense first-frame work in level 16 and camera-dependent leaf submissions. Keep full sampling density and compare with cold reconstruction. Check long sessions with accumulated paint and moving actors.
+- [ ] **Backend coverage.** Repeat the captures and timings on native Vulkan and Direct3D 12. Check fine silhouettes against the current 25-unit spacing before increasing sampling cost.
+
+## HUD backlog (2026-12-21)
+
+- [x] **Full-screen consumable movies.** Manually accepted by the user.
+- [x] **Oxygen reserve.** The user accepted the [fuller-reserve rule and percentage](exe/consumables-and-suit.md#reserve-regression-results).
+- [ ] **Injector at full health, awaiting manual validation.** After healing on `CARTOON0`, try Z and inventory use. Both should preserve the remaining dose and skip playback until the next hit. See [injector regression results](exe/consumables-and-suit.md#injector-at-full-health).
+- [ ] **Suit damage, awaiting manual validation.** Check the first hit after playback, blinking, healing, death, level change and continuation. The 18 Hz cadence and whole-suit flash for unclassified damage are adaptations.
+
+Native Windows, physical controller checks and live DOS comparison remain open.
+
 ## Latest door verification (2026-11-14)
 
 The user built Debug and reported **26/26 CTest passing** after a test-only correction of the expected coordinates for the diagonal Q14 door case, then confirmed opening and automatic closing during gameplay. These are port results, **not** a controlled DOS comparison. Doors currently start opening extremely close to the player, producing a brief movement stall. **Next:** verify the original DOS activation distance before changing the faithful default; consider an optional earlier-opening mode only as a clearly labeled adaptation. Door cycle/counting is integrated; exact elapsed-time fidelity and some special paths remain to be verified.
@@ -45,7 +67,7 @@ The individual sprite, enemy, weapon, map and player collision tests in that run
 | **Player death presentation** | Original MORT0/MORT1 graphics and GAMEOVER are integrated. Health, oxygen, ship destruction and victory return to the custom menu. Host pacing remains adapted. Green GOUTTE is a separate enemy effect. See [evidence](exe/player-death.md). |
 | **Bomb inventory slot** | The port implements placement, fuse, explosion and damage. DOS runs a separate arming animation and shares its RNG with movement during the shock. See [port comparison](exe/nests-and-bomb.md#port-comparison-and-remaining-checks). |
 | **Alien nests** | The port reuses enemy slots, changes the sprite after a close blast and persists the mutation on travel. It uses the current connected-sector set, where DOS uses the previous one. Live DOS comparison is pending. See [generator evidence](exe/nests-and-bomb.md#reusing-enemy-slots). |
-| **Colored proximity lights and optics** | The port applies lamps, optics and transient tints to composed RGBA pixels quantized to RGB6. DOS programs an indexed VGA palette. The port discards the first resumed gameplay interval after a blocking interface. DOS sets the first delta after ordinary inventory return to 1. [Evidence and validation](exe/colored-lights.md#port-status-and-verification-boundary). |
+| **Colored proximity lights and optics** | Original applies lamps, optics and transient tints to composed RGBA pixels quantized to RGB6. Vortex replaces the proximity tint with local light. DOS programs an indexed VGA palette. The port discards the first resumed gameplay interval after a blocking interface. DOS sets the first delta after ordinary inventory return to 1. [Evidence and validation](exe/colored-lights.md#port-status-and-verification-boundary). |
 | **Motion detector cadence** | The port advances the sweep at the 18 Hz enemy simulation rate. DOS advances it once per gameplay loop. [Projection, marker placement and timing evidence](exe/motion-detector.md). |
 | **`ATTENTION: POWER IS SURGING`** | Original global timer, full DAC darkening, text and audio recovered. Port effect integrated with an independent random stream. DOS observation pending. See [evidence](exe/power-surging.md). |
 | **Greyscale modal background** | Check original locker/elevator palette behaviour before adding an effect |

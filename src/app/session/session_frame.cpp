@@ -75,7 +75,7 @@ bool AppSession::presentFrame(SDL_Renderer* renderer, FirstPersonRenderer& first
         renderCamera->y += bombFrame.shakeY;
         renderCamera->postureHeight = std::clamp(renderCamera->postureHeight + bombFrame.shakeHeight,100.,165.);
     }
-    if (bombFrame.white) tint = {bombFrame.white,{63,63,63},tint.optics};
+    if (bombFrame.white) tint = {bombFrame.white,{63,63,63},tint.optics,tint.blackout};
     const auto shuttleDoorFade=[&]() {
         const auto amount=data && camera && show3D && !modalBlocked ?
             (shuttle::doorFade(data->level,camera->sector.value_or(~0u)) +
@@ -100,15 +100,18 @@ bool AppSession::presentFrame(SDL_Renderer* renderer, FirstPersonRenderer& first
             activeEnemies ? &activeEnemies->scene() : nullptr,
             activeEnemies ? &activeEnemies->effects().objects() : nullptr,
             originalMap ? &*originalMap : nullptr, mapSession.state(),
-            modalBlocked ? extremis::PaletteTint{} : tint, bombScene.objects.empty() ? nullptr : &bombScene,
+            modalBlocked ? extremis::PaletteTint{0,{},false,tint.blackout} : tint,
+            bombScene.objects.empty() ? nullptr : &bombScene,
             activeEnemies ? &activeEnemies->goreDecals() : nullptr,
             activeEnemies ? &activeEnemies->goreVisuals() : nullptr);
     };
     const auto record = [&] {
         if (!drawScene() || !shuttleDoorFade()) return false;
 #ifdef EXTREMIS_DEBUG_MENU
-        if (!debugMenu.draw(renderer, data ? data->level.zoneIndex : 0)) return false;
+        if (!debugMenu.draw(renderer, data ? data->level.zoneIndex : 0, firstPerson.simplifiedNames())) return false;
+        const auto* panel = items.interfaceState();
         if (data && show3D && camera && !debugMenu.open() && !mapSession.state() &&
+            !(panel && panel->consumable) &&
             !diagnostics::drawGameplayFps(renderer, gameplayFps, profiler.snapshot()))
             return false;
 #endif

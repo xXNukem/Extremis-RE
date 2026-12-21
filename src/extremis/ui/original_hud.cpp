@@ -1,13 +1,16 @@
 #include "extremis/ui/original_hud.h"
+#include "extremis/ui/campaign_names.h"
+#include "extremis/ui/interface_font.h"
 
 #include "extremis/ui/frame_composition.h"
 #include "extremis/ui/localization.h"
 #include "extremis/ui/utf8_glyph.h"
 #include "extremis/gameplay/player/weapon_definitions.h"
 
-#include <vortex/core/graphics/indexed_palette.h>
 #include <vortex/core/graphics/frame_operations.h>
+#include <vortex/core/graphics/indexed_material.h>
 #include <vortex/core/graphics/indexed_overlay.h>
+#include <vortex/core/graphics/indexed_palette.h>
 
 #include <algorithm>
 #include <array>
@@ -116,6 +119,13 @@ Renderer::Renderer(Resources resources) : resources_(std::move(resources))
 {
     validate(resources_);
     colors_=vortex::palette::pack(resources_.palette);
+    // Restore the undamaged suit and full bars from the same opaque panel each frame.
+    panel_.resize(width * (height - viewHeight));
+    const vortex::IndexedOverlay panel(panel_.data(), width, height - viewHeight, width);
+    panel.draw(material(resources_.casque[1], colors_), 0, 0);
+    panel.draw(material(resources_.casque[17], colors_), 68, 162 - viewHeight);
+    panel.draw(material(resources_.casque[16], colors_), 68, 178 - viewHeight);
+    panel.draw(material(resources_.casque[19], colors_), 125, 155 - viewHeight);
     border_=vortex::OverlayBorder::sample(viewHeight,height,extremis::helmetMargin,
         [this](int row,bool right){return panelBackgroundEdge(row,right);});
 }
@@ -250,10 +260,19 @@ bool Renderer::draw(std::vector<std::uint32_t>& pixels, const State& state) cons
     if (pixels.size() != std::size_t(width)*height) return false;
     weaponView(pixels,state);
     if (state.slimePhase) slime(pixels,*state.slimePhase);
-    image(pixels, resources_.casque[1], 0, viewHeight);
-    image(pixels,resources_.casque[17],68,162);
-    image(pixels,resources_.casque[16],68,178);
-    image(pixels,resources_.casque[19],125,155);
+    vortex::blitNearest(panel_.data(), width, height - viewHeight, width,
+                        pixels.data() + width * viewHeight, width, width, height - viewHeight, 0, 0, 1, 1);
+    if (state.suitFlashes) {
+        // EXE 0x13f4a..0x13faa, records at file 0x5693. Later pieces paint last.
+        constexpr std::array<vortex::OverlayCue,6> pieces{{
+            {129,175,0,22}, {141,175,0,23}, {125,161,0,20},
+            {147,161,0,21}, {135,164,0,24}, {134,155,0,25}}};
+        for (unsigned i = 0; i < pieces.size(); ++i) {
+            if (!(state.suitFlashes & (1u << i))) continue;
+            const auto& piece = pieces[i];
+            image(pixels, resources_.casque[piece.first], piece.x, piece.y, true);
+        }
+    }
     radar(pixels, state.detector);
     // Original inventory renderer 0x141d3..0x14200 clears inclusive rectangle.
     vortex::fillRect(pixels.data(),width,height,width,{183,155,59,42},colors_[0]);
@@ -267,6 +286,14 @@ bool Renderer::draw(std::vector<std::uint32_t>& pixels, const State& state) cons
     for (const auto text : state.messages)
         if (!text.empty()) messageY = message(pixels,text,messageY);
     return true;
+}
+
+void Renderer::drawLevel(std::vector<std::uint32_t>& pixels, unsigned zone,
+                         const std::vector<std::uint8_t>& font) const
+{
+    // Use the narrow strip above the radar, outside the message and play areas.
+    const auto text = campaign_names::level(zone);
+    interface_font::draw(pixels, font, colors_[102], text, 24 - 2 * int(text.size()), 154);
 }
 
 void Renderer::equipment(std::vector<std::uint32_t>& pixels, const State& state) const

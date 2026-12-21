@@ -10,7 +10,7 @@ The reconstructed [`Inventory`](../../include/extremis/gameplay/player/player_in
 | --- | ---: | --- |
 | Cards | **3** | Selection and replacement; not just an unordered keyring |
 | Injectors | **2** | Restore health when used |
-| Oxygen reserve | **1** | Exchange oxygen values with the main tank |
+| Oxygen reserve | **1** | Swap with the main tank when the reserve has more oxygen |
 | Mine | **1** | Inventory bomb. DOS places it at the player’s current local position on confirmation |
 | Battery | **1** | Supplies the detector or optical equipment system |
 | Equipped weapon | **1** | Current weapon plus ammunition |
@@ -26,13 +26,23 @@ before: main oxygen = 10000; reserve = 50000
 after:  main oxygen = 50000; reserve = 10000
 ```
 
-The underlying operation exchanges values. Think of swapping tanks, not drinking a health potion. An injector, by contrast, restores health to full.
+**X and the inventory require a fuller reserve.** After this example, the 10000 units in reserve are still yours. You can use them again once the active tank falls below 10000. Equal or smaller reserves stay in place. The comparison uses exact ticks even when the displayed percentages match. This safeguard is a [port adaptation](../reference/exe/consumables-and-suit.md#oxygen-after-a-completed-film) to the reversible DOS exchange.
+
+The inventory shows the reserve level as a whole percentage rounded down. A very small positive reserve can read 0%. An empty bottle and an absent bottle have separate labels. The green HUD bar shows the active tank. The red bar shows health.
+
+Both shortcuts and inventory confirmations start the [full-screen movie](interfaces.md#consumables-and-suit-damage) only after a successful operation. An injector restores an injured player to full health. At full health, Z leaves the dose intact and the inventory skips the confirmation prompt. This is a [quality-of-life adaptation](../reference/exe/consumables-and-suit.md#injector-at-full-health). A used injector occupies its slot with charge zero. Count positive charges for remaining doses. The equipment icons include empty containers.
 
 ## Reading a panel is not taking its contents
 
 The DOS separates *opening the interface*, *choosing an item*, *confirming the transfer* and *updating inventory*. The port mirrors that split so that pressing the action key on a locker doesn't automatically vacuum up its contents.
 
 A panel may offer a code entry, supply, weapon, card reader, map transfer, code enquiry or elevator interface. The underlying world object and the modal presentation must stay in sync — a pretty animation is no use if the item disappears twice.
+
+### Card labels
+
+With [Simplified names](interfaces.md#simplified-names), `L` abbreviates Level in English and `N` abbreviates Nivel or Niveau. A hyphen includes both endpoints. A comma separates additional entries. For example, `Door 11 L19 / Terminals L18-19,21` means connection 11 on level 19 and code readers on levels 18, 19 and 21. A terminal can show codes for other levels. Supply and weapon lockers use zone codes. None of the 28 stock cards opens a locker directly.
+
+Elevator labels group the permitted cabins by level. Only the stops physically served by the current elevator appear on its panel. A security range refers to the numbered security panels on level 22. Boarding also requires all sixteen panels to have been disabled. See the [complete card mapping](../reference/exe/code-terminals.md#nomenclatura-simplificada).
 
 ### An early security example
 

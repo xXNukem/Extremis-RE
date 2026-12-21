@@ -555,12 +555,16 @@ void combat(const std::filesystem::path& directory, unsigned bank=1)
     check(vitals.health()==1000,"Damage occurred before attack phase");
     for(unsigned i=0;i<30 && vitals.health()==1000;++i) system.update(level,camera,walls,vitals,1./18,true);
     check(vitals.health()==998,"Attack phase2 did not start original damage reaction");
+    vitals.update(4.0 / 18, true);
+    check(vitals.suitFlashes() == 32, "First enemy attack missed the helmet layer");
     camera={900,900,0};
     system.update(level,camera,walls,vitals,10,false);
     system.update(level,camera,walls,vitals,10,true);
     check(vitals.health()==998,"Modal/focus pause or resume applied damage");
     for(unsigned i=0;i<7;++i) system.update(level,camera,walls,vitals,1./18,true);
     check(vitals.health()==984,"Original reaction must apply 2 units for eight updates");
+    vitals.update(48.0 / 18, true);
+    check(!vitals.suitFlashes(), "A single attack left a permanent flash");
     // Same-sector but separated by a closed door/wall: no pursuit through it or attack.
     system.load(level,directory); vitals.reset(); camera={300,500,0};
     auto blocked=walls; blocked.push_back({{400,0},{400,1000}});
@@ -649,6 +653,9 @@ void combat(const std::filesystem::path& directory, unsigned bank=1)
     system.update(level,camera,walls,concurrent,1./18,true);
     system.update(level,camera,walls,concurrent,1./18,true);
     check(concurrent.health()==998,"Simultaneous attacks stacked independent damage reactions");
+    concurrent.update(4.0 / 18, true);
+    check(concurrent.suitFlashes() == (bank == 3 ? 33u : 36u),
+          "Simultaneous enemy flashes lost a layer or used the wrong bank table");
     const auto attacks=system.takeSounds();
     check(std::count(attacks.begin(),attacks.end(),9)==1 && std::count(attacks.begin(),attacks.end(),10)==1,
           "Original attack sounds did not alternate globally");

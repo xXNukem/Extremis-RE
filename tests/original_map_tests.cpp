@@ -306,7 +306,23 @@ void originals(const std::filesystem::path& directory)
         check(SDL_ReadSurfacePixel(display.surface(),x,220,&r,&g,&b,&a) &&
               g>=18 && g>r && g>b && a==255,"Helmet stencil clipped an enhanced-map corner");
     }
-    enhanced=false;
+    const auto enhancedMap = surfaceBytes(display.surface());
+    bool names = true;
+    view.setSimplifiedNamesPreference(&names);
+    draw(session.state());
+    check(surfaceBytes(display.surface()) != enhancedMap, "Enhanced map did not change its zone label");
+    names = false;
+    draw(session.state());
+    check(surfaceBytes(display.surface()) == enhancedMap, "Enhanced map retained its alias");
+    enhanced = false;
+    names = true;
+    draw(session.state());
+    check(surfaceBytes(display.surface()) != markedMap, "Original map did not change its zone label");
+    draw(nullptr);
+    check(surfaceBytes(display.surface()) != normal, "Missing current level above the radar");
+    names = false;
+    draw(nullptr);
+    check(surfaceBytes(display.surface()) == normal, "HUD kept the level after disabling the option");
     draw(session.state()); check(surfaceBytes(display.surface())==markedMap,"Classic map changed after toggling enhanced map off");
     session.beginFrame(0); session.update(21./160,true); draw(session.state());
     check(!session.state()->markerVisible && surfaceBytes(display.surface())==firstMap,

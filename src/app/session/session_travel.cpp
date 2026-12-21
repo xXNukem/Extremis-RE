@@ -105,6 +105,7 @@ void AppSession::transferLevel(SDL_Window* window, SDL_Renderer* renderer,
 #endif
         }
         items.load(destination.levelData.level); // New game resets plans; elevator travel keeps them.
+        survival.vitals().clearSuitFlashes();
         if(arrivingByShuttle) {
             vortex::input::resetKeyboard(vortex::input::Discard::keysAndPointer);
             items.clearInput();

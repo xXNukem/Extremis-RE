@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(InExtremisPort LANGUAGES CXX)
+project(InExtremisPort VERSION 0.5.0 LANGUAGES CXX)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -40,7 +40,7 @@ else()
         message(FATAL_ERROR "The port requires the Vortex overlay compositor and versioned texture banks. Set EXTREMIS_VORTEX_SOURCE_DIR or use EXTREMIS_USE_INSTALLED_VORTEX.")
     endif()
     if(NOT VORTEX_CPU_ONLY)
-        foreach(header core/frame_metrics.h core/graphics/indexed_palette.h core/graphics/overlay_frame.h core/timeline.h world/region_actor.h
+        foreach(header render/first_person/ray_lighting.h core/frame_metrics.h core/graphics/indexed_palette.h core/graphics/overlay_frame.h core/timeline.h world/region_actor.h
                 effects/ray_projectiles.h render/first_person/sprites/actor_poses.h)
             if(NOT EXISTS "${EXTREMIS_VORTEX_SOURCE_DIR}/include/vortex/${header}")
                 message(FATAL_ERROR "ARCH-021 requires Vortex with ${header}. Set EXTREMIS_VORTEX_SOURCE_DIR or use EXTREMIS_USE_INSTALLED_VORTEX.")

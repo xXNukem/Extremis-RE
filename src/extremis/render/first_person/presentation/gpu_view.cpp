@@ -34,16 +34,16 @@ bool GpuView::world(const fp::View& v,const fp::SceneStyle& style,const WallMate
     if (!style.fisheye) settings.strength = 0;
     return init() && catalog_.renderCatalog(scene, v, style, materials, settings);
 }
-bool GpuView::present(const vortex::OverlayFrame& frame,const hud::Renderer* hud,PaletteTint tint,int outW,int outH,
+bool GpuView::present(const vortex::OverlayFrame& frame,const vortex::OverlayBorder* border,PaletteTint tint,int outW,int outH,
                       const original_map::Renderer* map,bool entry,unsigned fade,bool logical) {
     const auto& layout=frame.request().layout;
-    const auto extent=layout.output(hud || entry,entry,logical ? 0.f : hud::displayAspect);
+    const auto extent=layout.output(border || entry,entry,logical ? 0.f : hud::displayAspect);
     if (!output.prepare(renderer,extent.width,extent.height,presentation::FrameSource::Gpu)) return false;
     auto* target=output.beginGpu();
     if (!target) return false;
     gpu::OverlayLayers layers;
     layers.logicalTarget=entry;
-    if (hud || entry) layers.pixels=&frame.image();
+    if (border || entry) layers.pixels=&frame.image();
     if (map) {
         layers.backdrop=&map->backdropPalette();
         layers.backdropKey=1;
@@ -54,7 +54,7 @@ bool GpuView::present(const vortex::OverlayFrame& frame,const hud::Renderer* hud
         channels=tintChannels(tint,entry && !fade,fade);
         layers.channels=&channels;
     }
-    if (!compositor.drawLayers(scene.colorTarget(),target,layout,layers,hud ? &hud->border() : nullptr))
+    if (!compositor.drawLayers(scene.colorTarget(),target,layout,layers,border))
         return false;
     return output.queue(nullptr,outW,outH,extent.aspect);
 }

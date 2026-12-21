@@ -1,6 +1,8 @@
 #include "app/session/item_session.h"
 #include "extremis/gameplay/player/survival_session.h"
 #include "extremis/audio/game_audio.h"
+#include "extremis/ui/original_interactions.h"
+#include <vortex/core/frame_sequence.h>
 #include <cmath>
 
 namespace {
@@ -22,13 +24,25 @@ unsigned frames(Phase phase)
     case Phase::CardCheck: case Phase::CardResult: return 60;
     case Phase::CardWithdraw: return 10; // y52..132, step 8.
     case Phase::MovieIn: return 26;
-    case Phase::Movie: return 0; // Timed by the pickup clip.
+    case Phase::Movie: return 0; // Timed by the selected clip.
     case Phase::MovieOut: return 51;
     case Phase::Ready: return 0;
     }
     return 0;
 }
 }
+
+void ItemSession::finishUseMovie()
+{
+    if (!interface_ || !interface_->consumable) return;
+    if (quickUse_) {
+        interface_.reset();
+    } else {
+        interface_->consumable.reset();
+        startPhase(interaction::Phase::Ready);
+    }
+}
+
 void ItemSession::startPhase(interaction::Phase phase)
 {
     interface_->phase=phase; interface_->frame=0; animation_={};
@@ -105,7 +119,14 @@ bool ItemSession::animate(double seconds, SurvivalSession& player, GameAudio& au
     }
     if (s.phase==Phase::Ready) return timedPlan;
     if (s.phase==Phase::Movie) {
-        if(interaction::pickupClip.advance(s.movieSeconds,seconds)) finishPhase(player,audio,security);
+        if (s.consumable) {
+            const auto clip = interaction::useClip(*s.consumable);
+            const auto sample = animation_.advance(clip.length, seconds * clip.ticksPerSecond / clip.ticksPerFrame, 1e-9);
+            s.frame = sample.frame;
+            if (sample.complete) finishUseMovie();
+        } else if (interaction::pickupClip.advance(s.movieSeconds,seconds)) {
+            finishPhase(player,audio,security);
+        }
         return true;
     }
     // Geometry loops have no recovered universal tick duration. A nominal VGA

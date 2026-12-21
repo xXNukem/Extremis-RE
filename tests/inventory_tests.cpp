@@ -1,6 +1,8 @@
 #include "panel_fixture.h"
 #include "test_check.h"
 #include "extremis/gameplay/items/level_items.h"
+#include "extremis/gameplay/player/player_inventory.h"
+#include "extremis/gameplay/player/player_vitals.h"
 
 #include <array>
 #include <cmath>
@@ -92,25 +94,39 @@ void cardsAndWeapon()
 
 void injectors()
 {
+    constexpr int full = player::Vitals::maximumHealth;
     player::Inventory inventory;
     player::Vitals vitals;
     vitals.applyDamage(500);
+    check(!inventory.useInjector(vitals) && vitals.health() == full - 500,
+          "Absent injector healed the player");
     std::uint16_t item = 0x2064;
     inventory.takeSupply(item);
-    check(item == 0xffff && inventory.injectors()[0] == 100 && vitals.health() == 500,
+    check(item == 0xffff && inventory.injectors()[0] == 100 && vitals.health() == full - 500,
           "Injector was used immediately or healed by its fill value");
     item = 0x2064; inventory.takeSupply(item);
     item = 0x2064;
     check(inventory.takeSupply(item) == player::Transfer::Capacity && item == 0x2064,
           "More than two full injectors were stored");
-    check(inventory.useInjector(vitals) && vitals.health() == 1000 && inventory.injectors()[0] == 0,
+    check(inventory.useInjector(vitals) && vitals.health() == full && inventory.injectors()[0] == 0,
           "Injector failed to restore full health and leave an empty container");
     check(inventory.takeSupply(item) == player::Transfer::Exchanged && item == 0x2000 &&
           inventory.injectors()[0] == 100,"Empty injector was not exchanged back into cabinet");
-    inventory.useInjector(vitals); inventory.useInjector(vitals);
-    check(!inventory.useInjector(vitals),"Empty injector healed player");
+    const auto charged = inventory.injectors();
+    check(!inventory.useInjector(vitals) && !inventory.useInjector(vitals, 1) &&
+          inventory.injectors() == charged && vitals.health() == full,
+          "Full health allowed automatic or selected injector use");
+    vitals.applyDamage(1);
+    check(inventory.useInjector(vitals, 1) && vitals.health() == full &&
+          inventory.injectors() == std::array<int,2>{100,0}, "One missing health point did not allow healing");
+    check(!inventory.useInjector(vitals) && inventory.injectors()[0] == 100,
+          "Consecutive use spent the remaining dose at full health");
+    vitals.applyDamage(1);
+    check(inventory.useInjector(vitals) && vitals.health() == full, "New damage did not enable the last dose");
+    vitals.applyDamage(1);
+    check(!inventory.useInjector(vitals) && vitals.health() == full - 1, "Empty injector healed player");
     item = 0x2064; inventory.takeSupply(item);
-    vitals.applyDamage(1000);
+    vitals.applyDamage(full);
     check(!inventory.useInjector(vitals) && inventory.injectors()[0] == 100,
           "Dead player consumed inventory or revived");
 }
@@ -129,6 +145,16 @@ void oxygen()
     bottle = 0x1708;
     check(inventory.takeSupply(bottle) == player::Transfer::Capacity && bottle == 0x1708,
           "Full bottle replacement invented an automatic choice");
+    check(!inventory.useOxygen(vitals) && vitals.oxygen() == 288000 && inventory.oxygenReserve() == 144000,
+          "A less full reserve reversed the last exchange");
+    vitals.update(900, true);
+    check(!inventory.useOxygen(vitals) && vitals.oxygen() == 144000 && inventory.oxygenReserve() == 144000,
+          "Equally charged bottles triggered an exchange");
+    vitals.update(1.0 / player::Vitals::ticksPerSecond, true);
+    check(inventory.useOxygen(vitals) && vitals.oxygen() == 144000 && inventory.oxygenReserve() == 143999,
+          "A one-tick advantage was lost or the partial reserve was discarded");
+    check(!inventory.useOxygen(vitals) && vitals.oxygen() + inventory.oxygenReserve() == 287999,
+          "The same two partial bottles could be cycled or generated oxygen");
     inventory = player::Inventory{};
     bottle = 0x1000; inventory.takeSupply(bottle);
     check(!inventory.useOxygen(vitals) && vitals.alive(),"Empty bottle was usable");

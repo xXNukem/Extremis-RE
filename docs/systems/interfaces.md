@@ -10,6 +10,24 @@ The lower panel carries the essentials: health/energy, oxygen, equipped weapon a
 
 The HUD reads **real simulation state**. It shouldn't silently invent a resource level because a graphic looks better full. The corresponding code is in [`original_hud.cpp`](../../src/extremis/ui/original_hud.cpp) and [`survival_session.cpp`](../../src/extremis/gameplay/survival_session.cpp).
 
+## Consumables and suit damage
+
+A successful **Z** (injector) or **X** (oxygen exchange) applies its effect once and plays the complete original ANM through the full-screen interaction movie player. Inventory confirmation plays the same film and returns to the updated selection. A shortcut returns to the game. The camera, enemies, health and oxygen stay paused until the movie finishes. Losing focus also pauses the movie.
+
+The upper green bar shows active oxygen and the lower red bar shows health. The inventory shows the reserve percentage before and after the exchange. X and inventory confirmation share the [fuller-reserve rule](items.md#a-bottle-that-swaps-instead-of-filling).
+
+Key releases are tracked during playback. Repeated presses, clicks and Escape during the film are discarded. Press again after the film to use another item. An unavailable item or cancelled choice starts no movie. With a missing or invalid film the item still works and the display immediately returns to its normal state.
+
+The suit silhouette flashes when the player takes damage. Enemy attacks select temporary highlights from a ten-hit sequence for that enemy bank. Other damage flashes the whole suit. The health bar tracks the lasting loss. Healing clears the highlights and loading a checkpoint restores its health with a clean silhouette. There is no separate armour or body-part health system.
+
+See [consumable and suit evidence](../reference/exe/consumables-and-suit.md) for the movie delays, CASQUE layers, timing adaptations and CPU/GPU checks.
+
+## Simplified names
+
+**Port adaptation.** Select **Options → Gameplay → Simplified names** at the title screen or in the pause menu. The setting is saved immediately as `simplified_names=1` in `settings.ini`. The default, including older files without this entry, is `0`.
+
+The current campaign level appears above the radar. Both maps, the transfer panel and the keypad use the same name. The elevator reads each stop's actual zone, keeping the original row order, lights and permissions. A terminal shows the level whose code is on the current page. For example, a terminal on level 10 can show the code for level 2. Card labels appear in supply cabinets, inventory, reader selection and exchanges. [Card notation and access types](items.md#card-labels) explain the compact lists.
+
 ## The map isn't free
 
 One of the first mysteries to solve was why the map wasn't available at the start. The answer lives in the game: the early terminal is a **map transfer station**, not a supply locker.
@@ -20,7 +38,7 @@ The map's block condition uses the original sector-connection traversal, not a l
 
 [`original_map.cpp`](../../src/extremis/ui/original_map.cpp) renders the original maps and marker. In the port, **Tab** toggles the original map and the physical original map scancode is also accepted. The developer-only menu uses **F8** in Debug builds.
 
-**Optional enhanced map (MAP-ENH-001).** Options → Gameplay → Enhanced Map is off by default. When on, the same Tab-driven modal session displays a complete top-down projection of every sector's walls and walkable polygon boundaries, with a bright directional player arrow. Green phosphor-style ink and the original 3×8 interface font give it the period monitor appearance. Access permissions, the map's frozen position, pause logic and close controls remain unchanged. The original sprite map is preserved without modification when the option is off. MAP-ENH-002 now draws six distinct interactive landmark classes from all GAME.LAB panel wall families, including elevators, weapon lockers, supply lockers, terminals, card/code readers and security panels, with a legend in the original 3×8 font. It uses the original DOS zone code in the header. The optional enhanced map is presented as an independent full 320×200 modal frame, avoiding the helmet-mask corners on both CPU and GPU; the original map uses its prior presentation path when enhanced mode is off.
+**Optional enhanced map (MAP-ENH-001).** Options → Gameplay → Enhanced Map is off by default. When on, the same Tab-driven modal session displays a complete top-down projection of every sector's walls and walkable polygon boundaries, with a bright directional player arrow. Green phosphor-style ink and the original 3×8 interface font give it the period monitor appearance. Access permissions, the map's frozen position, pause logic and close controls remain unchanged. The original sprite map is preserved without modification when the option is off. MAP-ENH-002 now draws six distinct interactive landmark classes from all GAME.LAB panel wall families, including elevators, weapon lockers, supply lockers, terminals, card/code readers and security panels, with a legend in the original 3×8 font. The header shows the original DOS zone code by default. The optional enhanced map is presented as an independent full 320×200 modal frame, avoiding the helmet-mask corners on both CPU and GPU; the original map uses its prior presentation path when enhanced mode is off.
 
 ## Modals have their own world rules
 

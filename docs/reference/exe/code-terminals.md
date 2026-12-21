@@ -71,3 +71,61 @@ Dos listas merecen atención. En el nivel 10, `0x104ae` contiene suma 10 y cuent
 - **Autorización al volver (EXE-confirmed).** Los teclados consultan y escriben `[0x6039+zona]` en `0x18642–0x18653` y `0x18991–0x189a1`. La inicialización común de nueva partida y continuación borra todos los indicadores en `0x6b3d–0x6b4b`. C200 empieza sin autorizar. El origen de la primera pista antes de obtener C001 sigue abierto.
 - **Port-tested.** Antes, `ItemSession::load` borraba la autorización al cambiar de zona. Ahora `ItemSession` conserva un indicador por zona durante la partida y lo activa al terminar un `CodeResult` aceptado. La regresión de `interaction_tests` reproduce el antiguo fallo al regresar a C200 y comprueba la independencia de las zonas. Con el `GAME.LAB` de referencia se comprobó en Debug el viaje de ida y vuelta por el ascensor entre los niveles 4 y 5, la llegada de la lanzadera del 22 al 23 y el reinicio de las autorizaciones al continuar con `ZENDOR56` y al elegir nueva partida.
 - **Clasificación y pruebas.** Las 306 paredes `0x3xxx` del archivo de referencia encajan en las siete familias del port. Se ejecutó `interaction_tests --lab GAME.LAB` en macOS con los datos originales. Recorrió 251 dispositivos distintos de ascensores, abordándolos desde posiciones locales de prueba, y transfirió 28 tarjetas. La prueba comprueba el acceso a los lectores con su tarjeta y el checksum de los teclados. La evidencia de destinos y páginas procede del cruce de datos y del bucle del EXE. La auditoría no es una partida completa en DOS ni en el port.
+
+## Nomenclatura simplificada
+
+**Adapted, 2026-12-21.** La opción de Jugabilidad usa el ordinal del directorio de `GAME.LAB` más uno. La [tabla de las 30 zonas](#inventario) da la correspondencia completa. No intervienen la planta física del ascensor, el orden de visita ni la posición de una página en el lector. Por ejemplo, al consultar la cuarta página del nivel 10 se muestra el nivel 2. El código de seis letras y las contraseñas de continuación conservan sus valores.
+
+**DATA-confirmed.** Se cotejaron las palabras de tipo y parámetro en `lab_wall_offset + 4` y `+ 6` de los 306 registros del [CSV](campaign-panels.csv) con el LAB del hash indicado arriba. Los 28 suministros de tarjeta son paredes `0x3205` con contenido entre `0x3000` y `0x5fff` (primera en `0x68e`, última en `0x390ce`). El inventario resta `0x3000` al contenido. Los permisos siguen en las rutinas existentes. Las taquillas utilizan el código de zona. Las tarjetas C permiten abrir puertas y consultar códigos en las ubicaciones siguientes.
+
+| Tarjeta | Nivel de la puerta | Conexión | Niveles con lector de códigos |
+| --- | ---: | ---: | --- |
+| C001 | 1 | 7 | 1 |
+| C002 | 2 | 3 | 2–5 |
+| C003 | 5 | 1 | 6–13 |
+| C004 | 13 | 30 | 14–15 |
+| C005 | 16 | 12 | 16–17 |
+| C006 | 19 | 11 | 18–19, 21 |
+| C007 | 21 | 19 | — |
+| C008 | 21 | 6 | — |
+| C009 | 22 | 17 | — |
+| C010 | 22 | 10 | — |
+| C011 | 22 | 43 | 23 |
+| C012 | 25 | 11 | 24 |
+| C013 | 23 | 18 | 25–26 |
+| C014 | 28 | 21 | 27–28 |
+
+Los 14 lectores de puerta (`0xd2e` a `0x3b5a8`) y las 26 consultas (`0xe30` a `0x3ade4`) siguen las condiciones de [cada dispositivo](#qué-activa-cada-dispositivo). La última columna indica dónde insertar la tarjeta. Los destinos de cada página figuran en el inventario de zonas. La conexión distingue dos puertas en el nivel 21 y tres en el 22.
+
+**Evidencia heredada del EXE y verificación del port.** Las [tablas originales](../../../include/extremis/world/original_travel.h) proceden de los offsets `0x60ef` (zonas), `0xda45` y `0xda65–0xdace` (permisos) y `0xdacf–0xe014` (ascensores). Se usaron los hallazgos previos del EXE identificado arriba. Esta adaptación no requirió desensamblarlo de nuevo.
+
+| Tarjeta | Destinos o funciones |
+| --- | --- |
+| E001 | Niveles 1–4 |
+| E002 | Niveles 4–5 |
+| E003 | Niveles 4–8 |
+| E004 | Niveles 8–11 |
+| E005 | Niveles 10–13 |
+| E006 | Niveles 13–16 |
+| E007 | Niveles 16–18 |
+| E008 | Niveles 17–22 |
+| E009 | Todos los ascensores |
+| N001 | Seguridades 1–4 del nivel 22 |
+| N002 | Seguridades 5–8 del nivel 22 |
+| N003 | Seguridades 9–12 del nivel 22 |
+| N004 | Seguridades 13–16 del nivel 22 |
+| N005 | Lanzadera del 22 al 23, con las 16 seguridades desactivadas |
+
+Las 55 paredes de ascensor (`0x33c` a `0x3e6a8`) identifican 25 descriptores. Para cada tarjeta E se agrupan los pares de zona y sector permitidos. El panel mantiene el orden inverso de las cuatro filas. [La admisión](../../../src/extremis/world/original_travel.cpp) permite seleccionar la propia cabina con cualquier E válida. Esa selección no añade un destino al nombre de la tarjeta ni inicia un viaje. Los lectores `0x3422` en `0x2df3c–0x2dfb4` exigen la N del byte alto y desactivan la seguridad del bajo. La [lanzadera](elevator-cinematics.md#2-shuttle-level-22--23) comprueba por separado la tarjeta `0x2005` y el contador de 16.
+
+**Port-tested.** [Los alias](../../../src/extremis/ui/campaign_names.cpp) son datos de presentación para la campaña original. Se reutilizan los permisos de ascensor. La tabla de lectores evita cargar los 30 mapas durante el juego. [Las pruebas de nomenclatura](../../../tests/campaign_names_tests.cpp) contrastan los rótulos con los viajes admitidos, los parámetros del LAB y los límites de ancho en tres idiomas. [Las pruebas de interacción](../../../tests/interaction_tests.cpp) comprueban las cabinas de origen y destino, los retornos y el índice real de las páginas. Estas comprobaciones no equivalen a jugar la campaña completa con tres huecos de inventario.
+
+**Autorrevisión ARCH-013/014, COMPLIANT.** Extremis RE `465b43de` con cambios locales usa el árbol hermano de Vortex `8187cc4c` sin cambios. El submódulo local `0b132b4e` no interviene. El menú guarda la preferencia y la sesión enlaza su valor vivo con la vista y los paneles. Extremis selecciona los textos y usa las fuentes originales mediante `interface_font` y `vortex::TextCanvas`. El HUD y los paneles pasan por la composición normal de `FirstPersonRenderer` y el mapa mejorado conserva su presentación a pantalla completa. El cambio no introduce recursos gráficos persistentes ni altera la lógica de acceso.
+
+### Validación de los alias
+
+**Port-tested, 2026-12-21.** Con GPU habilitada, macOS (Metal) y los binarios Windows x64 ejecutados bajo Wine (Vulkan) pasaron 146/146 pruebas en Debug y 145/145 en Release. Cada configuración pasó 95 comparaciones CPU/GPU sobre el mismo dispositivo de presentación. De ellas, 60 corresponden a diez vistas por idioma y estado de la opción. La selección de CPU con ASan/UBSan pasó 22/22. Clang-tidy solo emitió diagnósticos en cabeceras SDL. Windows nativo y la aceptación manual siguen pendientes.
+
+- Con la opción desactivada, los píxeles de siete paneles en tres idiomas coincidieron byte por byte con los del árbol de trabajo anterior. Al alternar la opción en el nivel 19 cambiaron las diez vistas previstas. Los fotogramas de CPU y Metal coincidieron en la prueba de presentación a 1920×1200.
+- En cuatro sesiones instrumentadas de Release con `CARTOON0`, ventana oculta, entrada SDL programada y paso fijo de 1/30 s se comprobó la carga de `settings.ini` con ambos valores. En el inventario se observaron el nivel 10, salud 900, oxígeno 72000, E004 y C003. Las trazas del estado coincidieron durante los 12 fotogramas de cada sesión. En las capturas a 960×720 de los fotogramas 0, 8 y 11, todos los píxeles afectados por los alias coincidieron entre CPU y Metal. Los fotogramas completos de esos dos renderizadores presentan diferencias en la vista 3D que no cambian al alternar la opción. La captura inicial sin alias coincide con la anterior de cada renderizador.
+- En nueve pares de muestras Release con 18000 dibujos del HUD lógico por muestra, las medianas fueron 7,39 µs antes, 7,44 µs con la opción desactivada y 8,83 µs con el rótulo de nivel. La medición excluye la escena 3D y la presentación en pantalla.

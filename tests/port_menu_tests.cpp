@@ -117,14 +117,15 @@ void gameplayTranslations(SDL_Renderer* renderer, SDL_Surface* surface, const or
         const char* option;
         const char* multi;
         const char* map;
+        const char* names;
         const char* on;
         const char* off;
         const char* back;
     };
     for (const auto& text : std::array<Labels,3>{{
-        {UserLanguage::English,"GAMEPLAY","IGNORE LOCKER CODES","ENABLE MULTIPLE WEAPON SLOTS","ENHANCED MAP","ON","OFF","BACK"},
-        {UserLanguage::Spanish,"JUGABILIDAD","IGNORAR CÓDIGOS DE TAQUILLAS","HABILITAR VARIAS RANURAS DE ARMAS","MAPA MEJORADO","ACTIVADO","DESACTIVADO","VOLVER"},
-        {UserLanguage::French,"JOUABILITÉ","IGNORER LES CODES DES CASIERS","ACTIVER PLUSIEURS EMPLACEMENTS D'ARMES","CARTE AMÉLIORÉE","ACTIVÉ","DÉSACTIVÉ","RETOUR"}
+        {UserLanguage::English,"GAMEPLAY","IGNORE LOCKER CODES","ENABLE MULTIPLE WEAPON SLOTS","ENHANCED MAP","SIMPLIFIED NAMES","ON","OFF","BACK"},
+        {UserLanguage::Spanish,"JUGABILIDAD","IGNORAR CÓDIGOS DE TAQUILLAS","HABILITAR VARIAS RANURAS DE ARMAS","MAPA MEJORADO","NOMENCLATURA SIMPLIFICADA","ACTIVADO","DESACTIVADO","VOLVER"},
+        {UserLanguage::French,"JOUABILITÉ","IGNORER LES CODES DES CASIERS","ACTIVER PLUSIEURS EMPLACEMENTS D'ARMES","CARTE AMÉLIORÉE","NOMENCLATURE SIMPLIFIÉE","ACTIVÉ","DÉSACTIVÉ","RETOUR"}
     }}) {
         for (bool paused : {false,true}) {
             UserSettings settings;
@@ -134,7 +135,7 @@ void gameplayTranslations(SDL_Renderer* renderer, SDL_Surface* surface, const or
             assert(menu.label(4)==text.page);
             choose(menu,4);
             assert(menu.page()==PortMenuPage::Gameplay && menu.pageTitle()==std::string_view(text.page));
-            assert(menu.rowCount()==4 && menu.label(3)==text.back);
+            assert(menu.rowCount()==5 && menu.label(4)==text.back);
             const auto top=rowTop(0,menu.rowCount(),true);
             for (bool enabled : {false,true}) {
                 assert(settings.ignoreLockerCodes==enabled);
@@ -160,7 +161,13 @@ void gameplayTranslations(SDL_Renderer* renderer, SDL_Surface* surface, const or
             assert(settings.enhancedMap && menu.label(2)==std::string(text.map)+" : "+text.on);
             menu.key(SDL_SCANCODE_LEFT);
             assert(!settings.enhancedMap && menu.label(2)==std::string(text.map)+" : "+text.off);
-            choose(menu,3);
+            menu.key(SDL_SCANCODE_DOWN);
+            assert(menu.selection()==3 && menu.label(3)==std::string(text.names)+" : "+text.off);
+            menu.key(SDL_SCANCODE_RETURN);
+            assert(settings.simplifiedNames && menu.label(3)==std::string(text.names)+" : "+text.on);
+            menu.key(SDL_SCANCODE_LEFT);
+            assert(!settings.simplifiedNames && menu.label(3)==std::string(text.names)+" : "+text.off);
+            choose(menu,4);
             assert(menu.page()==PortMenuPage::Options);
             choose(menu,5);
             assert(menu.page()==PortMenuPage::Graphics);
@@ -192,11 +199,11 @@ void queueClick(SDL_Window* window, float y)
 
 void checkDefaultOptions(const UserSettings& settings)
 {
-    assert(!settings.ignoreLockerCodes && !settings.enableMultipleWeaponSlots && !settings.enhancedMap);
+    assert(!settings.ignoreLockerCodes && !settings.enableMultipleWeaponSlots && !settings.enhancedMap && !settings.simplifiedNames);
     assert(!settings.classicControls && !settings.vsync && settings.language == UserLanguage::English);
     const auto& prefs = settings.render.preferences;
     assert(prefs.aspectChoice == 3 && prefs.fovDegrees == 70 && !prefs.fisheyeEnabled);
-    assert(prefs.floorAndCeiling && prefs.coloredLights);
+    assert(prefs.floorAndCeiling && prefs.lighting == LightingMode::Original);
     assert(settings.render.mode.renderScale == 1 && !settings.render.mode.nativeMax);
 }
 
@@ -208,11 +215,22 @@ UserSettings invalidOptions(const std::filesystem::path& path, const UserSetting
                 "fisheye=not-a-number\nfloor_and_ceiling=2\n"
                 "colored_lights=-9\nvsync=0x1\nmaster_volume=500\nclassic_controls=9\nlanguage=3\n"
                 "enable_multiple_weapon_slots=9\nenable_multiple_weapon_slots=-1\n"
-                "enhanced_map=2\nenhanced_map=-1\n"
+                "enhanced_map=2\nenhanced_map=-1\nsimplified_names=2\nsimplified_names=-1\n"
                 "master_volume=50\n";
     }
     auto settings = loadUserSettings(path);
     checkDefaultOptions(settings);
+    for (unsigned legacy : {0u, 1u}) {
+        std::ofstream(path) << "lighting=3\ncolored_lights=" << legacy << '\n';
+        const auto migrated = loadUserSettings(path);
+        assert(unsigned(migrated.render.preferences.lighting) == legacy);
+        assert(saveUserSettings(path, migrated));
+        assert(unsigned(loadUserSettings(path).render.preferences.lighting) == legacy);
+    }
+    for (const auto* keys : {"lighting=2\ncolored_lights=0\n", "colored_lights=1\nlighting=2\n"}) {
+        std::ofstream(path) << keys;
+        assert(loadUserSettings(path).render.preferences.lighting == LightingMode::Vortex);
+    }
     assert(settings.masterVolume == 50 && settings.audioGain() == .5f);
     std::ofstream(path) << "master_volume=-1\naspect=4xyz\nfisheye=1suffix\n";
     assert(loadUserSettings(path).masterVolume == defaults.masterVolume);
@@ -242,8 +260,8 @@ void queueOptionChanges(SDL_Window* window)
     queueKey(window,SDL_SCANCODE_ESCAPE);
     queueClick(window,255); // GAMEPLAY
     queueKey(window,SDL_SCANCODE_RIGHT); // Locker bypass
-    queueClick(window,216); // Enable Multiple Weapon Slots (second gameplay row)
-    queueClick(window,250); // Enhanced Map (third gameplay row)
+    for (unsigned row = 1; row < 4; ++row)
+        queueClick(window, rowTop(row, 5, true) + rowHeight / 2);
     for (int i=0; i<3; ++i) queueKey(window,SDL_SCANCODE_ESCAPE);
 }
 
@@ -260,7 +278,7 @@ void editPausedOptions(vortex::presentation::Display::Handles handles, UserSetti
     std::vector<float> liveGains;
     assert(showPortMenu(window,renderer,{},true,settings,path,
         [&](float gain) { liveGains.push_back(gain); }).choice == PortMenuChoice::Resume);
-    assert(settings.ignoreLockerCodes && settings.enableMultipleWeaponSlots && settings.enhancedMap);
+    assert(settings.ignoreLockerCodes && settings.enableMultipleWeaponSlots && settings.enhancedMap && settings.simplifiedNames);
     assert(liveGains.size()==5 && liveGains.front()==.4f && liveGains.back()==0.f);
 }
 
@@ -273,9 +291,9 @@ void checkSavedOptions(const UserSettings& settings, const UserSettings& default
     assert(!defaults.render.preferences.effectiveGore(nullptr));
     assert(defaults.render.preferences.effectiveGore("1"));
     assert(settings.backend==platform::sdl::RenderBackend::CPU);
-    assert(settings.ignoreLockerCodes && settings.enableMultipleWeaponSlots && settings.enhancedMap);
+    assert(settings.ignoreLockerCodes && settings.enableMultipleWeaponSlots && settings.enhancedMap && settings.simplifiedNames);
     assert(settings.render.preferences.aspectChoice == 0 && settings.render.preferences.fisheyeEnabled &&
-           !settings.render.preferences.floorAndCeiling && !settings.render.preferences.coloredLights);
+           !settings.render.preferences.floorAndCeiling && settings.render.preferences.lighting == LightingMode::Vortex);
     assert(settings.render.mode.renderScale == 2 && !settings.render.mode.nativeMax);
     assert(settings.masterVolume == 0 && settings.audioGain() == 0.f && settings.classicControls &&
            settings.vsync && settings.language == UserLanguage::English);
@@ -559,8 +577,13 @@ void startMenu()
     assert(start.fisheyeEnabled());
     choose(start,1);
     assert(start.label(1)=="FLOOR AND CEILING : OFF");
+    assert(start.label(2)=="LIGHTING : ORIGINAL");
     choose(start,2);
-    assert(start.label(2)=="COLORED LIGHTS : OFF");
+    assert(start.label(2)=="LIGHTING : VORTEX");
+    start.key(SDL_SCANCODE_RIGHT);
+    assert(start.label(2)=="LIGHTING : OFF");
+    start.key(SDL_SCANCODE_LEFT);
+    assert(start.label(2)=="LIGHTING : VORTEX");
     assert(start.label(3)=="ENHANCED GORE : OFF");
     choose(start,3);
     assert(start.label(3)=="ENHANCED GORE : ON");

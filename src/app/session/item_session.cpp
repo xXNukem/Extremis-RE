@@ -1,6 +1,7 @@
 #include "app/session/item_session.h"
 
 #include "extremis/audio/game_audio.h"
+#include "extremis/gameplay/player/player_inventory.h"
 #include "extremis/gameplay/player/survival_session.h"
 #include "extremis/world/door_control.h"
 #include "extremis/world/original_travel.h"
@@ -272,9 +273,11 @@ void ItemSession::usePendingCard(SurvivalSession& player, GameAudio& audio, Door
 void ItemSession::showCode()
 {
     auto& s=*interface_;
+    s.codeZone.reset();
     if (s.codeIndex>=codeTargets_.size()) { s.notice="CODE DATA UNAVAILABLE"; return; }
     const auto index=codeTargets_[s.codeIndex];
     if (index>=interaction::original::codes.size()) { s.notice="CODE DATA UNAVAILABLE"; return; }
+    s.codeZone = index;
     const auto& code=interaction::original::codes[index];
     s.notice="CODE ZONE "+std::string(code.zone)+"  "+std::string(code.letters);
 }
@@ -394,8 +397,32 @@ void ItemSession::update(const Camera* camera, bool active, const collision::Wor
         if (target) open(*target, player, audio, security, ignoreLockerCodes);
         return; // One E selects one context; opening never confirms or also uses a door.
     }
-    if (injector) player.inventory().useInjector(player.vitals());
-    if (oxygen) player.inventory().useOxygen(player.vitals());
+    // Only the first successful shortcut in this pump can own the movie.
+    if (injector && useConsumable(player, interaction::Consumable::Injector)) return;
+    if (oxygen) useConsumable(player, interaction::Consumable::Oxygen);
+}
+
+bool ItemSession::useConsumable(SurvivalSession& player, interaction::Consumable item, std::optional<unsigned> slot)
+{
+    auto& inventory = player.inventory();
+    auto& vitals = player.vitals();
+    bool used = false;
+    if (item == interaction::Consumable::Oxygen) {
+        used = inventory.useOxygen(vitals);
+    } else {
+        used = slot ? inventory.useInjector(vitals, *slot) : inventory.useInjector(vitals);
+    }
+    if (!used || !available_) return used;
+
+    // Commit once above. Playback has no access to the pre-use vitals or loadout.
+    quickUse_ = !interface_;
+    if (quickUse_) {
+        interface_.emplace();
+        interface_->screen = interaction::Screen::Inventory;
+    }
+    interface_->consumable = item;
+    startPhase(interaction::Phase::Movie);
+    return true;
 }
 
 void ItemSession::refreshInventory(const SurvivalSession& player)
@@ -424,15 +451,16 @@ void ItemSession::confirmInventory(SurvivalSession& player)
             interface_.reset();
             return;
         } else if (s.selection==2 && s.injectors[0]>0 && s.injectors[1]>0) {
-            if (s.useSelection<2) player.inventory().useInjector(player.vitals(),s.useSelection);
+            if (s.useSelection<2) useConsumable(player, interaction::Consumable::Injector, s.useSelection);
         } else if (!s.useSelection) {
-            if (s.selection==1) player.inventory().useOxygen(player.vitals());
-            else if (s.selection==2) player.inventory().useInjector(player.vitals());
+            if (s.selection==1) useConsumable(player, interaction::Consumable::Oxygen);
+            else if (s.selection==2) useConsumable(player, interaction::Consumable::Injector);
         }
         s.inventoryUse=false; refreshInventory(player); return;
     }
-    if ((s.selection==4 && s.mine>=0) || (s.selection==0 && s.batteryCharge>0) || (s.selection==1 && s.oxygenReserve>0) ||
-        (s.selection==2 && std::any_of(s.injectors.begin(),s.injectors.end(),[](int i){return i>0;}))) {
+    if ((s.selection==4 && s.mine>=0) || (s.selection==0 && s.batteryCharge>0) ||
+        (s.selection==1 && player.inventory().canUseOxygen(player.vitals())) ||
+        (s.selection==2 && player.inventory().canUseInjector(player.vitals()))) {
         s.inventoryUse=true; s.useSelection=0;
     }
 }
