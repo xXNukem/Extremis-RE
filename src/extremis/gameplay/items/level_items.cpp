@@ -3,6 +3,7 @@
 
 #include <vortex/core/math/constants.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -10,7 +11,7 @@
 #include <vector>
 
 namespace items {
-World::World(const game_lab::Level& level)
+World::World(const game_lab::Level& level) : zone_(level.zoneIndex)
 {
     for (std::size_t s = 0; s < level.sectors.size(); ++s) {
         const auto& sector = level.sectors[s];
@@ -31,6 +32,8 @@ World::World(const game_lab::Level& level)
             panel.securityPanel = family == 0x3400;
             panel.codeReader = family == 0x3500;
             panel.codePanel = family == 0x3600;
+            if (panels_.size() < level.panelTickRemainders.size())
+                panel.remainder = level.panelTickRemainders[panels_.size()];
             panels_.push_back(panel);
         }
     }
@@ -40,7 +43,10 @@ const std::vector<Panel>& World::panels() const { return panels_; }
 
 void World::storePanelContents(game_lab::Level& level) const
 {
+    level.panelTickRemainders.clear();
+    level.panelTickRemainders.reserve(panels_.size());
     for (const auto& panel : panels_) {
+        level.panelTickRemainders.push_back(std::uint8_t(panel.remainder));
         level.sectors.at(panel.sector).walls.at(panel.wall).extra = panel.contents;
     }
 }
@@ -88,13 +94,47 @@ std::optional<std::size_t> World::target(const Camera& camera, const collision::
     return chosen;
 }
 
-player::Transfer World::take(std::size_t index, player::Inventory& inventory, bool exchangeChargedBattery)
+bool World::losesLiftAccess(const Panel& panel, const player::Inventory& inventory,
+                            const player::Offer& offer) const
 {
-    if (index>=panels_.size()) return player::Transfer::Unsupported;
-    auto& panel=panels_[index];
-    if (!panel.storesItems()) return player::Transfer::Unsupported;
-    return panel.weapon ? inventory.exchangeWeapon(panel.contents) : inventory.takeSupply(panel.contents,exchangeChargedBattery);
+    // Port-only deposits. B101 connection 13 can close behind the player,
+    // leaving lift 2 as the sole exit. See code-terminals.md, B101.
+    if (zone_ != 1 || panel.sector != 2 || panel.wall != 25 || panel.weapon ||
+        offer.result != player::Transfer::Deposited) return false;
+    const auto opensLift = [](int card) { return card == 1 || card == 9; };
+    const auto& cards = inventory.cards();
+    return opensLift(offer.outgoing - 0x3000) &&
+           std::count_if(cards.begin(), cards.end(), opensLift) == 1;
 }
+
+std::vector<player::Offer> World::offers(std::size_t index, const player::Inventory& inventory) const
+{
+    if (index >= panels_.size() || !panels_[index].storesItems()) return {};
+    const auto& panel = panels_[index];
+    auto options = inventory.offers(panel.weapon, panel.contents, panel.remainder);
+    for (auto& offer : options)
+        if (losesLiftAccess(panel, inventory, offer)) offer.result = player::Transfer::LiftCardRequired;
+    return options;
+}
+
+player::Transfer World::commit(std::size_t index, player::Inventory& inventory, const player::Offer& offer)
+{
+    if (index >= panels_.size() || !panels_[index].storesItems()) return player::Transfer::Unsupported;
+    auto& panel = panels_[index];
+    if (losesLiftAccess(panel, inventory, offer)) return player::Transfer::LiftCardRequired;
+    return inventory.commit(panel.weapon, panel.contents, panel.remainder, offer);
+}
+
+player::Transfer World::take(std::size_t index, player::Inventory& inventory, bool exchangeCharged)
+{
+    if (index >= panels_.size() || !panels_[index].storesItems()) return player::Transfer::Unsupported;
+    if (panels_[index].contents == player::emptyPanel) return player::Transfer::Empty;
+    const auto options = offers(index, inventory);
+    if (options.size() != 1 || (options.front().requiresChoice() && !exchangeCharged))
+        return player::Transfer::Capacity;
+    return commit(index, inventory, options.front());
+}
+
 player::Transfer World::replaceCard(std::size_t index, player::Inventory& inventory, unsigned slot)
 {
     if (index >= panels_.size()) return player::Transfer::Unsupported;

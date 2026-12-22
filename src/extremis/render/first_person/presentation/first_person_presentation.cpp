@@ -3,9 +3,26 @@
 #include "platform/sdl/video/frame_profiler.h"
 #endif
 #include <SDL3/SDL.h>
+#include <vortex/core/graphics/frame_operations.h>
 
 #include <cstdint>
 #include <vector>
+
+interaction::Point FirstPersonRenderer::interactionPoint(float windowX, float windowY) const
+{
+    int width{}, height{};
+    float x{}, y{};
+    if (!overlay_.ready() || !SDL_GetRenderOutputSize(renderer_, &width, &height) ||
+        !SDL_RenderCoordinatesFromWindow(renderer_, windowX, windowY, &x, &y)) return {};
+    const auto& layout = overlay_.request().layout;
+    const auto output = layout.output(true, false, hud::displayAspect);
+    const auto rect = vortex::centeredFrame(width, height, output.aspect);
+    if (!(x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height)) return {};
+    const int column = int((x - rect.x) * output.width / rect.width);
+    const int row = int((y - rect.y) * output.height / rect.height);
+    return {layout.panelColumn(column), row < layout.height ? int(row / layout.scale())
+                                                           : layout.viewRows + layout.panelRow(row)};
+}
 
 bool FirstPersonRenderer::presentFrame(int outputWidth,int outputHeight,const vortex::OverlayBorder* border,
                                        extremis::PaletteTint tint)

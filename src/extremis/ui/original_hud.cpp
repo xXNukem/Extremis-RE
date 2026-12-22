@@ -72,6 +72,7 @@ void validate(const Resources& resources)
     requireSize(resources.casque[36],18,38);
     requireSize(resources.casque[37],7,10);
     requireSize(resources.casque[38],5,17);
+    requireSize(resources.casque[39],15,19);
     for (std::size_t i = 36; i < resources.casque.size(); ++i) {
         const auto& sprite = resources.casque[i];
         if (sprite.width <= 0 || sprite.width > 32 || sprite.height <= 0 || sprite.height > 41)
@@ -298,15 +299,17 @@ void Renderer::drawLevel(std::vector<std::uint32_t>& pixels, unsigned zone,
 
 void Renderer::equipment(std::vector<std::uint32_t>& pixels, const State& state) const
 {
-    // EXE 0x1420e..0x14305; coordinate tables at file 0x14379 and 0x14391.
-    if (state.batteryCharge>=0) image(pixels,resources_.casque[state.batteryInUse?41:40],222,156,true);
-    if (state.oxygenBottle) image(pixels,resources_.casque[36],184,157,true);
+    // EXE 0x141b8 sets opaque copies. Draw order 0x14205..0x14376,
+    // with the card and injector Y tables at 0x14379 and 0x14391.
+    if (state.oxygenBottle) image(pixels, resources_.casque[36], 184, 157);
     const unsigned cards = std::min(state.cards,3u), injectors = std::min(state.injectors,2u);
     constexpr int cardY[3][3] = {{171,0,0},{161,181,0},{157,171,185}};
     constexpr int injectorY[2][2] = {{168,0},{157,178}};
     for (unsigned i = 0; i < cards; ++i)
-        image(pixels,resources_.casque[37],205,cardY[cards-1][i],true);
+        image(pixels, resources_.casque[37], 205, cardY[cards-1][i]);
     for (unsigned i = 0; i < injectors; ++i)
-        image(pixels,resources_.casque[38],215,injectorY[injectors-1][i],true);
+        image(pixels, resources_.casque[38], 215, injectorY[injectors-1][i]);
+    if (state.hasBomb) image(pixels, resources_.casque[39], 224, 177);
+    if (state.batteryCharge >= 0) image(pixels, resources_.casque[state.batteryInUse ? 41 : 40], 222, 156);
 }
 } // namespace hud

@@ -290,7 +290,10 @@ void itemSession(GameAudio& audio)
     check(!items.modal(), "Supply panel did not close");
     tapUse(items);
     items.update(&camera,true,obstacles,player,audio);
-    check(audio.effectStatistics(12).value().requests == requests+1,"Empty panel repeated confirmation sound");
+    check(items.modal() && audio.effectStatistics(12).value().requests == requests+1,
+          "Opening a deposit repeated confirmation sound");
+    modalPress(items, SDL_SCANCODE_BACKSPACE, camera, player, audio);
+    check(!items.modal() && player.inventory().injectors()[0] == 100, "Deposit cancellation lost the dose");
     pressDiagnostic(player, SDL_SCANCODE_F5);
     items.handleEvent(key(SDL_SCANCODE_Z), playerWindow);
     items.update(&camera,true,obstacles,player,audio);
@@ -578,6 +581,24 @@ void consumableAnimations(GameAudio& audio)
     check(!items.modal(), "Death retained consumable playback");
 }
 
+void bombHud()
+{
+    SurvivalSession session;
+    check(!session.hudState().hasBomb, "New game shows a bomb");
+    const auto* zendor = continuation::find("ZENDOR56");
+    const auto* cartoon = continuation::find("CARTOON0");
+    check(zendor && cartoon && zendor->zone == 4 && zendor->inventory.mine == 100, "Missing bomb template");
+    auto& inventory = session.inventory();
+    inventory.startWith(zendor->inventory);
+    check(session.hudState().hasBomb, "ZENDOR56 did not supply the DAM10 indicator");
+    inventory.startWith(cartoon->inventory);
+    check(!session.hudState().hasBomb, "New checkpoint retained a previous bomb");
+    std::uint16_t word = 0x6064;
+    check(inventory.takeSupply(word) == player::Transfer::Taken && session.hudState().hasBomb,
+          "Pickup did not reach the next HUD state");
+    check(inventory.useMine() && !session.hudState().hasBomb, "Placement did not clear the HUD");
+}
+
 void batteryClock(GameAudio& audio)
 {
     using player::BatteryMode;
@@ -727,6 +748,7 @@ int main(int argc, char* argv[])
         repeatedUse(audio, SDL_SCANCODE_X);
         consumableAnimations(audio);
         messageQueue();
+        bombHud();
         batteryClock(audio);
         runningOxygen(audio);
         readerSession(audio);

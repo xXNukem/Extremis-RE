@@ -64,9 +64,12 @@ using their launching weapon's descriptor.
 
 The preference persists in `settings.ini` and applies when resuming from the
 menu, between levels, and on new games. Turning it Off suspends access to other
-slots without deleting them. A subsequent **classic** weapon exchange drops the
-previous hidden arsenal (preventing duplication); re-enabling then keeps only
-the newly equipped gun. Original continuation codes remain unchanged. When the option is ON at the
+slots without deleting them. A **classic** exchange now preserves every hidden slot and
+returns only the equipped gun. If the incoming type already occupies a hidden
+slot, re-enable multiple slots to exchange that copy. In multiple-slot mode
+an empty weapon locker accepts any unequipped gun, including one with zero
+rounds. Changing mode during an open weapon panel refreshes its terms.
+Original continuation codes remain unchanged. When the option is ON at the
 moment a code is loaded, its specified weapon keeps its original ammunition,
 while every lower weapon index gets 150 rounds (e.g. template weapon 3 gives
 weapon 1 and 2 with 150 each). Higher weapon types are not granted. When OFF,

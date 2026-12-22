@@ -30,6 +30,7 @@ No chronological "Step 204" reports here. Each chapter explains **one system**, 
 | [File formats](reference/file-formats.md) | A quick map of the file structures we've identified. |
 | [Reverse-engineering notes](reference/reverse-engineering.md) | How we separate an EXE fact from a good guess. |
 | [Performance](reference/performance.md) | What was measured, on what machine, and where the time goes. |
+| [Inventory validation](reference/inventory-validation.md) | Locker catalogue, state coverage, original-resource playback, screenshots and acceptance limits. |
 | [Known differences](reference/known-differences.md) | The bits we haven't solved yet, including current test limitations. |
 
 ## A few rules for reading this

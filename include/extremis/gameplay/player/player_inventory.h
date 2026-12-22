@@ -3,10 +3,30 @@
 #include "extremis/gameplay/player/player_vitals.h"
 #include <array>
 #include <cstdint>
+#include <vector>
 
 namespace player {
 enum class BatteryMode { Off, Radar, Optics };
-enum class Transfer { Taken, Exchanged, Empty, Capacity, Unsupported };
+enum class Transfer { Taken, Exchanged, Empty, Capacity, Unsupported, Deposited, LiftCardRequired };
+
+inline constexpr std::uint16_t emptyPanel = 0xffff;
+
+// Terms shown before confirmation, in native panel words. A time remainder
+// belongs to that word and is measured in ticks [0, Vitals::ticksPerSecond).
+struct Offer {
+    std::uint16_t incoming = emptyPanel, outgoing = emptyPanel;
+    unsigned incomingRemainder = 0, outgoingRemainder = 0;
+    unsigned slot = 0; // Physical card, injector or weapon index.
+    Transfer result = Transfer::Unsupported;
+    bool weapon = false;
+
+    bool requiresChoice() const
+    {
+        return !weapon && result == Transfer::Exchanged && (incoming >> 12) < 2 &&
+               ((outgoing & 0xfff) != 0 || outgoingRemainder != 0);
+    }
+    bool operator==(const Offer& other) const;
+};
 
 // Original fixed slots, not a generic bag. Empty containers remain occupied.
 class Inventory {
@@ -19,7 +39,11 @@ public:
         int ammunition;
     };
     void startWith(const Loadout& loadout);
-    Transfer takeSupply(std::uint16_t& contents, bool exchangeChargedBattery = false);
+    // A raw word alone cannot hold fractional charge. Use the World API for live lockers.
+    Transfer takeSupply(std::uint16_t& contents, bool exchangeCharged = false);
+    std::vector<Offer> offers(bool weapon, std::uint16_t contents, unsigned remainder) const;
+    // Recompute and validate the terms before changing either side.
+    Transfer commit(bool weapon, std::uint16_t& contents, unsigned& remainder, const Offer& offer);
     Transfer exchangeWeapon(std::uint16_t& panelContents);
     void setMultipleWeaponSlots(bool enabled);
     bool multipleWeaponSlots() const;
@@ -48,8 +72,8 @@ public:
     void updateBattery(std::uint16_t gameplayTicks);
 private:
     void storeEquippedSlot();
-    Transfer takeInjector(std::uint16_t& contents);
-    Transfer takeCard(std::uint16_t& contents);
+    std::vector<Offer> deposits(bool weapon) const;
+    void apply(const Offer& offer);
     std::array<int,3> cards_{-1,-1,-1};
     std::array<int,2> injectors_{-1,-1};
     int oxygenReserve_ = -1;

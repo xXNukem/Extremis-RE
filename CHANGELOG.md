@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.5.4
+
+- Restore the DAM10 below the HUD battery while carried. Keep its inventory image and status visible when choosing whether to place it.
+- Compare and confirm charged oxygen and battery exchanges. Preserve the returned container and its exact charge through level changes. X still requires a fuller reserve.
+- Show injector slots and available doses separately. Recover empty containers, return supplies or spare weapons to empty lockers and preserve stored guns when switching weapon modes.
+- Make locker buttons and inventory rows clickable, protect against queued confirmations and retain the map terminal's code check. Report battery shutdown correctly and validate bomb placement before spending the item.
+- Add a [30-level device catalogue](docs/reference/exe/campaign-panels.csv) and [inventory regression and playback checks](docs/reference/inventory-validation.md).
+
 ## v0.5.3
 
 - Keep automatic fire on active simulation time. Preserve the first shot and normal frame-to-frame timing without replaying missed shots after a stall. Switching to a semi-automatic weapon requires a fresh press.

@@ -4,27 +4,164 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <utility>
+#include <vector>
 
 namespace player {
 namespace {
-constexpr std::uint16_t emptyPanel = 0xffff;
+constexpr int tickRate = Vitals::ticksPerSecond;
 
-// Panel quantities are whole seconds. A depleted container stays in its
-// slot, so a later exchange must return an empty container of the same kind.
-Transfer takeTimedSupply(int& slot, std::uint16_t& contents, bool allowChargedExchange)
+bool fitsWord(int amount)
 {
-    if (slot > 0 && !allowChargedExchange) return Transfer::Capacity;
-    const int seconds = contents & 0x0fff;
-    const int previous = std::exchange(slot, seconds * Vitals::ticksPerSecond);
-    if (previous < 0) {
-        contents = emptyPanel;
-        return Transfer::Taken;
+    return amount >= 0 && amount <= 0xfff;
+}
+
+Offer timedOffer(std::uint16_t incoming, unsigned remainder, int previous)
+{
+    Offer offer{incoming, emptyPanel, remainder};
+    const bool oxygen = (incoming >> 12) == 1;
+    const int limit = oxygen ? Vitals::maximumOxygen : 0x1000 * tickRate - 1;
+    if (remainder >= tickRate || (incoming & 0xfff) * tickRate + int(remainder) > limit ||
+        previous < -1 || previous > limit) return offer;
+    offer.result = previous < 0 ? Transfer::Taken : Transfer::Exchanged;
+    if (previous >= 0) {
+        offer.outgoing = std::uint16_t((incoming & 0xf000) | (previous / tickRate));
+        offer.outgoingRemainder = unsigned(previous % tickRate);
     }
-    contents = std::uint16_t((contents & 0xf000) | (previous / Vitals::ticksPerSecond));
-    return Transfer::Exchanged;
+    return offer;
 }
 } // namespace
+
+bool Offer::operator==(const Offer& other) const
+{
+    return incoming == other.incoming && outgoing == other.outgoing &&
+           incomingRemainder == other.incomingRemainder && outgoingRemainder == other.outgoingRemainder &&
+           slot == other.slot && result == other.result && weapon == other.weapon;
+}
+
+std::vector<Offer> Inventory::deposits(bool weapon) const
+{
+    std::vector<Offer> options;
+    const auto add = [&](int kind, int value, unsigned slot = 0, int unit = 1) {
+        if (value < 0 || !fitsWord(value / unit)) return;
+        const auto word = std::uint16_t((kind << 12) | (value / unit));
+        options.push_back({emptyPanel, word, 0, unsigned(value % unit), slot, Transfer::Deposited, weapon});
+    };
+    if (weapon) {
+        if (multipleWeaponSlots_ && weapon_ < weaponAmmo_.size()) {
+            for (unsigned i = 0; i < weaponAmmo_.size(); ++i)
+                if (i != weapon_) add(int(i), weaponAmmo_[i], i);
+        }
+    } else {
+        add(0, battery_, 0, tickRate);
+        if (oxygenReserve_ <= Vitals::maximumOxygen) add(1, oxygenReserve_, 0, tickRate);
+        for (unsigned i = 0; i < injectors_.size(); ++i) add(2, injectors_[i], i);
+        for (unsigned i = 0; i < cards_.size(); ++i) {
+            const int card = cards_[i];
+            if (card >= 0 && card < 0x3000) add(3 + (card >> 12), card & 0xfff, i);
+        }
+        if (mine_ == 100) add(6, mine_);
+    }
+    return options;
+}
+
+std::vector<Offer> Inventory::offers(bool weapon, std::uint16_t contents, unsigned remainder) const
+{
+    Offer offer{contents, emptyPanel, remainder, 0, 0, Transfer::Unsupported, weapon};
+    const unsigned kind = contents >> 12;
+    if (remainder && (weapon || kind > 1)) return {offer};
+    if (contents == emptyPanel) return deposits(weapon);
+
+    if (weapon) {
+        if (kind >= weaponAmmo_.size() || weapon_ >= weaponAmmo_.size()) return {offer};
+        // Classic play only exchanges the equipped gun. Never overwrite another
+        // copy held in a disabled slot. It can be exchanged in multi-slot mode.
+        if (!multipleWeaponSlots_ && kind != weapon_ && weaponAmmo_[kind] >= 0) {
+            offer.result = Transfer::Capacity;
+            return {offer};
+        }
+        offer.slot = multipleWeaponSlots_ ? kind : weapon_;
+        const int old = weaponAmmo_[offer.slot];
+        if (old == -1 && multipleWeaponSlots_ && kind != weapon_) {
+            offer.result = Transfer::Taken;
+        } else if (fitsWord(old)) {
+            offer.outgoing = std::uint16_t((offer.slot << 12) | unsigned(old));
+            offer.result = Transfer::Exchanged;
+        }
+        return {offer};
+    }
+    if (kind < 2) return {timedOffer(contents, remainder, kind == 0 ? battery_ : oxygenReserve_)};
+
+    offer.result = Transfer::Capacity;
+    if (kind == 2) {
+        // EXE 0x190ba tests each physical slot in order. With an empty
+        // incoming container skip empty-for-empty and find a missing slot.
+        for (unsigned i = 0; i < injectors_.size(); ++i) {
+            const int old = injectors_[i];
+            if (old != -1 && (old != 0 || contents == 0x2000)) continue;
+            offer.slot = i;
+            offer.result = old < 0 ? Transfer::Taken : Transfer::Exchanged;
+            if (old == 0) offer.outgoing = 0x2000;
+            break;
+        }
+    } else if (kind >= 3 && kind <= 5) {
+        for (unsigned i = 0; i < cards_.size(); ++i) {
+            if (cards_[i] != -1) continue;
+            offer.slot = i;
+            offer.result = Transfer::Taken;
+            return {offer};
+        }
+        std::vector<Offer> options;
+        for (unsigned i = 0; i < cards_.size(); ++i) {
+            if (cards_[i] < 0 || cards_[i] >= 0x3000) return {offer};
+            options.push_back({contents, std::uint16_t(0x3000 + cards_[i]), 0, 0, i, Transfer::Exchanged});
+        }
+        return options;
+    } else if (kind == 6) {
+        if (mine_ == -1) offer.result = Transfer::Taken;
+    } else {
+        offer.result = Transfer::Unsupported;
+    }
+    return {offer};
+}
+
+void Inventory::apply(const Offer& offer)
+{
+    const bool deposit = offer.result == Transfer::Deposited;
+    const int kind = (deposit ? offer.outgoing : offer.incoming) >> 12;
+    const int amount = offer.incoming & 0xfff;
+    if (offer.weapon) {
+        weaponAmmo_[offer.slot] = -1;
+        if (!deposit) {
+            weapon_ = unsigned(kind);
+            ammunition_ = amount;
+            storeEquippedSlot();
+        }
+        return;
+    }
+    const int ticks = deposit ? -1 : amount * tickRate + int(offer.incomingRemainder);
+    switch (kind) {
+    case 0:
+        battery_ = ticks;
+        if (battery_ <= 0) batteryMode_ = BatteryMode::Off;
+        break;
+    case 1: oxygenReserve_ = ticks; break;
+    case 2: injectors_[offer.slot] = deposit ? -1 : amount; break;
+    case 3: case 4: case 5: cards_[offer.slot] = deposit ? -1 : offer.incoming - 0x3000; break;
+    case 6: mine_ = deposit ? -1 : 100; break; // EXE 0x191a8..0x191d2.
+    }
+}
+
+Transfer Inventory::commit(bool weapon, std::uint16_t& contents, unsigned& remainder, const Offer& offer)
+{
+    const auto options = offers(weapon, contents, remainder);
+    if (std::find(options.begin(), options.end(), offer) == options.end()) return Transfer::Unsupported;
+    if (offer.result != Transfer::Taken && offer.result != Transfer::Exchanged &&
+        offer.result != Transfer::Deposited) return offer.result;
+    apply(offer);
+    contents = offer.outgoing;
+    remainder = offer.outgoingRemainder;
+    return offer.result;
+}
 
 void Inventory::storeEquippedSlot()
 {
@@ -47,91 +184,32 @@ void Inventory::startWith(const Loadout& loadout)
 
 Transfer Inventory::replaceCard(std::uint16_t& contents, unsigned slot)
 {
-    const auto kind=contents>>12;
-    if (slot>=cards_.size() || cards_[slot]<0 || kind<3 || kind>5) return Transfer::Unsupported;
-    const auto previous=cards_[slot];
-    cards_[slot]=int(contents)-0x3000;
-    contents=std::uint16_t(previous+0x3000);
-    return Transfer::Exchanged;
+    if (slot >= cards_.size() || cards_[slot] < 0 || cards_[slot] >= 0x3000 ||
+        contents < 0x3000 || contents >= 0x6000) return Transfer::Unsupported;
+    const Offer offer{contents, std::uint16_t(cards_[slot] + 0x3000), 0, 0, slot, Transfer::Exchanged};
+    apply(offer);
+    contents = offer.outgoing;
+    return offer.result;
 }
-Transfer Inventory::takeSupply(std::uint16_t& contents, bool exchangeChargedBattery)
+
+Transfer Inventory::takeSupply(std::uint16_t& contents, bool exchangeCharged)
 {
     if (contents == emptyPanel) return Transfer::Empty;
-    switch (contents >> 12) {
-    case 0:
-        return takeTimedSupply(battery_, contents, exchangeChargedBattery);
-    case 1:
-        if ((contents & 0x0fff) > Vitals::maximumOxygen / Vitals::ticksPerSecond)
-            return Transfer::Unsupported;
-        return takeTimedSupply(oxygenReserve_, contents, false);
-    case 2:
-        return takeInjector(contents);
-    case 3:
-    case 4:
-    case 5:
-        return takeCard(contents);
-    case 6:
-        // EXE 0x191a8..0x191d2 initializes the single slot to 100 on pickup.
-        if (mine_ >= 0) return Transfer::Capacity;
-        mine_ = 100;
-        contents = emptyPanel;
-        return Transfer::Taken;
-    default:
-        return Transfer::Unsupported;
-    }
-}
-
-Transfer Inventory::takeInjector(std::uint16_t& contents)
-{
-    for (auto& slot : injectors_) {
-        if (slot > 0) continue;
-        const int previous = slot;
-        slot = contents & 0xfff;
-        contents = previous < 0 ? emptyPanel : 0x2000;
-        return previous < 0 ? Transfer::Taken : Transfer::Exchanged;
-    }
-    return Transfer::Capacity;
-}
-
-Transfer Inventory::takeCard(std::uint16_t& contents)
-{
-    for (auto& slot : cards_) {
-        if (slot >= 0) continue;
-        slot = int(contents)-0x3000; // (kind-3)<<12 | card identifier.
-        contents = emptyPanel;
-        return Transfer::Taken;
-    }
-    return Transfer::Capacity;
+    const auto options = offers(false, contents, 0);
+    if (options.size() != 1) return Transfer::Capacity; // The player must pick the card.
+    const auto& offer = options.front();
+    if (offer.requiresChoice() && !exchangeCharged) return Transfer::Capacity;
+    if (offer.outgoingRemainder) return Transfer::Unsupported;
+    unsigned remainder = 0;
+    return commit(false, contents, remainder, offer);
 }
 
 Transfer Inventory::exchangeWeapon(std::uint16_t& contents)
 {
     if (contents == emptyPanel) return Transfer::Empty;
-    const unsigned next = contents >> 12;
-    if (next >= weaponAmmo_.size()) return Transfer::Unsupported;
-    const int ammunition = contents & 0x0fff;
-
-    auto result = Transfer::Exchanged;
-    if (multipleWeaponSlots_) {
-        if (weapon_ >= weaponAmmo_.size()) return Transfer::Unsupported;
-        storeEquippedSlot();
-        // Only the incoming family is exchanged. A first pickup empties the cabinet.
-        const int previous = weaponAmmo_[next];
-        if (previous < 0) {
-            contents = emptyPanel;
-            result = Transfer::Taken;
-        } else {
-            contents = std::uint16_t((next << 12) | unsigned(previous));
-        }
-    } else {
-        // Classic mode always returns the equipped item and clears dormant slots.
-        contents = std::uint16_t((weapon_ << 12) | unsigned(ammunition_));
-        weaponAmmo_.fill(-1);
-    }
-    weapon_ = next;
-    ammunition_ = ammunition;
-    storeEquippedSlot();
-    return result;
+    unsigned remainder = 0;
+    const auto offer = offers(true, contents, 0).front();
+    return commit(true, contents, remainder, offer);
 }
 
 void Inventory::setMultipleWeaponSlots(bool enabled)
@@ -188,7 +266,7 @@ bool Inventory::useInjector(Vitals& vitals, unsigned slot)
 bool Inventory::canUseOxygen(const Vitals& vitals) const
 {
     // Port rule: compare actual ticks, even when both displayed percentages match.
-    return vitals.alive() && oxygenReserve_ > 0 && oxygenReserve_ > vitals.oxygen();
+    return vitals.alive() && oxygenReserve_ <= Vitals::maximumOxygen && oxygenReserve_ > vitals.oxygen();
 }
 
 bool Inventory::useOxygen(Vitals& vitals)

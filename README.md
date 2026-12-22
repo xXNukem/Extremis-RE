@@ -60,6 +60,10 @@ The project has now entered its **public testing phase**. Community feedback wil
 
 Future development will also explore **gameplay improvements**, including more advanced enemy AI and many other potential enhancements. These features are not yet defined or scheduled and will be planned separately from beta bug fixes.
 
+### New in v0.5.4
+
+You can exchange partially used bottles, store compatible items in empty lockers and see the DAM10 on the HUD. The update also fixes injector selection and protects weapon ammunition when switching modes. See the [release notes](.github/release-notes/v0.5.4.md).
+
 ### New in v0.5.3
 
 Automatic weapons keep their cadence as frame times vary. This update also fixes light leaking through obstacles onto sprites on Windows and incorrect floor and ceiling texels on the GPU. See the [release notes](.github/release-notes/v0.5.3.md) for testing and HDR display limitations.
@@ -104,7 +108,7 @@ Metal has been validated natively on macOS. Native Direct3D 12 testing identifie
 | Player controls and survival | Functional | Modern and classic controls, health, oxygen, running and collision |
 | Enemies and combat | Functional | Weapons, enemy AI, radar and generators; remaining edge cases require testing |
 | Doors, terminals and level travel | Functional | Access cards, elevators, shuttle and inter-level persistence |
-| Inventory and pickups | Functional | Original interfaces, batteries, weapons, supplies and localized inventory graphics |
+| Inventory and pickups | Functional | [Compare charges, exchange items and deposit supplies or spare weapons](docs/systems/items.md#locker-operations) |
 | HUD and map | Functional | Original DOS presentation and widescreen HUD extension |
 | Audio | Functional | Original sound effects and working persistent master volume |
 | Original cinematics | Implemented | Introduction, credits, elevator travel, communication, death and ending sequences |

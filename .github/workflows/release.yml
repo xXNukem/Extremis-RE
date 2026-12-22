@@ -34,7 +34,7 @@ jobs:
           SDL_VIDEODRIVER: dummy
         run: >-
           ctest --test-dir build/package-macos
-          -R '^(enhanced_map|port_menu|original_map|original_items_inventory|equipped_weapon_fire|player_input_events|continuation|original_interactions|locker_code_interaction|first_person_renderer)$'
+          -R '^(enhanced_map|port_menu|original_map|original_items_inventory|equipped_weapon_fire|player_input_events|continuation|original_interactions|locker_code_interaction|original_hud|placed_bomb_clock|survival_session|first_person_renderer)$'
           --output-on-failure
       - name: Package macOS app and SDL3
         run: cpack --config build/package-macos/CPackConfig.cmake -B build/package-macos
@@ -91,13 +91,13 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           # Only approved stable tags use the two-package release and checksum path.
-          if [[ "$TAG" =~ ^v0\.5\.[0-3]$ ]]; then
+          if [[ "$TAG" =~ ^v0\.5\.[0-4]$ ]]; then
             set -euo pipefail
             cd release-assets
             sha256sum Extremis-RE-macOS.zip Extremis-RE-Windows.zip > SHA256SUMS.txt
             sha256sum -c SHA256SUMS.txt
             gh release create "$TAG" Extremis-RE-macOS.zip Extremis-RE-Windows.zip SHA256SUMS.txt \
-              --verify-tag --title "Extremis RE $TAG — Vortex Lighting" \
+              --verify-tag --title "Extremis RE $TAG — Inventory, lockers and the DAM10" \
               --notes-file "../.github/release-notes/$TAG.md" --latest
           elif gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/Extremis-RE-macOS.zip release-assets/Extremis-RE-Windows.zip --clobber

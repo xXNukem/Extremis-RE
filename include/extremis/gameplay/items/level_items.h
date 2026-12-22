@@ -20,6 +20,8 @@ struct Panel {
     bool elevator = false;
     bool securityPanel = false; // Logical type 4: N-card security, not a door.
 
+    unsigned remainder = 0; // Sub-second part of a timed supply, never written to disk.
+
     bool usesCard() const { return elevator || cardReader || codeReader || securityPanel; }
     bool storesItems() const { return !codePanel && !usesCard(); }
 };
@@ -37,11 +39,16 @@ public:
     Collection collect(const Camera& camera, bool alive, player::Inventory& inventory,
                        const collision::World& obstacles);
     std::optional<std::size_t> target(const Camera& camera, const collision::World& obstacles) const;
-    player::Transfer take(std::size_t index, player::Inventory& inventory, bool exchangeChargedBattery = false);
+    std::vector<player::Offer> offers(std::size_t index, const player::Inventory& inventory) const;
+    player::Transfer commit(std::size_t index, player::Inventory& inventory, const player::Offer& offer);
+    player::Transfer take(std::size_t index, player::Inventory& inventory, bool exchangeCharged = false);
     player::Transfer replaceCard(std::size_t index, player::Inventory& inventory, unsigned slot);
 private:
     std::optional<double> reachable(const Panel& panel, const Camera& camera,
                                     const collision::World& obstacles) const;
+    bool losesLiftAccess(const Panel& panel, const player::Inventory& inventory,
+                         const player::Offer& offer) const;
+    unsigned zone_;
     std::vector<Panel> panels_;
 };
 } // namespace items

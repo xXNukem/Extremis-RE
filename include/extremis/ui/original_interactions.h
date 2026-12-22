@@ -49,14 +49,24 @@ struct State {
     std::array<int,3> cards{-1,-1,-1};
     bool blinkVisible = true;
     bool replacing = false;
+    bool multipleWeapons = false;
+    std::vector<player::Offer> offers;
+    unsigned offerIndex = 0;
     unsigned transfer = 100;
     std::optional<unsigned> pressedKey;
     std::array<int,2> injectors{-1,-1};
+    bool fullHealth = false;
     int oxygenReserve = -1;
+    int activeOxygen = 0;
+    bool oxygenUsable = false;
     int batteryCharge = -1;
     player::BatteryMode batteryMode = player::BatteryMode::Off;
     bool inventoryUse = false;
     unsigned useSelection = 0;
+    unsigned lastInventoryAction() const
+    {
+        return selection == 0 || (selection == 2 && injectors[0] > 0 && injectors[1] > 0) ? 2 : 1;
+    }
     unsigned fingerPhase = 0;
     bool elevator = false;
     unsigned elevatorIndex = 0;
@@ -69,6 +79,9 @@ struct State {
     unsigned codeIndex = 0;
     std::optional<unsigned> codeZone; // Actual target shown on the current terminal page.
 };
+struct Point { int x = -1, y = -1; };
+// Logical 320x200 coordinates. Only visible controls can be confirmed by a click.
+std::optional<unsigned> hitTest(const State& state, Point point);
 struct Resources {
     anm_format::Animation pickupMovie, injectorMovie, oxygenMovie;
     const anm_format::Animation& movie(Consumable item) const
@@ -96,7 +109,8 @@ private:
     bool simplified() const { return simplifiedNamesPreference_ && *simplifiedNamesPreference_; }
     const bool* simplifiedNamesPreference_ = nullptr;
     void cardRow(std::vector<std::uint32_t>& pixels, const State& state, int card, unsigned row) const;
-    void menuText(std::vector<std::uint32_t>& pixels, std::string_view text, int y, bool selected) const;
+    void markRow(std::vector<std::uint32_t>& pixels, int y) const;
+    void menuText(std::vector<std::uint32_t>& pixels, std::string_view text, int y) const;
     struct ContentPosition {
         int startX, startY, moveX, moveY;
         int displayX, displayY, revealX, revealY;
@@ -116,7 +130,9 @@ private:
                 int x, int y, int width, int height) const;
     void reader(std::vector<std::uint32_t>& pixels, const State& state) const;
     void code(std::vector<std::uint32_t>& pixels, const State& state, bool interactive = true) const;
-    void batteryChoices(std::vector<std::uint32_t>& pixels, const State& state, unsigned percent) const;
+    void yesNo(std::vector<std::uint32_t>& pixels, const State& state) const;
+    void transferChoices(std::vector<std::uint32_t>& pixels, const State& state,
+                         const player::Offer& offer) const;
     void takeQuestion(std::vector<std::uint32_t>& pixels, const State& state,
                       const std::vector<spr_format::Image>& bank) const;
     void supply(std::vector<std::uint32_t>& pixels, const State& state, bool weapon) const;
@@ -124,6 +140,8 @@ private:
     void cardIcon(std::vector<std::uint32_t>& pixels, const std::vector<spr_format::Image>& bank,
                   int card, unsigned row) const;
     void inventoryActions(std::vector<std::uint32_t>& pixels, const State& state, unsigned section) const;
+    void injectorStatus(std::vector<std::uint32_t>& pixels, const State& state,
+                        const std::vector<spr_format::Image>& bank) const;
     void inventory(std::vector<std::uint32_t>& pixels, const State& state) const;
     void cards(std::vector<std::uint32_t>& pixels, const State& state) const;
     Resources resources_;

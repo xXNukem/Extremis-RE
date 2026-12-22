@@ -43,6 +43,8 @@ El inventario adjunto identifica las **306 paredes interactivas** individualment
 | 29 | F528 `HJKDCF` | `0x3d74c` | — | — | 1 / 1 / 1 | 2 / 0 / 0 | — |
 | 30 | G629 `FKIEJG` | `0x3e638` | — | — | 12 / 24 / 1 | 1 / 0 / 0 | — |
 
+**EXT-INV-001, 2026-12-22.** El CSV conserva las 12 columnas anteriores y añade código, objeto, identificador interno, cantidad, operaciones, persistencia y depósito al vaciarse. `parameter` conserva la palabra de la pared. Las tres últimas columnas describen el port. La [herramienta de inspección](../../../tools/inspect_items.py) comprueba ambos hashes y las 30 sumas. La [validación](../inventory-validation.md) incluye el recuento por nivel y las pruebas de devolución.
+
 ## Qué activa cada dispositivo
 
 - `0x3104` (44 armeros), `0x3205` (122 armarios) y `0x3606` (29 mapas) usan el teclado de la zona hasta su autorización. El panel de mapa transfiere el plano. En el port, el campo interno `codePanel` designa ese panel de mapa.
@@ -53,6 +55,16 @@ El inventario adjunto identifica las **306 paredes interactivas** individualment
 **EXE-confirmed, comprobación estática.** El despacho de clase 5 en `0xa5fb–0xa601` llama a `0x9ace`. El índice arranca a cero en `0x9b66`. La comparación de tarjeta se sigue por `0x9b7e–0x9b8c`, `0x9c66–0x9c6e` y `0x9d85–0x9d8d`. El lector toma la base de `[0x519a]` y obtiene el destino de `base+4+2*índice` en `0x9e34–0x9e48`. En `0x9e4a–0x9e79` usa ese destino para buscar el nombre de cuatro bytes (archivo `0x60ef+4*destino`) y las seis letras (archivo `0x6167+6*destino`, valores desde A=0). En `0x9f7a–0x9f9e` una opción sale, la otra incrementa el índice y vuelve a cero al alcanzar el contador de `base+2`. `ItemSession::showCode` y `confirm` siguen ese orden con los datos originales.
 
 Dos listas merecen atención. En el nivel 10, `0x104ae` contiene suma 10 y cuenta 4. Su cuarto índice, 1 en `0x104b8`, también es la cuenta de generadores. La cuarta página que resulta es B101. En el nivel 11, `0x13040` contiene suma 102 y cuenta 3. Los índices son 20, 21 y 10. La palabra 15 de `0x1304a` queda fuera de la lista. Se conserva en la tabla lo que leería el DOS. Se desconoce la intención del autor de esos dos registros.
+
+### Tarjetas físicas y permisos
+
+**EXE-confirmed, 2026-12-22.** Comprobación estática acotada con el EXE identificado arriba. Los intervalos `0xcf54–0xcf97`, `0x9434–0x948a` y `0x9c2b–0x9c6e` conducen a los modos de tarjetas 2 (E), 3 (C) y 4 (N) según el dispositivo. `0x1ac94–0x1ad5f` comprueba la presencia de la familia antes de seleccionar. `0x1afa8–0x1b07a` valida la selección y permite repetir sin gastar la tarjeta. El port deja ver las tarjetas incompatibles aunque falte la familia solicitada. Es una adaptación.
+
+- En `0xa567–0xa5aa`, `0x95a1–0x95d7` y `0x7b98–0x7ba5` el desbloqueo queda en la conexión. La seguridad N en `0xa5ac–0xa5f9` y `0x95e4–0x95f9` queda en el indicador `[0x60a7 + id − 1]`. Devolver la tarjeta después no revoca esos cambios.
+- Los ascensores comprueban la E en cada uso. En `0xd170–0xd1aa` y `0xd63b–0xd693` admiten la maestra E009, el origen o un destino autorizado. La consulta en `0x9d85–0x9d8d` requiere su C. La lanzadera exige N005 física y las 16 seguridades completadas en `0xba4c–0xba80`.
+- `0x1dea2–0x1deb9` restaura tres palabras de tarjeta de la plantilla. **DATA-confirmed.** En los 17 registros de `0x1d600 + 42 × i + 12` las tarjetas ocupadas preceden a las ausentes. Los huecos intermedios del port se ejercitan al depositar. Véanse [continuación](password-continuation.md) e [intercambio de tarjetas](consumables-and-suit.md#locker-transactions).
+
+**Adapted / Port-tested.** `ItemSession::confirmCard`, `usePendingCard` y `confirmElevator` conservan la separación entre selección y validación. `World::offers` y `commit` protegen el depósito voluntario de la última E001 o E009 en la taquilla S2 W25 de B101 antes del corte 13. Se puede dejar una sobrante. El selector original de sustitución con tres tarjetas sigue disponible. El riesgo se deduce de los datos del recorrido siguiente. Falta observar la partida original en vivo.
 
 ## Recorrido del nivel 2
 

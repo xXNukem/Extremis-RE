@@ -10,6 +10,12 @@ The lower panel carries the essentials: health/energy, oxygen, equipped weapon a
 
 The HUD reads **real simulation state**. It shouldn't silently invent a resource level because a graphic looks better full. The corresponding code is in [`original_hud.cpp`](../../src/extremis/ui/original_hud.cpp) and [`survival_session.cpp`](../../src/extremis/gameplay/survival_session.cpp).
 
+### Equipment and DAM10
+
+The panel draws the reserve bottle, up to three cards, two injector bodies, the DAM10 and the idle or powered battery in [DOS order](../reference/exe/nests-and-bomb.md#dam10-equipment-indicator). The 15×19 bomb sits directly below the battery at (224,177). All six equipment images use opaque indexed copies. Scaling and widescreen extension happen after this composition.
+
+Open **I** and select the bomb pocket to see the outline when empty or the DAM10 when carried. The operational status and image remain visible during confirmation. Select **Use bomb** or **Do not use** with the keyboard or mouse. The status line is never a button.
+
 ## Consumables and suit damage
 
 A successful **Z** (injector) or **X** (oxygen exchange) applies its effect once and plays the complete original ANM through the full-screen interaction movie player. Inventory confirmation plays the same film and returns to the updated selection. A shortcut returns to the game. The camera, enemies, health and oxygen stay paused until the movie finishes. Losing focus also pauses the movie.
@@ -49,7 +55,7 @@ The original resources supply a range of surprisingly elaborate sequences: a pan
 | Interface | What it asks the player to do |
 | --- | --- |
 | Code panel | Enter/check a zone or equipment code |
-| Supply / weapon locker | Open, inspect, accept/reject or exchange contents |
+| Supply / weapon locker | Inspect, take, exchange, deposit or cancel |
 | Card reader | Present a stored card; wait for acceptance/rejection |
 | Map-transfer terminal | Grant map access after the original sequence |
 | Code enquiry | Reveal/use code information rather than dispense an item |
@@ -68,6 +74,20 @@ The SDL event routing for those panels lives in [`item_input.cpp`](../../src/app
 **Port-tested, 2026-11-24.** The setting reached `ItemSession::open`, but the opening animation drew the keypad and its code prompt during `PanelSlide` even when the locker had skipped code entry. The bypass now starts with the locker door sliding into view. The renderer slides a keypad out only after a keypad acceptance. On the original C200 supply locker (sector 8, wall 8, LAB offset `0xe38`) and weapon locker (sector 8, wall 6, `0xe28`), the regression compares every opening frame with a second rendering in which only the keypad sprite is marked. Both reach the contents prompt without code input or pickup. Switching the option off in the pause menu brings back the interactive keypad on the next visit. Switching it on again opens the same locker directly. The Debug gameplay loop also reproduced all three visits at the supply locker.
 
 Run `interaction_tests --locker <test-directory> <path/to/GAME.LAB>` to repeat with the reference LAB and its adjacent `DATA` directory. CTest runs the same checks with fixture resources. [Reference LAB hash and device inventory](../reference/exe/code-terminals.md)
+
+### Locker and inventory controls
+
+| Intent | Keyboard | Mouse |
+| --- | --- | --- |
+| Inspect an item or choose a row | W/S or arrows | Wheel or left click a visible row |
+| Confirm Yes or No | A/D or left/right, then E or Space | Left click the displayed button |
+| Choose a deposit in an empty locker | W/S changes the item and resets the answer to No | Wheel steps through the item and answer pairs |
+| Return a specific card | Select one of three rows and confirm, or choose Exit | Left click its row or Exit |
+| Cancel before accepting | Backspace, or I in inventory | Right click |
+
+The second battery or oxygen prompt lists both charges. Its default is No for a tie or downgrade. A blocked action explains the reason. The inventory distinguishes absent, spent and charged injectors by physical slot and shows remaining doses. The HUD icons count containers. With one available dose the prompt uses its slot automatically. With two, select the one to use. A connected enemy can block **I** as described in the [original entry path](../reference/exe/nests-and-bomb.md). The shortcuts retain their normal health and oxygen checks.
+
+Clicks use the same centred frame and panel layout as the displayed overlay. Clicking outside a button, a second click in a double click, key repeat and input during use films cannot confirm another transfer. Navigation takes priority over a confirmation in the same event batch. A deposit closes without the pickup movie. See [operation rules](items.md#locker-operations) and [input validation](../reference/inventory-validation.md).
 
 ### Pickup movie presentation
 

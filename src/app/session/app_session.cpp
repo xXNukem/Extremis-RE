@@ -283,8 +283,10 @@ void AppSession::run(SDL_Window*& window, SDL_Renderer*& renderer, const LaunchO
         // Resolve context changes before polling continuous WASD/Shift state.
         if (!restartRequested) {
             const bool canInteract = !shuttleTravel && inputActive && !mapSession.blocksSimulation();
+            const bool inventoryBlocked = canInteract && items.inventoryRequested() && activeEnemies && data &&
+                activeEnemies->blocksInterface(data->level, *camera, levelDoors);
             items.update(camera ? &*camera : nullptr, canInteract, doorControl.movementWorld(),
-                         survival, gameAudio, &doorControl, elapsedSeconds, false, settings.ignoreLockerCodes);
+                         survival, gameAudio, &doorControl, elapsedSeconds, inventoryBlocked, settings.ignoreLockerCodes);
             const auto* panel = items.interfaceState();
             if (panel && panel->consumable && (!interactionRenderer || !interactionRenderer->hasMovie(*panel->consumable)))
                 items.finishUseMovie();

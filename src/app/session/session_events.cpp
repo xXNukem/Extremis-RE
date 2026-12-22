@@ -139,8 +139,11 @@ AppSession::EventBatch AppSession::pollEvents(SDL_Window*& window, SDL_Renderer*
             items.planTransferred(),mapBlocked,originalMap.has_value() && originalHud.has_value(),survival);
         if (wasMap!=mapSession.modal()) { items.clearInput(); playerInput.invalidateContext(); }
         // Releases must clear held UI keys even while the map owns input.
+        interaction::Point pointer;
+        if (panel && view && event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.windowID == windowId)
+            pointer = view->interactionPoint(event.button.x, event.button.y);
         const bool itemEvent=(!mapEvent || event.type==SDL_EVENT_KEY_UP) &&
-            items.handleEvent(event,windowId);
+            items.handleEvent(event,windowId,pointer);
         const bool modalEvent=mapEvent || itemEvent;
         // Observe releases even if the UI owns the event, but never arm UI clicks.
         const bool gameplay=!modalEvent && !items.modal() && !mapSession.blocksSimulation() && show3D && survival.alive();

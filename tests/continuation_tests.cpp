@@ -85,6 +85,8 @@ void checkpoints()
         vitals.applyDamage(1000);
         vitals.startWith(checkpoint->health,checkpoint->oxygen);
         const auto& loadout=checkpoint->inventory;
+        check(loadout.mine == (passwords[i] == "ZENDOR56" ? 100 : -1),
+              "Only ZENDOR56 should start with the DAM10");
         check(vitals.alive() && vitals.health()==checkpoint->health &&
               vitals.oxygen()==checkpoint->oxygen && inventory.cards()==loadout.cards &&
               inventory.injectors()==loadout.injectors && inventory.batteryCharge()==loadout.battery &&

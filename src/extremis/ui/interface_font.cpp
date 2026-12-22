@@ -23,7 +23,9 @@ std::array<std::uint8_t,5> missingPunctuation(unsigned char c)
     case ',': return {0,0,0,2,4};
     case ':': return {0,2,0,2,0};
     case '-': return {0,0,7,0,0};
+    case '+': return {0,2,7,2,0};
     case '%': return {5,1,2,4,5};
+    case '<': return {1,2,4,2,1};
     case '\'': return {2,2,0,0,0};
     case '/': return {1,1,2,4,4};
     default: return {};

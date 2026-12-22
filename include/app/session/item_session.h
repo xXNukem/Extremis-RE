@@ -30,7 +30,7 @@ public:
     void load(const game_lab::Level& level);
     void storePanelContents(game_lab::Level& level) const;
     // Returns true when the modal interface owns this event.
-    bool handleEvent(const SDL_Event& event, std::uint32_t windowId);
+    bool handleEvent(const SDL_Event& event, std::uint32_t windowId, interaction::Point pointer = {});
     bool requestContextualAction(const Camera& camera, const collision::World& obstacles);
     void update(const Camera* camera, bool active, const collision::World& obstacles,
                 SurvivalSession& player, GameAudio& audio, DoorControl* security = nullptr, double seconds = 1.0/70.0,
@@ -49,12 +49,13 @@ public:
     bool planTransferred(unsigned zone) const;
     void resetPlans(); // New game, not level switching.
     bool busy() const;
+    bool inventoryRequested() const { return inventoryRequested_; }
     void clearInput();
     const interaction::State* interfaceState() const;
     void finishUseMovie();
     void setAvailable(bool available);
 private:
-    enum class Action { None, Left, Right, Up, Down, Confirm, Cancel };
+    enum class Action { None, Left, Right, Up, Down, Previous, Next, Confirm, Cancel };
     std::optional<items::World> world_;
     std::optional<std::size_t> panel_;
     std::optional<interaction::State> interface_;
@@ -67,6 +68,7 @@ private:
     SelfDestruction selfDestruction_;
     unsigned completedSecurities_=0;
     unsigned zone_ = 0;
+    std::size_t sectorCount_ = 0;
     std::optional<Travel> travel_;
     bool take_ = false, injector_ = false, oxygen_ = false;
     bool bombPlacement_ = false;
@@ -90,12 +92,13 @@ private:
               bool ignoreLockerCodes);
     void showContents(const SurvivalSession& player);
     void navigate(Action action);
-    void confirm(SurvivalSession& player, GameAudio& audio);
+    void scroll(bool previous);
+    void confirm(SurvivalSession& player, GameAudio& audio, const Camera& camera);
     void confirmCode();
     void confirmCard(SurvivalSession& player, GameAudio& audio);
     void confirmElevator(GameAudio& audio);
     void confirmContents(SurvivalSession& player, GameAudio& audio);
     void showCode();
     void refreshInventory(const SurvivalSession& player);
-    void confirmInventory(SurvivalSession& player);
+    void confirmInventory(SurvivalSession& player, const Camera& camera);
 };

@@ -62,9 +62,9 @@ IDs estables propuestos con prefijo por superficie. EN reproduce el literal visi
 | hud.bomb_warning | ATTENTION:\r\n  5 SECONDS BEFORE EXPLOSION! | ATENCIÓN:\r\n  ¡EXPLOSIÓN EN 5 SEGUNDOS! | ATTENTION :\r\n  EXPLOSION DANS 5 SECONDES ! | C++ advertencia de bomba | Número dinámico/fijo | Traducido; fuente verificada |
 | hud.shock | ATTENTION: SHOCKS | ATENCIÓN: DESCARGA ELÉCTRICA | ATTENTION : DÉCHARGE ÉLECTRIQUE | C++ mensaje daño | Longitud | Traducido; fuente verificada |
 | hud.power_surge | ATTENTION\r\n POWER IS SURGING!!! | ATENCIÓN\r\n ¡SOBRECARGA ELÉCTRICA! | ATTENTION\r\n SURTENSION ÉLECTRIQUE !!! | C++ evento de energía | Mantener concepto | Traducido; fuente verificada |
-| hud.battery_failed | ATTENTION:\r\n  NEW BATTERY HAS FAILED!!!!!! | ATENCIÓN:\r\n  ¡LA BATERÍA NUEVA HA FALLADO! | ATTENTION :\r\n  LA NOUVELLE BATTERIE EST HORS SERVICE ! | C++ batería | Ancho | Traducido; fuente verificada |
-| hud.radar_activated | ATTENTION: RADAR SENSOR WAS ACTIVATED | ATENCIÓN: RADAR ACTIVADO | ATTENTION : RADAR ACTIVÉ | C++ mensaje | Original suena a estado de activación | Traducido; fuente verificada |
-| hud.sensors_activated | ATTENTION: SENSORS ACTIVATED | ATENCIÓN: SENSORES ACTIVADOS | ATTENTION : CAPTEURS ACTIVÉS | C++ mensaje | — | Traducido; fuente verificada |
+| hud.battery_failed | ATTENTION: LOW BATTERY | ATENCIÓN: BATERÍA BAJA | ATTENTION : BATTERIE FAIBLE | HUD, EXT-INV-001 | Carga baja o apagado | Implementado |
+| hud.radar_activated | BATTERY EMPTY: RADAR OFF | BATERÍA AGOTADA: RADAR APAGADO | BATTERIE VIDE : RADAR ARRÊTÉ | HUD, EXT-INV-001 | Carga baja o apagado | Implementado |
+| hud.sensors_activated | BATTERY EMPTY: OPTICS OFF | BATERÍA AGOTADA: ÓPTICA APAGADA | BATTERIE VIDE : OPTIQUE ARRÊTÉE | HUD, EXT-INV-001 | Carga baja o apagado | Implementado |
 | hud.empty_compartment | THIS COMPARTMENT IS EMPTY! | ¡ESTE COMPARTIMENTO ESTÁ VACÍO! | CE COMPARTIMENT EST VIDE ! | C++ panel | Ancho | Traducido; fuente verificada |
 
 ## Etiquetas originales breves verificables
@@ -499,8 +499,8 @@ Fuente exacta: `original_interactions.cpp`, `item_session.cpp`, `item_animation.
 | inventory.no_injector | No injector | Sin inyector | Pas d'injecteur | Inventario |
 | inventory.empty_injector | Empty injector | Inyector vacío | Injecteur vide | Inventario |
 | inventory.no_cards | No cards | Sin tarjetas | Pas de cartes | Inventario |
-| inventory.no_mine | No mine | Sin mina | Pas de mine | Inventario |
-| inventory.mine | Mine | Mina | Mine | Inventario |
+| inventory.no_mine | No bomb | Sin bomba | Pas de bombe | Inventario |
+| inventory.mine | Bomb operational | Bomba operativa | Bombe opérationnelle | Inventario |
 
 ## Estado de integración de interfaz (Fase 2, 2026-11-24)
 
@@ -550,3 +550,33 @@ píxeles del mismo tamaño. Las pruebas cubren las cadenas UTF-8 reales del
 catálogo y la composición con los recursos originales. La inspección visual se
 ha hecho en capturas 320×200 de inventario, suministros y armas en EN/ES/FR;
 queda pendiente confirmar esas mismas pantallas durante una partida interactiva.
+
+## Taquillas y consumibles de EXT-INV-001
+
+Las preguntas de intercambio y depósito sustituyen los antiguos avisos de botella o batería ocupada. Los textos de carga y ranura se componen en el panel existente. Las claves del HUD de batería anteriores conservan sus identificadores históricos. El texto comunica el apagado real. [Pruebas con las tres lenguas](reference/inventory-validation.md).
+
+| ID | EN | ES | FR |
+| --- | --- | --- | --- |
+| locker.empty | Empty locker | Taquilla vacía | Casier vide |
+| locker.keep | Keep card | Conserva para | Garder pour |
+| locker.lift | for lift 2 | ascensor 2 | ascenseur 2 |
+| locker.deposit | Deposit? | ¿Depositar? | Déposer ? |
+| locker.swap | Swap? | ¿Cambiar? | Échanger ? |
+| locker.confirm | Confirm? | ¿Confirmar? | Confirmer ? |
+| locker.take | Take | Tomar | Prendre |
+| locker.give | Leave | Dejar | Laisser |
+| locker.choose_card | Choose a card | Elige tarjeta | Choisir carte |
+| locker.pocket_full | Pocket full | Bolsillo lleno | Poche pleine |
+| locker.have_bomb | Bomb held | Ya hay bomba | Bombe en poche |
+| locker.have_gun | Gun stored | Arma guardada | Arme en réserve |
+| locker.multi | Enable multiple\nweapon slots | Activa varias\nranuras | Activer les\narmes multiples |
+| locker.unavailable | Not available | No disponible | Indisponible |
+| locker.slot | Slot | Ranura | Case |
+| locker.close | Backspace | Retroceso | Retour arrière |
+| inventory.doses | Doses {n} | Dosis {n} | Doses {n} |
+| inventory.injector | Injector | Inyector | Injecteur |
+| inventory.absent | Absent | Ausente | Absent |
+| inventory.empty | Empty | Vacío | Vide |
+| inventory.health_full | Full health | Salud al máximo | Santé au maximum |
+| inventory.active | Active tank {n}% | Depósito activo {n}% | Réservoir actif {n}% |
+| inventory.reserve_low | Need a fuller reserve | Se necesita más reserva | Réserve insuffisante |

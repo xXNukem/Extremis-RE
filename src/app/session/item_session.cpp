@@ -29,6 +29,7 @@ void ItemSession::load(const game_lab::Level& level)
 {
     if (level.zoneIndex>=plans_.size()) throw std::runtime_error("Invalid map zone");
     animation_={}; planClock_={}; resumeAnimation_=false; pendingCard_.reset();
+    sectorCount_ = level.sectors.size();
     zone_=level.zoneIndex; travel_.reset(); bombPlacement_=false;
     world_.emplace(level); accessCode_=level.accessCode;
     codeTargets_=level.codeTargets;
@@ -96,7 +97,8 @@ void ItemSession::open(std::size_t index, SurvivalSession& player, GameAudio& au
         player.postMessage(messages::Id::AlreadyDisabled);
         return;
     }
-    if (panel.storesItems() && panel.contents == 0xffff) {
+    if (panel.storesItems() && panel.contents == player::emptyPanel &&
+        world_->offers(index, player.inventory()).empty()) {
         player.postMessage(messages::Id::EmptyPanel);
         return;
     }
@@ -114,7 +116,7 @@ void ItemSession::open(std::size_t index, SurvivalSession& player, GameAudio& au
     interface_->elevatorZone=zone_;
     interface_->elevatorSector=unsigned(panel.sector);
     auto phase = interaction::Phase::Opening;
-    if (panel.usesCard() || ignoreLockerCodes) {
+    if (panel.usesCard() || (panel.storesItems() && ignoreLockerCodes)) {
         showContents(player);
         if (!panel.usesCard()) phase = interaction::Phase::PanelSlide;
     } else {
@@ -138,12 +140,54 @@ void ItemSession::showContents(const SurvivalSession& player)
         // the reader rejects its family/identifier only when confirmed.
         if (std::none_of(s.cards.begin(),s.cards.end(),[](int c){return c>=0;}))
             s.notice=panel.elevator?"No elevator card":"No security card";
-    } else s.screen=panel.weapon?interaction::Screen::Weapon:interaction::Screen::Supply;
+    } else {
+        s.screen = panel.weapon ? interaction::Screen::Weapon : interaction::Screen::Supply;
+        refreshInventory(player);
+        s.multipleWeapons = player.inventory().multipleWeaponSlots();
+        s.offers = world_->offers(*panel_, player.inventory());
+        s.offerIndex = 0;
+        s.replacing = false;
+        s.selection = panel.contents == player::emptyPanel ? 1 : 0;
+    }
 }
+void ItemSession::scroll(bool previous)
+{
+    using interaction::Screen;
+    auto& s = *interface_;
+    // Traverse the complete keypad or the (deposit, yes/no) pairs with one wheel.
+    const int delta = previous ? -1 : 1;
+    if (s.screen == Screen::Code) {
+        s.selection = unsigned(std::clamp(int(s.selection) + delta, 0, int(interaction::keypadExit)));
+    } else if (s.screen == Screen::Supply || s.screen == Screen::Weapon) {
+        const int count = s.contents == player::emptyPanel ? int(s.offers.size()) : 1;
+        if (!count) return;
+        const int choice = std::clamp(int(2 * s.offerIndex + s.selection) + delta, 0, 2 * count - 1);
+        s.offerIndex = unsigned(choice / 2);
+        s.selection = unsigned(choice % 2);
+    } else {
+        navigate(previous ? Action::Up : Action::Down);
+    }
+    blink_ = 0;
+    s.blinkVisible = true;
+}
+
 void ItemSession::navigate(Action action)
 {
     auto& s=*interface_;
+    if (action == Action::Previous || action == Action::Next) {
+        scroll(action == Action::Previous);
+        return;
+    }
     const bool horizontal=action==Action::Left || action==Action::Right;
+    if ((s.screen == interaction::Screen::Supply || s.screen == interaction::Screen::Weapon) &&
+        s.contents == player::emptyPanel && !horizontal && !s.offers.empty()) {
+        const int delta = action == Action::Up ? -1 : 1;
+        s.offerIndex = unsigned(std::clamp(int(s.offerIndex) + delta, 0, int(s.offers.size()) - 1));
+        s.selection = 1; // Changing the item never carries a previous Yes.
+        blink_ = 0;
+        s.blinkVisible = true;
+        return;
+    }
     if (s.screen==interaction::Screen::Elevator) {
         if (!horizontal) s.selection=unsigned(std::clamp(int(s.selection)+(action==Action::Up?1:-1),0,3));
         s.notice.clear(); return;
@@ -152,7 +196,7 @@ void ItemSession::navigate(Action action)
         if (horizontal) return;
         const int delta=action==Action::Up?-1:1;
         if (s.inventoryUse) {
-            const int last=s.selection==0 || (s.selection==2 && s.injectors[0]>0 && s.injectors[1]>0) ? 2 : 1;
+            const int last = int(s.lastInventoryAction());
             s.useSelection=unsigned(std::clamp(int(s.useSelection)+delta,0,last));
         }
         else s.selection=unsigned(std::clamp(int(s.selection)+delta,0,5));
@@ -212,8 +256,15 @@ void ItemSession::confirmCard(SurvivalSession& player, GameAudio& audio)
     }
     if (!card) { if (s.elevator) audio.interfaceMotor(); interface_.reset(); return; } // Original Exit entry.
     if (s.replacing) {
-        const auto result=world_->replaceCard(*panel_,player.inventory(),s.selection);
-        if (result==player::Transfer::Exchanged) { s.screen=interaction::Screen::Supply; s.contentTaken=true; closePanel(audio); }
+        if (s.selection >= s.offers.size()) return;
+        const auto result = world_->commit(*panel_, player.inventory(), s.offers[s.selection]);
+        if (result == player::Transfer::Exchanged) {
+            s.screen = interaction::Screen::Supply;
+            s.contentTaken = true;
+            closePanel(audio);
+        } else {
+            showContents(player);
+        }
         return;
     }
     if (s.elevator) {
@@ -302,7 +353,7 @@ void ItemSession::confirmElevator(GameAudio& audio)
     clearInput();
 }
 
-void ItemSession::confirm(SurvivalSession& player, GameAudio& audio)
+void ItemSession::confirm(SurvivalSession& player, GameAudio& audio, const Camera& camera)
 {
     using interaction::Screen;
     switch (interface_->screen) {
@@ -311,7 +362,7 @@ void ItemSession::confirm(SurvivalSession& player, GameAudio& audio)
         audio.interfaceKey();
         if (interface_->selection==5 || (interface_->selection==0 && interface_->inventoryUse))
             audio.interfaceMotor();
-        confirmInventory(player); return;
+        confirmInventory(player, camera); return;
     case Screen::Codes:
         audio.interfaceKey();
         if (interface_->selection) { interface_->screen=Screen::Reader; interface_->notice.clear(); startPhase(interaction::Phase::CardWithdraw); }
@@ -334,28 +385,45 @@ void ItemSession::confirm(SurvivalSession& player, GameAudio& audio)
 void ItemSession::confirmContents(SurvivalSession& player, GameAudio& audio)
 {
     using interaction::Screen;
-    audio.confirmItemSelection(); // Original confirmation precedes both Yes and No branches.
-    if (interface_->selection) { closePanel(audio); return; }
-    const auto kind = interface_->contents >> 12;
-    const auto result = world_->take(*panel_, player.inventory(), interface_->replacing);
-    if (result==player::Transfer::Taken || result==player::Transfer::Exchanged) {
-        interface_->contentTaken=true;
+    using player::Transfer;
+    audio.confirmItemSelection();
+    auto& s = *interface_;
+    if (s.selection || s.offerIndex >= s.offers.size()) {
         closePanel(audio);
-    } else if (result==player::Transfer::Empty) {
-        player.postMessage(messages::Id::EmptyPanel); interface_.reset();
-    } else if (kind>=3 && kind<=5) {
-        interface_->screen=Screen::Cards; interface_->cards=player.inventory().cards();
-        interface_->selection=0; interface_->replacing=true;
-    } else if (kind==6) interface_->notice="ALREADY HAVE A MINE";
-    else if (result==player::Transfer::Capacity && interface_->screen==Screen::Supply &&
-             kind==0) {
-        interface_->replacing=true;
-        interface_->batteryCharge=player.inventory().batteryCharge();
-        interface_->selection=0;
-        blink_=0;
-    } else interface_->notice=kind==1?
-        "ALREADY HAVE AN OXYGEN BOTTLE":"ALREADY HAVE TWO INJECTORS";
+        return;
+    }
+    const auto& offer = s.offers[s.offerIndex];
+    if (offer.result == Transfer::LiftCardRequired) return;
+    if (offer.requiresChoice() && !s.replacing) {
+        s.replacing = true;
+        // A smaller or equal bottle requires deliberate selection, including
+        // when both percentages floor to the same value.
+        s.selection = offer.incoming < offer.outgoing ||
+            (offer.incoming == offer.outgoing && offer.incomingRemainder <= offer.outgoingRemainder);
+        s.blinkVisible = true;
+        blink_ = 0;
+        return;
+    }
+    if (offer.result == Transfer::Exchanged && s.offers.size() > 1) {
+        s.screen = Screen::Cards;
+        s.replacing = true;
+        s.blinkVisible = true;
+        blink_ = 0;
+        return;
+    }
+    const auto result = world_->commit(*panel_, player.inventory(), offer);
+    if (result == Transfer::Taken || result == Transfer::Exchanged || result == Transfer::Deposited) {
+        s.contentTaken = result != Transfer::Deposited;
+        closePanel(audio);
+    } else if (result == Transfer::Capacity) {
+        if (s.screen == Screen::Supply)
+            s.notice = (s.contents >> 12) == 6 ? "ALREADY HAVE A MINE" : "ALREADY HAVE TWO INJECTORS";
+    } else {
+        // A pause-menu mode change can invalidate the displayed terms.
+        showContents(player);
+    }
 }
+
 void ItemSession::update(const Camera* camera, bool active, const collision::World& obstacles,
                          SurvivalSession& player, GameAudio& audio, DoorControl* security, double seconds,
                          bool enemyInConnectedSet, bool ignoreLockerCodes)
@@ -375,9 +443,19 @@ void ItemSession::update(const Camera* camera, bool active, const collision::Wor
         if (interface_->pressedKey && ++interface_->fingerPhase>3) {
             interface_->pressedKey.reset(); interface_->fingerPhase=0;
         }
+        if (interface_->screen == interaction::Screen::Weapon &&
+            interface_->multipleWeapons != player.inventory().multipleWeaponSlots() &&
+            interface_->phase != interaction::Phase::Closing && !interaction::isMovie(interface_->phase)) {
+            showContents(player);
+            if (interface_->offers.empty()) {
+                interface_.reset();
+                player.postMessage(messages::Id::EmptyPanel);
+            }
+            return; // A mode change in the pause menu invalidates the previous terms.
+        }
         if (animate(seconds,player,audio,security)) return;
         interface_->blinkVisible=(blink_++%64)<32; // Original selector counter, not a recovered Hz rate.
-        if (action==Action::Confirm) confirm(player, audio);
+        if (action==Action::Confirm) confirm(player, audio, *camera);
         else if (action!=Action::None) {
             const auto before=interface_->selection;
             navigate(action);
@@ -386,7 +464,11 @@ void ItemSession::update(const Camera* camera, bool active, const collision::Wor
         }
         return;
     }
-    if (inventory && available_ && !enemyInConnectedSet) {
+    if (inventory && available_) {
+        if (enemyInConnectedSet) {
+            player.postMessage(messages::Id::MapBlocked);
+            return;
+        }
         player.clearMessages(); // EXE 0x6f17 clears the queue before inventory mode 0.
         panel_.reset(); interface_.emplace(); blink_=0;
         interface_->screen=interaction::Screen::Inventory;
@@ -428,16 +510,20 @@ bool ItemSession::useConsumable(SurvivalSession& player, interaction::Consumable
 void ItemSession::refreshInventory(const SurvivalSession& player)
 {
     auto& s=*interface_;
+    s.fullHealth = player.vitals().health() == player::Vitals::maximumHealth;
+    s.activeOxygen = player.vitals().oxygen();
+    s.oxygenUsable = player.inventory().canUseOxygen(player.vitals());
     s.cards=player.inventory().cards(); s.injectors=player.inventory().injectors();
     s.oxygenReserve=player.inventory().oxygenReserve(); s.mine=player.inventory().mine();
     s.batteryCharge=player.inventory().batteryCharge(); s.batteryMode=player.inventory().batteryMode();
 }
-void ItemSession::confirmInventory(SurvivalSession& player)
+void ItemSession::confirmInventory(SurvivalSession& player, const Camera& camera)
 {
     auto& s=*interface_;
     if (s.selection==5) { interface_.reset(); return; }
     if (s.inventoryUse) {
-        if (s.selection==4 && !s.useSelection && player.inventory().useMine()) {
+        if (s.selection == 4 && !s.useSelection && camera.sector && *camera.sector < sectorCount_ &&
+            player.inventory().useMine()) {
             bombPlacement_=true;
             interface_.reset();
             return;

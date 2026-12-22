@@ -2,6 +2,13 @@
 
 This page is the anti-hype section. Extremis RE is already able to do a lot, but **“loads all thirty levels” isn't the same as “every level has been completed and checked against DOS.”** Here's what we know still needs attention.
 
+## Inventory backlog (2026-12-22)
+
+- [x] **EXT-INV-001.** [Original locker rules](exe/consumables-and-suit.md#locker-transactions), [catalogue](exe/campaign-panels.csv), charged swaps, deposit safeguards, physical injector slots, exact in-session charge and weapon-mode persistence. [Automated evidence](inventory-validation.md) covers 166 locker round trips and scripted CPU/Metal sessions.
+- [ ] **Manual acceptance.** Play from start to finish with normal movement, combat and real input. Check backtracking before one-way doors, card exchanges with a full inventory, the evacuation sequence, radar, optics and the final campaign transitions.
+- [ ] **Original comparison.** Check DOS prompts and movie timing live. Direct deposits, exact sub-unit preservation, fixed injector positions and the B101 voluntary deposit guard are port adaptations.
+- [ ] **Platforms.** Run the new interactions on native Windows. The earlier Windows checks cover previous revisions.
+
 ## Gameplay options
 
 - [x] **Simplified names implemented.** The [campaign mapping](exe/code-terminals.md#nomenclatura-simplificada) covers 30 levels and 28 cards. The default retains DOS identifiers.
@@ -18,8 +25,9 @@ This page is the anti-hype section. Extremis RE is already able to do a lot, but
 - [ ] **Performance follow-up.** Investigate dense first-frame work in level 16 and camera-dependent leaf submissions. Keep full sampling density and compare with cold reconstruction. Check long sessions with accumulated paint and moving actors.
 - [ ] **Backend coverage.** Check fine silhouettes against the current 25-unit spacing. Profile Vulkan memory across repeated scene changes and long sessions. Repeat the Windows checks on other drivers and the current build on Metal.
 
-## HUD backlog (2026-12-21)
+## HUD backlog (2026-12-22)
 
+- [x] **EXT-INV-002.** Restored the [DAM10 equipment icon and inventory confirmation](exe/nests-and-bomb.md#dam10-equipment-indicator). [CPU and Metal checks](inventory-validation.md#ext-inv-002) cover locker returns, travel and continuation. The separate DOS arming animation and live DOS comparison remain open.
 - [x] **Full-screen consumable movies.** Manually accepted by the user.
 - [x] **Oxygen reserve.** The user accepted the [fuller-reserve rule and percentage](exe/consumables-and-suit.md#reserve-regression-results).
 - [ ] **Injector at full health, awaiting manual validation.** After healing on `CARTOON0`, try Z and inventory use. Both should preserve the remaining dose and skip playback until the next hit. See [injector regression results](exe/consumables-and-suit.md#injector-at-full-health).
@@ -75,7 +83,7 @@ The individual sprite, enemy, weapon, map and player collision tests in that run
 | **`ATTENTION: POWER IS SURGING`** | Original global timer, full DAC darkening, text and audio recovered. Port effect integrated with an independent random stream. DOS observation pending. See [evidence](exe/power-surging.md). |
 | **Greyscale modal background** | Check original locker/elevator palette behaviour before adding an effect |
 | **Map and transfer audio** | Confirm sound triggers and reproduce them accurately |
-| **Inventory full** | Complete original replacement/selection behaviour |
+| **Inventory full** | Fixed-slot exchanges implemented. Compare original selector timing and rejection presentation live |
 | **Endgame and MONS9** | Verify final triggers and special reader sequence |
 | **Password continuation** | LOAD GAME uses the [16 preset checkpoints](exe/password-continuation.md) and starts from a pristine world. The menu response uses host time and the arrival notice uses the port overlay. DOS uses VGA retrace timing and palette transitions. |
 | **Campaign playthrough** | Manual verification of all 30 levels and their transitions |

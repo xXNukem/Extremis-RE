@@ -62,6 +62,8 @@ public:
     void setRaycastLevel(const game_lab::Level& level);
     // Borrowed logical image. A draw, canvas replacement or destruction may invalidate its pixels.
     const std::vector<std::uint32_t>& frame() const;
+    // Map a window click through the last presented HUD placement on CPU or GPU.
+    interaction::Point interactionPoint(float windowX, float windowY) const;
     bool hasResidentFrame() const {
         return overlay_.ready() && overlay_.request().key==vortex::OverlayKey::zero;
     }

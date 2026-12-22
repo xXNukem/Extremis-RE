@@ -9,6 +9,8 @@
 #include "extremis/ui/utf8_glyph.h"
 #include "extremis/world/original_travel.h"
 #include "app/session/item_session.h"
+#include "app/session/shuttle_session.h"
+#include "extremis/cinematics/playback_result.h"
 #include "app/startup/port_menu.h"
 #include "extremis/gameplay/player/continuation.h"
 #include "extremis/gameplay/player/survival_session.h"
@@ -16,6 +18,7 @@
 #include "extremis/world/door_control.h"
 
 #include <SDL3/SDL.h>
+#include <vortex/core/graphics/indexed_palette.h>
 #include <vortex/platform/sdl_presentation.h>
 
 #include <algorithm>
@@ -77,6 +80,15 @@ interaction::Resources fixture()
 std::uint32_t color(unsigned i) {return (i<<24)|255;}
 void graphics()
 {
+    interaction::State panel;
+    panel.screen = interaction::Screen::Inventory;
+    check(interaction::hitTest(panel, {151, 100}) == 3 && interaction::hitTest(panel, {151, 124}) == 4,
+          "Second inventory label lines did not select cards or bomb");
+    panel.screen = interaction::Screen::Supply;
+    check(interaction::hitTest(panel, {92, 102}) == 0 && interaction::hitTest(panel, {122, 102}) == 1 &&
+          !interaction::hitTest(panel, {107, 102}), "Locker choices have ambiguous click targets");
+    panel.offers = {{0x2064, player::emptyPanel, 0, 0, 0, player::Transfer::Capacity}};
+    check(interaction::hitTest(panel, {92, 102}) != 0, "Hidden Yes button accepted a click");
     const auto resources=fixture(); const interaction::Renderer renderer(resources);
     // A public state can outlive a transition. A fully clipped sprite must
     // stay offscreen when a stale frame would overflow a signed displacement.
@@ -168,6 +180,15 @@ struct Session {
             level.sectors[source->sector]=sector;camera.sector=source->sector;
         }
         level.accessCode=90; level.codeTargets={0,1}; items.load(level);
+    }
+    auto carried() const
+    {
+        const auto& i = player.inventory();
+        std::array<int, 6> ammo{};
+        for (unsigned slot = 0; slot < ammo.size(); ++slot) ammo[slot] = i.weaponSlotAmmunition(slot);
+        return std::make_tuple(player.vitals().health(), player.vitals().oxygen(), i.cards(), i.injectors(),
+                               i.oxygenReserve(), i.weapon(), i.ammunition(), ammo, i.batteryCharge(),
+                               i.batteryMode(), i.mine());
     }
     void tick(bool active=true) {
         items.update(&camera,active,obstacles,player,audio,&control,1.0/70.0,false,settings.ignoreLockerCodes);
@@ -299,7 +320,7 @@ void lockerCodePreference()
         s.press(SDL_SCANCODE_E);
         check(s.items.modal() && s.items.interfaceState()->screen==screen,"Toggle revoked an earned authorization");
     }
-    for (const auto& [type,screen] : {std::pair{0x3606,Screen::Plan},std::pair{0x3508,Screen::Cards},
+    for (const auto& [type,screen] : {std::pair{0x3606,Screen::Code},std::pair{0x3508,Screen::Cards},
             std::pair{0x3308,Screen::Cards},std::pair{0x3422,Screen::Cards},std::pair{0x3002,Screen::Cards}}) {
         Session s(type,type==0x3308?0x0107:1); // Reader targets the fixture's locked door 7.
         s.settings.ignoreLockerCodes=true;
@@ -447,8 +468,10 @@ void flows()
     check(!s.items.modal() && s.player.inventory().injectors()[0]==100,"Yes did not transfer once");
     check(s.player.vitals().health()==750,"Storing injector healed automatically");
     s.press(SDL_SCANCODE_E);
-    check(!s.items.modal() && s.player.hudState().messages[0]=="THIS COMPARTMENT IS EMPTY!",
-          "Empty compartment reopened or failed to announce English message");
+    check(s.items.modal() && s.items.interfaceState()->contents == player::emptyPanel &&
+          s.items.interfaceState()->selection == 1, "Empty supply locker did not offer safe deposit");
+    s.press(SDL_SCANCODE_E);
+    check(!s.items.modal() && s.player.inventory().injectors()[0] == 100, "Default action deposited injector");
     s.player.vitals().applyDamage(500); s.press(SDL_SCANCODE_Z);
     check(s.player.vitals().health()==1000 && s.player.inventory().injectors()[0]==0,
           "Modal injector pickup disconnected real Vitals recovery");
@@ -580,6 +603,7 @@ void batteryCabinet()
 void bombInventory()
 {
     Session s;
+    s.camera.sector = 0;
     SDL_Event key{};
     key.type=SDL_EVENT_KEY_DOWN; key.key.windowID=17; key.key.scancode=SDL_SCANCODE_I;
     s.items.handleEvent(key,17);
@@ -683,17 +707,12 @@ void originalTravel()
         std::uint16_t supply=0x2064;s.player.inventory().takeSupply(supply);
         supply=0x1064;s.player.inventory().takeSupply(supply);
         std::uint16_t card=0x3009; s.player.inventory().takeSupply(card);
-        const auto state=[&]() {
-            const auto& i=s.player.inventory();
-            return std::make_tuple(s.player.vitals().health(),s.player.vitals().oxygen(),i.cards(),
-                i.injectors(),i.oxygenReserve(),i.weapon(),i.ammunition(),i.batteryCharge(),i.mine());
-        };
-        const auto before=state();const auto beforeCamera=s.camera;
+        const auto before=s.carried();const auto beforeCamera=s.camera;
         s.press(SDL_SCANCODE_E); s.press(SDL_SCANCODE_SPACE);
         for(unsigned i=0;i<row;++i) s.press(SDL_SCANCODE_UP);
         s.press(SDL_SCANCODE_SPACE);
         const auto travel=s.items.takeTravel();
-        check(state()==before && s.camera.x==beforeCamera.x && s.camera.y==beforeCamera.y &&
+        check(s.carried()==before && s.camera.x==beforeCamera.x && s.camera.y==beforeCamera.y &&
               s.camera.sector==beforeCamera.sector,"Request mutated state before presentation/commit");
         if(r.zone==s.level.zoneIndex && r.sector==s.camera.sector) {
             check(!travel && !s.items.modal(),"Current destination must dismiss without transfer");
@@ -712,7 +731,7 @@ void originalTravel()
               travel->arrival.angle==lifts[index].angle,"Table route not reachable from interface");
         auto destination=s.level;destination.zoneIndex=travel->zone;destination.playerStart=travel->arrival;
         s.items.load(destination);
-        check(state()==before,"Destination item load reset vitals or inventory");
+        check(s.carried()==before,"Destination item load reset vitals or inventory");
     }
     interaction::Renderer renderer(fixture());
     interaction::State menu; menu.screen=interaction::Screen::Elevator;
@@ -749,6 +768,15 @@ void missingVariants()
     visual.screen=interaction::Screen::Inventory; visual.selection=4; visual.mine=100;
     renderer.draw(pixels,visual);
     check(pixels[60*320+198]==color(23),"Owned mine absent from inventory");
+    visual.inventoryUse = true;
+    renderer.draw(pixels, visual);
+    check(pixels[60*320+198] == color(23), "DAM10 graphic disappeared in the use prompt");
+    check(!interaction::hitTest(visual, {160, 149}) && interaction::hitTest(visual, {160, 162}) == 0 &&
+          interaction::hitTest(visual, {160, 173}) == 1, "Bomb choices and their hit boxes disagree");
+    visual.inventoryUse = false;
+    visual.mine = -1;
+    renderer.draw(pixels, visual);
+    check(pixels[60*320+198] == color(16), "Absent bomb silhouette missing");
     Session mine(0x3205,0x6064);
     mine.press(SDL_SCANCODE_E); mine.code();
     check(mine.items.modal() && mine.items.interfaceState()->screen==interaction::Screen::Supply,
@@ -756,7 +784,9 @@ void missingVariants()
     mine.press(SDL_SCANCODE_E);
     check(mine.player.inventory().mine()==100,"Mine was not transferred into original fixed slot");
     mine.press(SDL_SCANCODE_E);
-    check(!mine.items.modal(),"Empty mine cabinet reopened");
+    check(mine.items.modal() && mine.items.interfaceState()->contents == player::emptyPanel,
+          "Mine regenerated in empty cabinet");
+    mine.press(SDL_SCANCODE_BACKSPACE);
     mine.items.load(mine.level); mine.press(SDL_SCANCODE_E);
     check(mine.items.interfaceState()->screen==interaction::Screen::Supply,
           "Reloaded cabinet requested the zone code again");
@@ -854,9 +884,176 @@ void destructionReaders()
     check(!s.items.securitiesComplete() && !s.items.selfDestruction().expired() &&
           s.items.selfDestruction().remaining()==48000,"New game failed to reset event");
 }
+// One party, starting with the new-game loadout. Move to each panel's test
+// pose, but acquire all cards and request all destinations through the UI.
+void campaignCards(const char* path)
+{
+    Session s;
+    std::map<unsigned, game_lab::Level> visited;
+    const auto enter = [&](unsigned level) {
+        const auto snapshot = s.carried();
+        auto found = visited.find(level);
+        s.level = found == visited.end() ? game_lab::loadLevel(path, level - 1).level : found->second;
+        s.items.load(s.level);
+        s.obstacles = collision::staticWorld(s.level);
+        s.doors = doors::closedDoors(s.level);
+        s.control.resetLevel();
+        check(s.carried() == snapshot, "Travel changed a carried item");
+    };
+    const auto store = [&] {
+        s.items.storePanelContents(s.level);
+        visited.insert_or_assign(s.level.zoneIndex + 1, s.level);
+    };
+    const auto open = [&](const items::Panel& panel) {
+        const double dx = panel.face.b.x - panel.face.a.x, dy = panel.face.b.y - panel.face.a.y;
+        const double length = std::hypot(dx, dy);
+        s.camera = {(panel.face.a.x + panel.face.b.x) / 2 + 50 * dy / length,
+                    (panel.face.a.y + panel.face.b.y) / 2 - 50 * dx / length, std::atan2(dx, -dy)};
+        s.camera.sector = panel.sector;
+        s.press(SDL_SCANCODE_E);
+        check(s.items.modal(), "Campaign panel did not open");
+        if (s.items.interfaceState()->screen == interaction::Screen::Code)
+            s.code(interaction::original::codes[s.level.zoneIndex].letters);
+    };
+    const auto select = [&](unsigned slot) {
+        for (unsigned i = 0; i < slot; ++i) s.press(SDL_SCANCODE_DOWN);
+        s.press(SDL_SCANCODE_E);
+    };
+    unsigned acquired = 0, doorsOpened = 0, journeys = 0, queries = 0;
+    const auto take = [&](int card, unsigned slot) {
+        const items::World world(s.level);
+        const auto& panels = world.panels();
+        const auto found = std::find_if(panels.begin(), panels.end(), [&](const auto& p) {
+            return p.storesItems() && !p.weapon && p.contents == card + 0x3000;
+        });
+        check(found != panels.end(), "Missing stock campaign card");
+        auto expected = s.player.inventory().cards();
+        const int old = expected[slot];
+        expected[slot] = card;
+        open(*found);
+        s.press(SDL_SCANCODE_E);
+        if (old >= 0) select(slot);
+        check(!s.items.modal() && s.player.inventory().cards() == expected, "Wrong campaign card");
+        s.items.storePanelContents(s.level);
+        const auto word = s.level.sectors[found->sector].walls[found->wall].extra;
+        check(word == (old < 0 ? player::emptyPanel : 0x3000 + old), "Wrong card returned");
+        ++acquired;
+    };
+    const auto unlock = [&] {
+        const items::World world(s.level);
+        for (const auto& panel : world.panels()) {
+            if (!panel.cardReader && !panel.securityPanel) continue;
+            if (panel.cardReader &&
+                s.control.useCardReader(panel.contents, {}) == DoorControl::CardResult::AlreadyDisabled) continue;
+            const auto& cards = s.player.inventory().cards();
+            const auto needed = (panel.securityPanel ? 0x2000 : 0x1000) + (panel.contents >> 8);
+            const auto it = std::find(cards.begin(), cards.end(), needed);
+            if (it == cards.end()) continue;
+            const auto before = s.carried();
+            open(panel);
+            select(unsigned(it - cards.begin()));
+            // Door messages remain in CardResult for their display interval.
+            for (int i = 0; i < 250 && s.items.modal(); ++i) s.tick();
+            check(!s.items.modal() && s.carried() == before, "Reader rejected or consumed a campaign card");
+            if (panel.cardReader) {
+                check(s.control.useCardReader(panel.contents, {}) == DoorControl::CardResult::AlreadyDisabled,
+                      "Door still locked after correct card");
+                ++doorsOpened;
+            }
+        }
+    };
+    const auto query = [&] {
+        const items::World world(s.level);
+        for (const auto& panel : world.panels()) {
+            if (!panel.codeReader) continue;
+            const auto& cards = s.player.inventory().cards();
+            const auto it = std::find(cards.begin(), cards.end(), 0x1000 + (panel.contents & 255));
+            check(it != cards.end(), "Missing C card for a campaign terminal");
+            const auto before = s.carried();
+            open(panel);
+            select(unsigned(it - cards.begin()));
+            for (const auto target : s.level.codeTargets) {
+                check(s.items.modal() && s.items.interfaceState()->screen == interaction::Screen::Codes &&
+                      s.items.interfaceState()->codeZone == target, "Wrong page in a campaign enquiry");
+                s.press(SDL_SCANCODE_E);
+            }
+            select(1);
+            check(!s.items.modal() && s.carried() == before, "Code enquiry consumed a campaign card");
+            ++queries;
+        }
+    };
+    const auto go = [&](unsigned destination) {
+        if (!visited.count(s.level.zoneIndex + 1) && s.level.zoneIndex != 20) query();
+        using namespace interaction::original;
+        const items::World world(s.level);
+        for (const auto& panel : world.panels()) {
+            if (!panel.elevator) continue;
+            for (unsigned row = 0; row < 4; ++row) {
+                const auto* stop = route(panel.contents, row);
+                if (!stop || !stop->exists || unsigned(stop->zone) + 1 != destination) continue;
+                const auto before = s.carried();
+                open(panel);
+                select(0); // Keep the lift card in the first physical slot.
+                for (unsigned i = 0; i < row; ++i) s.press(SDL_SCANCODE_UP);
+                s.press(SDL_SCANCODE_E);
+                const auto request = s.items.takeTravel();
+                check(request && request->zone + 1 == destination && request->arrival.sector == stop->sector &&
+                      s.carried() == before, "Lift rejected the acquired E card or changed inventory");
+                store();
+                enter(destination);
+                ++journeys;
+                return;
+            }
+        }
+        check(false, "Campaign route has no matching lift");
+    };
+
+    enter(1);
+    take(1, 0); take(0x1001, 1); unlock();
+    go(2); take(0x1002, 2); unlock();
+    go(3); go(4); take(2, 0);
+    go(5); take(3, 0); take(0x1003, 1); unlock();
+    go(6); go(7); go(6); go(8); take(4, 0);
+    go(9); go(10); go(11); take(5, 0);
+    go(12); go(13); take(0x1004, 2); unlock(); take(6, 0);
+    go(14); go(15); take(0x1005, 1);
+    go(16); unlock(); take(7, 0);
+    go(17); take(0x1006, 2);
+    go(18); take(8, 0); go(19); unlock();
+    go(20); go(21);
+    query(); // Read the level 21 terminal before returning C006.
+    take(0x1007, 1); take(0x1008, 2); unlock();
+    go(22);
+    // Present each door card once, then keep N005 and C011 for the shuttle and arrival.
+    take(0x1009, 1); take(0x100a, 2); unlock();
+    take(0x100b, 2); unlock();
+    take(0x2005, 0);
+    for (int id = 1; id <= 4; ++id) {
+        take(0x2000 + id, 1);
+        unlock();
+        check(s.items.completedSecurities() == unsigned(4 * id), "Security lost after returning an N card");
+    }
+    shuttle::Session flight;
+    flight.answer(true, s.player.inventory(), s.items);
+    flight.answer(true, s.player.inventory(), s.items);
+    const auto travel = flight.complete(StartupCreditsResult::Continue, s.items);
+    check(travel && travel->zone == 22, "Acquired N005 and 16 flags failed to board");
+    store();
+    enter(travel->zone + 1);
+    take(9, 0);
+    go(24); take(0x100c, 1);
+    go(25); unlock(); take(0x100d, 2);
+    go(23); unlock();
+    go(26); go(27); take(0x100e, 1);
+    go(28); unlock(); go(29); go(30);
+    store();
+    check(visited.size() == 30 && journeys == 30 && acquired == 28 && doorsOpened == 14 && queries == 26,
+          "Incomplete campaign inventory route");
+}
+
 void allPanelsLab(const char* path)
 {
-    unsigned count=0, empty=0, disabled=0, cards=0;
+    unsigned count=0, empty=0, disabled=0, cards=0, roundTrips=0;
     std::map<unsigned,unsigned> types, supplies;
     for(unsigned zone=0;zone<30;++zone) {
         const auto level=game_lab::loadLevel(path,zone).level;
@@ -868,7 +1065,7 @@ void allPanelsLab(const char* path)
         for(std::size_t index=0;index<world.panels().size();++index) {
             const auto& panel=world.panels()[index];
             ++types[level.sectors[panel.sector].walls[panel.wall].type];
-            if(panel.elevator) continue; // Travel implementation is outside this audit.
+            if(panel.elevator) continue; // Routes are covered by originalTravelLab.
             Session s; s.level=level; s.items.load(level);
             s.obstacles=collision::staticWorld(level); s.doors=doors::closedDoors(level);
             const double dx=panel.face.b.x-panel.face.a.x, dy=panel.face.b.y-panel.face.a.y;
@@ -887,7 +1084,7 @@ void allPanelsLab(const char* path)
             check(world.target(away,s.obstacles)!=index,"Original panel accepted its unmarked reverse face");
             for(const auto& wall:s.obstacles)
                 check(!collision::overlaps(wall,{s.camera.x,s.camera.y},30),"Panel test pose inside collision");
-            const auto before=s.player.inventory().cards();
+            const auto before=s.carried();
             s.press(SDL_SCANCODE_E); ++tested; ++count;
             if(panel.contents==0xffff && !panel.cardReader && !panel.codeReader && !panel.codePanel && !panel.securityPanel) {
                 check(!s.items.modal(),"Empty cabinet opened"); ++empty; continue;
@@ -898,7 +1095,7 @@ void allPanelsLab(const char* path)
             check(s.items.modal(),"E did not start original panel interaction");
             check(s.items.interfaceState()->zoneName==interaction::original::codes[zone].zone,
                   "Panel displays another zone's code name");
-            check(s.player.inventory().cards()==before,"Opening invented a card");
+            check(s.carried()==before,"Opening changed carried items");
             if(panel.cardReader || panel.codeReader || panel.securityPanel) {
                 check(s.items.interfaceState()->screen==interaction::Screen::Cards,"Reader skipped selection");
                 s.press(SDL_SCANCODE_ESCAPE);
@@ -939,9 +1136,34 @@ void allPanelsLab(const char* path)
                 check(s.player.inventory().cards()[0]==int(panel.contents)-0x3000,"Original card was changed or lost");
                 ++cards;
             }
+            const auto after = s.carried();
+            const auto reopen = [&] {
+                s.items.storePanelContents(s.level);
+                s.items.load(s.level);
+                s.press(SDL_SCANCODE_E);
+                check(s.items.modal() && s.items.interfaceState()->phase == interaction::Phase::Ready,
+                      "Locker did not reopen after storing the level");
+                return s.items.interfaceState()->contents;
+            };
+            const auto returned = panel.weapon ? 500 : player::emptyPanel;
+            check(reopen() == returned, "Locker regenerated its original contents");
+            if (!panel.weapon) {
+                check(s.items.interfaceState()->selection == 1, "Deposit defaulted to yes");
+                s.press(SDL_SCANCODE_LEFT);
+            }
+            s.press(SDL_SCANCODE_BACKSPACE);
+            check(reopen() == returned && s.carried() == after, "Cancel changed the locker or inventory");
+            if (!panel.weapon) s.press(SDL_SCANCODE_LEFT);
+            s.press(SDL_SCANCODE_E);
+            check(reopen() == panel.contents && s.carried() == before, "Original item changed when returned");
+            s.press(SDL_SCANCODE_E);
+            check(!s.items.modal() && reopen() == returned && s.carried() == after,
+                  "Second pickup lost or duplicated the item");
+            ++roundTrips;
         }
         std::cout<<"Zone "<<zone+1<<": "<<tested<<" non-elevator panels verified.\n";
     }
+    check(roundTrips == 166 && cards == 28 && count == 251, "Incomplete campaign sweep");
     check(supplies[0]==12,"Campaign battery cabinet count differs");
     for(const auto& [type,n]:types) std::cout<<"Type "<<std::hex<<type<<std::dec<<": "<<n<<"\n";
     for(const auto& [kind,n]:supplies) std::cout<<"Supply class "<<kind<<": "<<n<<"\n";
@@ -1240,6 +1462,163 @@ void localizedInventory(const interaction::Renderer& renderer)
     }
 }
 
+void localizedInjectors(const interaction::Renderer& renderer)
+{
+    using localization::Language;
+    for (auto language : {Language::English, Language::Spanish, Language::French}) {
+        const localization::ScopedLanguage languageScope(language);
+        interaction::State state;
+        state.screen = interaction::Screen::Inventory;
+        state.selection = 2;
+        const auto draw = [&](int first, int second) {
+            std::vector<std::uint32_t> pixels(320 * 200);
+            state.injectors = {first, second};
+            check(renderer.draw(pixels, state), "Injector inventory draw failed");
+            return pixels;
+        };
+        std::vector<std::vector<std::uint32_t>> pages;
+        for (int first : {-1, 0, 100}) {
+            for (int second : {-1, 0, 100}) {
+                auto page = draw(first, second);
+                check(std::find(pages.begin(), pages.end(), page) == pages.end(),
+                      "Different injector slots rendered as the same inventory");
+                pages.push_back(std::move(page));
+            }
+        }
+        state.inventoryUse = true;
+        check(draw(100, 0) != draw(0, 100), "Confirmation hid the remaining injector's slot");
+        for (bool visible : {true, false}) {
+            state.blinkVisible = visible;
+            state.useSelection = 0;
+            const auto first = draw(100, 100);
+            state.useSelection = 1;
+            check(first != draw(100, 100), "Active injector selection is invisible");
+        }
+    }
+}
+
+void localizedOffers(const interaction::Renderer& renderer)
+{
+    using localization::Language;
+    for (auto language : {Language::English, Language::Spanish, Language::French}) {
+        const localization::ScopedLanguage languageScope(language);
+        interaction::State state;
+        const auto draw = [&] {
+            std::vector<std::uint32_t> pixels(320 * 200);
+            check(renderer.draw(pixels, state), "Locker offer draw failed");
+            for (int y = 0; y < 200; ++y) {
+                for (int x = 0; x < 320; ++x) {
+                    if (y < 25 || y >= 125 || x < 62 || x >= 258)
+                        check(!pixels[y * 320 + x], "Locker offer escaped the original panel");
+                }
+            }
+            return pixels;
+        };
+        state.screen = interaction::Screen::Supply;
+        state.replacing = true;
+        state.contents = 0x1708;
+        state.offers = {{0x1708, 0x11c2, 0, 0, 0, player::Transfer::Exchanged}};
+        const auto quarter = draw();
+        state.offers.front().outgoing = 0x1384;
+        check(draw() != quarter, "Oxygen exchange hid the previous bottle's charge");
+        state.offers.front().outgoing = 0x1000;
+        const auto empty = draw();
+        state.offers.front().outgoingRemainder = 1;
+        check(draw() != empty, "One remaining tick looked like an empty bottle");
+        for (std::uint16_t amount : {0x11c2, 0x01c2}) {
+            state.contents = amount;
+            auto& offer = state.offers.front();
+            offer = {amount, amount, 0, 0, 0, player::Transfer::Exchanged};
+            const auto equal = draw();
+            offer.incomingRemainder = 1;
+            const auto gain = draw();
+            offer.incomingRemainder = 0;
+            offer.outgoingRemainder = 1;
+            const auto loss = draw();
+            check(gain != equal && loss != equal && gain != loss,
+                  "Matching percentages hid a gain or loss of one tick");
+        }
+        state.replacing = false;
+        state.contents = player::emptyPanel;
+        state.offers = {{player::emptyPanel, 0x2000, 0, 0, 0, player::Transfer::Deposited},
+                        {player::emptyPanel, 0x2064, 0, 0, 1, player::Transfer::Deposited}};
+        const auto first = draw();
+        state.offerIndex = 1;
+        check(draw() != first, "Deposit did not show the selected injector");
+        for (bool visible : {true, false}) {
+            state.blinkVisible = visible;
+            state.selection = 0;
+            const auto yes = draw();
+            state.selection = 1;
+            check(draw() != yes, "Deposit choice was invisible");
+        }
+        state.screen = interaction::Screen::Weapon;
+        state.offerIndex = 0;
+        state.contents = 0x1000;
+        state.offers = {{0x1000, 0x3001, 0, 0, 3, player::Transfer::Exchanged, true}};
+        const auto armed = draw();
+        state.offers.front().outgoing = 0x3000;
+        check(draw() != armed, "Weapon exchange hid the rounds being returned");
+    }
+}
+
+void replacementCardTitles(const interaction::Resources& resources)
+{
+    bool simplified = false;
+    interaction::Renderer renderer(resources);
+    renderer.setSimplifiedNamesPreference(&simplified);
+    interaction::State state;
+    state.screen = interaction::Screen::Cards;
+    state.cards = {1, 0x1002, 0x2003};
+    state.replacing = true;
+    const auto title = [&](bool enabled) {
+        simplified = enabled;
+        std::vector<std::uint32_t> pixels(320 * 200);
+        check(renderer.draw(pixels, state), "Card replacement draw failed");
+        return std::vector<std::uint32_t>(pixels.begin() + 11 * 320, pixels.begin() + 35 * 320);
+    };
+    using localization::Language;
+    for (auto language : {Language::English, Language::Spanish, Language::French}) {
+        const localization::ScopedLanguage languageScope(language);
+        for (std::uint16_t base : {0x3000, 0x4000, 0x5000}) {
+            const int count = base == 0x3000 ? 9 : base == 0x4000 ? 14 : 5;
+            for (int id = 1; id <= count; ++id) {
+                state.contents = std::uint16_t(base + id);
+                check(title(false) != title(true), "Incoming card ignored simplified names during replacement");
+            }
+        }
+    }
+}
+
+void bombGraphics(const interaction::Resources& resources, const interaction::Renderer& renderer)
+{
+    using localization::Language;
+    const auto palette = vortex::palette::pack(resources.palette);
+    interaction::State state;
+    state.screen = interaction::Screen::Inventory;
+    state.selection = 4;
+    std::vector<std::uint32_t> pixels(320 * 200);
+    for (auto language : {Language::English, Language::Spanish, Language::French}) {
+        const localization::ScopedLanguage languageScope(language);
+        for (int mine : {-1, 100}) {
+            state.mine = mine;
+            const auto& sprite = resources.inventory[mine < 0 ? 15 : 22];
+            check(sprite.width == 34 && sprite.height == 60 && !sprite.anchorX && !sprite.anchorY,
+                  "Unexpected DAM10 inventory sprite");
+            for (int choice : {-1, 0, 1}) {
+                if (mine < 0 && choice >= 0) continue;
+                state.inventoryUse = choice >= 0;
+                state.useSelection = choice < 0 ? 0 : unsigned(choice);
+                check(renderer.draw(pixels, state), "Cannot draw the DAM10 page");
+                for (int y = 0; y < 60; ++y)
+                    for (int x = 0; x < 34; ++x)
+                        check(pixels[(60 + y) * 320 + 198 + x] == palette[sprite.indices[y * 34 + x]],
+                              "DAM10 page or prompt differs from INVENT_A");
+            }
+        }
+    }
+}
+
 void originals(const std::filesystem::path& directory)
 {
     const auto resources=interaction::load(directory);
@@ -1256,6 +1635,10 @@ void originals(const std::filesystem::path& directory)
     }
     const interaction::Renderer renderer(resources);
     localizedInventory(renderer);
+    localizedOffers(renderer);
+    localizedInjectors(renderer);
+    bombGraphics(resources, renderer);
+    replacementCardTitles(resources);
     std::filesystem::create_directories("build/panel-debug");
     const auto savePixels = [](std::vector<std::uint32_t>& pixels, const std::string& name) {
         const auto path = "build/panel-debug/" + name + ".bmp";
@@ -1403,6 +1786,7 @@ int main(int argc,char* argv[])
         if (argc == 3 && std::string_view(argv[1]) == "--lab") {
             originalTravelLab(argv[2]);
             allPanelsLab(argv[2]);
+            campaignCards(argv[2]);
         }
         std::cout<<"Original interaction coordinates, bounds, resources and code format passed.\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

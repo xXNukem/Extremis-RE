@@ -96,6 +96,7 @@ hud::State SurvivalSession::hudState() const
     result.weapon = inventory_.weapon();
     result.ammunition = inventory_.ammunition();
     result.oxygenBottle = inventory_.oxygenReserve() >= 0;
+    result.hasBomb = inventory_.mine() >= 0;
     const auto occupied = [](const auto& slots) {
         return unsigned(std::count_if(slots.begin(), slots.end(), [](int slot) { return slot >= 0; }));
     };
@@ -105,6 +106,7 @@ hud::State SurvivalSession::hudState() const
 }
 
 player::Vitals& SurvivalSession::vitals() { return vitals_; }
+const player::Vitals& SurvivalSession::vitals() const { return vitals_; }
 player::Inventory& SurvivalSession::inventory() { return inventory_; }
 const player::Inventory& SurvivalSession::inventory() const { return inventory_; }
 void SurvivalSession::postMessage(messages::Id id) { messages_.post(id); }

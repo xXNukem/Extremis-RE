@@ -286,10 +286,10 @@ void multipleWeaponSlots()
           inventory.weapon()==3 && inventory.ammunition()==0,
           "Classic exchange no longer replaces the equipped weapon");
     inventory.setMultipleWeaponSlots(true);
-    check(!inventory.selectWeapon(0) && !inventory.selectWeapon(1) && !inventory.selectWeapon(2) &&
-          inventory.weaponSlotAmmunition(0)==-1 && inventory.weaponSlotAmmunition(3)==0 &&
-          !inventory.consumeShot(),
-          "Classic exchange resurrected previously discarded weapons or fired an empty gun");
+    check(!inventory.consumeShot() && inventory.weaponSlotAmmunition(3) == 0 &&
+          !inventory.selectWeapon(2) && inventory.selectWeapon(0) && inventory.ammunition() == 499 &&
+          inventory.selectWeapon(1) && inventory.ammunition() == 200,
+          "Classic exchange lost dormant weapons, duplicated the returned gun or fired an empty gun");
     std::uint16_t invalid=0x7001;
     check(inventory.exchangeWeapon(invalid)==Transfer::Unsupported && invalid==0x7001,
           "Multi-slot inventory accepted an unsupported weapon");

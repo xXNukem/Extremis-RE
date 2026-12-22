@@ -9,6 +9,7 @@
 
 #include <vortex/core/graphics/indexed_palette.h>
 #include <vortex/core/graphics/indexed_overlay.h>
+#include <vortex/core/graphics/indexed_text.h>
 #include <vortex/core/graphics/frame_tween.h>
 
 #include <algorithm>
@@ -94,6 +95,15 @@ auto inventoryRun(const std::vector<spr_format::Image>& alphabet,std::string_vie
                 {4,4},{5,4},{4,5},{5,5}};
             return vortex::BitmapGlyph{{7,g.bytes}, {}, {}, {percent, std::size(percent), 0, 1}};
         }
+        if (g.base == '<') {
+            static constexpr vortex::GlyphPoint less[]{{3,0},{2,1},{1,2},{0,3},{1,4},{2,5},{3,6}};
+            return vortex::BitmapGlyph{{5,g.bytes}, {}, {}, {less, std::size(less), 0, 0}};
+        }
+        if (g.base == '+') {
+            static constexpr vortex::GlyphPoint plus[]{
+                {2,1},{2,2},{0,3},{1,3},{2,3},{3,3},{4,3},{2,4},{2,5}};
+            return vortex::BitmapGlyph{{6,g.bytes}, {}, {}, {plus, std::size(plus), 0, 0}};
+        }
         const int id = localization::basicGlyph(g.base);
         if (id < 0) return vortex::BitmapGlyph{{4,g.bytes}};
         const auto& s = alphabet[std::size_t(id)];
@@ -175,8 +185,43 @@ void localizedInventory(std::vector<spr_format::Image>& bank,
     }
 }
 
+constexpr std::array inventoryRows{14, 41, 60, 86, 110, 134}; // EXE file 0x1aafa.
+constexpr std::array inventoryHeights{18, 9, 18, 18, 18, 9};
+constexpr std::array yesNoCenters{92, 122};
+constexpr int choiceHalfWidth = 12;
+constexpr int choiceTop = 98;
+constexpr int firstActionY = 157; // Status at 146 followed by 11-pixel rows.
+constexpr int choiceHeight = 11;
+
 // Inventory stores nominal PIT units, the supply panel stores whole seconds.
 constexpr int batteryTicksPerPercent = 1440;
+constexpr int oxygenTicksPerPercent = player::Vitals::maximumOxygen / 100;
+
+std::string percentage(int ticks, int ticksPerPercent)
+{
+    if (ticks > 0 && ticks < ticksPerPercent) return "<1%";
+    return std::to_string(ticks / ticksPerPercent) + "%";
+}
+
+// Show the direction and exact magnitude when the two truncated gauges tie.
+std::string chargeDifference(int received, int returned, int ticksPerPercent)
+{
+    if (received == returned || received <= 0 || returned <= 0 ||
+        received / ticksPerPercent != returned / ticksPerPercent) return {};
+    const int delta = received - returned;
+    return (delta > 0 ? "+" : "") + std::to_string(delta) + (delta == 1 || delta == -1 ? " tick" : " ticks");
+}
+
+int lockerTicks(std::uint16_t word, unsigned remainder)
+{
+    const int wholeTicks = (word & 0xfff) * player::Vitals::ticksPerSecond;
+    return wholeTicks + int(remainder % player::Vitals::ticksPerSecond);
+}
+
+std::string label(std::string_view id)
+{
+    return std::string(localization::byId(id, localization::current()));
+}
 
 char cardPrefix(unsigned family)
 {
@@ -185,14 +230,14 @@ char cardPrefix(unsigned family)
 
 std::string batteryLevel(int charge)
 {
-    return "Battery level " + std::to_string(charge / batteryTicksPerPercent);
+    return "Battery level " + percentage(charge, batteryTicksPerPercent);
 }
 
 std::string oxygenLevel(int reserve)
 {
     // EXE 0x1c4c4..0x1c4d7 truncates to a whole percentage.
     const int ticks = std::clamp(reserve, 0, player::Vitals::maximumOxygen);
-    return "Reserve " + std::to_string(ticks * 100 / player::Vitals::maximumOxygen) + "%";
+    return "Reserve " + percentage(ticks, oxygenTicksPerPercent);
 }
 
 std::string_view batteryStatus(const State& state)
@@ -204,6 +249,61 @@ std::string_view batteryStatus(const State& state)
     return "Battery available";
 }
 } // namespace
+
+std::optional<unsigned> hitTest(const State& s, Point point)
+{
+    if (s.phase != Phase::Ready) return {};
+    const auto [x, y] = point;
+    switch (s.screen) {
+    case Screen::Supply: case Screen::Weapon: {
+        const auto result = s.offerIndex < s.offers.size() ? s.offers[s.offerIndex].result :
+                            player::Transfer::Taken;
+        if (result == player::Transfer::Capacity || result == player::Transfer::Unsupported ||
+            result == player::Transfer::Empty || result == player::Transfer::LiftCardRequired) return {};
+        // The English pickup uses the original option masks, two rows higher.
+        const int top = result == player::Transfer::Taken && localization::current() ==
+                        localization::Language::English ? choiceTop - 2 : choiceTop;
+        if (y < top || y >= top + choiceHeight) return {};
+        for (unsigned i = 0; i < yesNoCenters.size(); ++i)
+            if (x >= yesNoCenters[i] - choiceHalfWidth && x < yesNoCenters[i] + choiceHalfWidth) return i;
+        break;
+    }
+    case Screen::Inventory:
+        if (!s.inventoryUse) {
+            if (x < 135 || x >= 181) return {};
+            for (unsigned i = 0; i < inventoryRows.size(); ++i)
+                if (y >= inventoryRows[i] && y < inventoryRows[i] + inventoryHeights[i])
+                    return i;
+            return {};
+        }
+        if (x >= 70 && x < 250 && y >= firstActionY && y < 187) {
+            const auto choice = unsigned(y - firstActionY) / 11;
+            if (choice <= s.lastInventoryAction()) return choice;
+        }
+        break;
+    case Screen::Cards:
+        if (x >= 70 && x < 250 && y >= 146 && y < 187) {
+            const unsigned row = unsigned(y - 146) / 11;
+            const auto count = std::count_if(s.cards.begin(), s.cards.end(), [](int card) { return card >= 0; });
+            if (!count && row == 1) return 0;
+            if (count && s.notice.empty() && row <= unsigned(count)) return row;
+        }
+        break;
+    case Screen::Code:
+        if (x >= 88 && x < 88 + 15 * int(keypadColumns) && y >= 58 && y < 92)
+            return unsigned((x - 88) / 15) + unsigned((y - 58) / 17) * keypadColumns;
+        if (x >= 88 && x < 126 && y >= 92 && y < 104) return keypadExit;
+        break;
+    case Screen::Elevator:
+        if (x >= 136 && x < 232 && y >= 31 && y < 95) return unsigned(94 - y) / 16;
+        break;
+    case Screen::Codes:
+        if (x >= 134 && x < 240 && y >= 64 && y < 100) return unsigned(y - 64) / 18;
+        break;
+    case Screen::Reader: case Screen::Plan: break;
+    }
+    return {};
+}
 
 Resources load(const std::filesystem::path& directory)
 {
@@ -261,10 +361,13 @@ void Renderer::smallText(std::vector<std::uint32_t>& pixels, std::string_view te
     interface_font::draw(pixels,tiny?resources_.tinyFont:resources_.smallFont,
                          colors_[tiny?24:102],localized,x,y);
 }
-void Renderer::menuText(std::vector<std::uint32_t>& pixels, std::string_view text, int y, bool selected) const
+void Renderer::markRow(std::vector<std::uint32_t>& pixels, int y) const
 {
-    // EXE 0x1ce21 centers within 176 pixels. 0x1d0a2 suppresses blinking text.
-    if (selected) return;
+    // Keep the original text visible. Mark the active row in the two free margins.
+    for (int x : {70, 248}) vortex::fillRect(pixels.data(),320,200,320,{x,y+1,2,6},colors_[67]);
+}
+void Renderer::menuText(std::vector<std::uint32_t>& pixels, std::string_view text, int y) const
+{
     const auto localized=localization::translate(text);
     const auto run=inventoryRun(resources_.letters,localized,false);
     const float factor=localization::current()!=localization::Language::English ? run.fit(176) : 1.f;
@@ -322,11 +425,17 @@ void Renderer::code(std::vector<std::uint32_t>& pixels, const State& s, bool int
 }
 void Renderer::supply(std::vector<std::uint32_t>& pixels, const State& s, bool weapon) const
 {
-    const auto& bank=weapon?resources_.weapons:resources_.supplies;
-    image(pixels,bank[12],62,25,false);
-    const unsigned kind=s.contents>>12, amount=s.contents&0xfff;
+    const auto& bank = weapon ? resources_.weapons : resources_.supplies;
+    image(pixels, bank[12], 62, 25, false);
+    const auto* offer = s.offerIndex < s.offers.size() ? &s.offers[s.offerIndex] : nullptr;
+    const bool deposit = offer && offer->incoming == player::emptyPanel;
+    const auto contents = deposit ? offer->outgoing : s.contents;
+    const unsigned kind = contents >> 12, amount = contents & 0xfff;
     const auto* pos = contentPosition(weapon, kind);
-    if (!pos) return;
+    if (!pos) {
+        if (offer) transferChoices(pixels, s, *offer);
+        return;
+    }
     image(pixels, bank[kind], pos->displayX, pos->displayY);
     const bool card = !weapon && kind >= 3 && kind <= 5;
     const auto language = localization::current();
@@ -337,67 +446,123 @@ void Renderer::supply(std::vector<std::uint32_t>& pixels, const State& s, bool w
         vortex::fillRect(pixels.data(),320,200,320,{77,34,67,22},colors_[220]);
         constexpr const char* ids[]={"modal.supply_battery","modal.supply_oxygen","modal.supply_energy",
             "modal.supply_card","modal.supply_card","modal.supply_card","modal.supply_bomb"};
-        const auto label=localization::byId(ids[kind], language);
-        const auto line=label.find('\n');
-        smallText(pixels,label.substr(0,line),79,line==std::string_view::npos?41:37,true);
-        if(line!=std::string_view::npos) smallText(pixels,label.substr(line+1),79,44,true);
+        const auto text=localization::byId(ids[kind], language);
+        const auto line=text.find('\n');
+        smallText(pixels,text.substr(0,line),79,line==std::string_view::npos?41:37,true);
+        if(line!=std::string_view::npos) smallText(pixels,text.substr(line+1),79,44,true);
     }
-    if (card) {
-        image(pixels,bank[27],145,32);
-        image(pixels,bank[28+kind-3],214,36);
-    } else if (!weapon) image(pixels,bank[26],145,32);
-    const unsigned number=(!weapon && kind<2)?amount/(kind==0?9:18):amount;
-    vortex::visitDigits(number,3,[&](unsigned i,unsigned digit) {
-        image(pixels,bank[16+digit],(weapon?220:221)+6*int(i),36);
-    });
-    const auto alias = card && simplified() ? campaign_names::card(s.contents - 0x3000) :
+    const bool timed = !weapon && kind < 2;
+    const unsigned number = timed ? amount / (kind == 0 ? 9 : 18) : amount;
+    const bool fraction = offer && (deposit ? offer->outgoingRemainder : offer->incomingRemainder);
+    const bool traceCharge = timed && !number && (amount || fraction);
+    const auto alias = card && simplified() ? campaign_names::card(contents - 0x3000) :
                                              campaign_names::CardLabel{};
     if (!alias.primary.empty()) {
         vortex::fillRect(pixels.data(), 320, 200, 320, {145,32,106,15}, colors_[223]);
         interface_font::draw(pixels, resources_.tinyFont, colors_[102], alias.primary,
                              148, alias.secondary.empty() ? 37 : 33);
         interface_font::draw(pixels, resources_.tinyFont, colors_[102], alias.secondary, 148, 40);
-    } else if (language != localization::Language::English) {
+    } else if (language != localization::Language::English || number > 999 || traceCharge) {
         vortex::fillRect(pixels.data(), 320, 200, 320, {145,32,106,15}, colors_[223]);
         const auto id = weapon ? "modal.ammo" : card ? "modal.number" : "modal.condition";
-        std::string label(localization::byId(id, language));
-        label += ": ";
-        if (card) label += cardPrefix(kind - 3);
-        label += std::to_string(number);
-        if (!weapon && !card) label += '%';
-        interface_font::draw(pixels, resources_.tinyFont, colors_[102], label, 172, 36);
+        auto text = label(id) + ": ";
+        if (card) text += cardName(contents - 0x3000);
+        else if (traceCharge) text += "<1%";
+        else text += std::to_string(number) + (weapon ? "" : "%");
+        const int x = 198 - localization::letters(text, 4).width() / 2;
+        interface_font::draw(pixels, resources_.tinyFont, colors_[102], text, x, 36);
+    } else {
+        if (card) {
+            image(pixels,bank[27],145,32);
+            image(pixels,bank[28+kind-3],214,36);
+        } else if (!weapon) image(pixels,bank[26],145,32);
+        vortex::visitDigits(number,3,[&](unsigned i,unsigned digit) {
+            image(pixels,bank[16+digit],(weapon?220:221)+6*int(i),36);
+        });
     }
 
-    if (!weapon && kind == 0 && s.replacing)
-        batteryChoices(pixels, s, number);
-    else
-        takeQuestion(pixels, s, bank);
+    if (offer && offer->result != player::Transfer::Taken) transferChoices(pixels, s, *offer);
+    else takeQuestion(pixels, s, bank);
 }
 
-void Renderer::batteryChoices(std::vector<std::uint32_t>& pixels, const State& s, unsigned percent) const
+void Renderer::transferChoices(std::vector<std::uint32_t>& pixels, const State& s,
+                               const player::Offer& offer) const
 {
-    const auto language = localization::current();
-    const bool localized = language != localization::Language::English;
-    if (localized) {
-        const auto label = localization::byId("panel.battery_owned", language);
-        const auto split = language == localization::Language::French ? 9u : 12u;
-        interface_font::draw(pixels, resources_.tinyFont, colors_[102], label.substr(0, split), 77, 68);
-        interface_font::draw(pixels, resources_.tinyFont, colors_[102], label.substr(split + 1), 77, 75);
-    } else {
-        smallText(pixels, "ALREADY HAVE A BATTERY", 77, 68);
-    }
-    const auto option = [&](unsigned index, const char* label, unsigned charge) {
-        if (s.selection == index && !s.blinkVisible) return;
-        const auto text = std::string(label) + std::to_string(charge) + "%";
-        if (localized) {
-            interface_font::draw(pixels, resources_.tinyFont, colors_[102],
-                                 localization::translate(text), 77, 83 + 14 * int(index));
-        } else {
-            smallText(pixels, text, 77, 80 + 11 * int(index));
-        }
+    // Match the question sprite's footprint. Each row fits fifteen TYPO glyphs.
+    vortex::fillRect(pixels.data(), 320, 200, 320, {75,60,64,52}, colors_[220]);
+    vortex::fillRect(pixels.data(), 320, 200, 320, {76,61,62,50}, colors_[223]);
+    const auto line = [&](int row, std::string_view text) {
+        const int x = 107 - localization::letters(text, 4).width() / 2;
+        interface_font::draw(pixels, resources_.tinyFont, colors_[102], text, x, 65 + row * 8);
     };
-    option(0, "TAKE BATTERY ", percent);
-    option(1, "KEEP BATTERY ", unsigned(s.batteryCharge) / batteryTicksPerPercent);
+    using player::Transfer;
+    const bool deposit = offer.incoming == player::emptyPanel;
+    const unsigned kind = (deposit ? offer.outgoing : offer.incoming) >> 12;
+    const auto slot = [&] { return label("locker.slot") + " " + std::to_string(offer.slot + 1); };
+    if (deposit) {
+        line(0, label("locker.empty"));
+        if (s.offers.size() > 1)
+            line(1, "W/S " + std::to_string(s.offerIndex + 1) + "/" + std::to_string(s.offers.size()));
+        if (offer.weapon || (kind >= 2 && kind <= 5)) line(2, slot());
+        if (offer.result == Transfer::LiftCardRequired) {
+            line(3, label("locker.keep"));
+            line(4, label("locker.lift"));
+            return;
+        }
+        line(3, label("locker.deposit"));
+    } else if (offer.result == Transfer::Exchanged) {
+        if (offer.weapon) {
+            // CHARME4A title sprites 6..11, indexed by the outgoing family.
+            constexpr std::array names{"LG 200 M","Bolter 200M","Multi Bolter RC",
+                                       "SML 1F","Plasma Gun PI","Las-cannon"};
+            const unsigned outgoing = offer.outgoing >> 12;
+            line(0, label("locker.give"));
+            if (outgoing < names.size()) line(1, names[outgoing]);
+            line(2, label("modal.ammo") + " " + std::to_string(offer.outgoing & 0xfff));
+        } else if (kind >= 3 && kind <= 5) {
+            line(0, label("locker.pocket_full"));
+            line(2, label("locker.choose_card"));
+        } else {
+            const int divisor = kind == 0 ? batteryTicksPerPercent : kind == 1 ? oxygenTicksPerPercent : 1;
+            const int received = kind == 2 ? offer.incoming & 0xfff :
+                                 lockerTicks(offer.incoming, offer.incomingRemainder);
+            const int returned = kind == 2 ? offer.outgoing & 0xfff :
+                                 lockerTicks(offer.outgoing, offer.outgoingRemainder);
+            line(0, label("locker.take") + " " + percentage(received, divisor));
+            line(1, label("locker.give") + " " + percentage(returned, divisor));
+            line(2, kind == 2 ? slot() : chargeDifference(received, returned, divisor));
+        }
+        line(3, label(s.replacing ? "locker.confirm" : "locker.swap"));
+    } else {
+        if (offer.result == Transfer::Capacity && offer.weapon) {
+            line(0, label("locker.have_gun"));
+            const auto hint = localization::byId("locker.multi", localization::current());
+            const auto split = hint.find('\n');
+            line(1, hint.substr(0, split));
+            line(2, hint.substr(split + 1));
+        } else if (offer.result == Transfer::Capacity) {
+            line(1, label(kind == 6 ? "locker.have_bomb" : "locker.pocket_full"));
+        } else {
+            line(1, label("locker.unavailable"));
+        }
+        line(4, label("locker.close"));
+        return;
+    }
+    yesNo(pixels, s);
+}
+
+void Renderer::yesNo(std::vector<std::uint32_t>& pixels, const State& s) const
+{
+    for (unsigned index = 0; index < yesNoCenters.size(); ++index) {
+        const auto option = localization::byId(index ? "modal.no" : "modal.yes", localization::current());
+        const int x = yesNoCenters[index];
+        const bool selected = s.selection == index;
+        const auto highlight = colors_[s.blinkVisible ? 102 : 216];
+        const vortex::IndexedRect box{x - choiceHalfWidth, choiceTop, 2 * choiceHalfWidth, choiceHeight};
+        vortex::fillRect(pixels.data(), 320, 200, 320, box, selected ? highlight : colors_[223]);
+        interface_font::draw(pixels, resources_.tinyFont, colors_[selected ? 223 : 102], option,
+                             x - localization::letters(option, 4).width() / 2, choiceTop + 4);
+    }
 }
 
 void Renderer::takeQuestion(std::vector<std::uint32_t>& pixels, const State& s,
@@ -414,12 +579,7 @@ void Renderer::takeQuestion(std::vector<std::uint32_t>& pixels, const State& s,
         const auto split=language==localization::Language::Spanish?std::size_t(7):std::size_t(11);
         smallText(pixels,question.substr(0,split),77,72,true);
         smallText(pixels,question.substr(split+1),77,80,true);
-        const auto choice=[&](std::string_view id,int x,unsigned index) {
-            if(s.selection==index && !s.blinkVisible) return;
-            interface_font::draw(pixels,resources_.tinyFont,colors_[s.selection==index?102:24],
-                                 localization::byId(id,language),x,97);
-        };
-        choice("modal.yes",89,0); choice("modal.no",117,1);
+        yesNo(pixels, s);
     }
     if (!s.notice.empty()) smallText(pixels,s.notice,77,110);
 }
@@ -443,7 +603,6 @@ void Renderer::cardIcon(std::vector<std::uint32_t>& pixels, const std::vector<sp
 void Renderer::cardRow(std::vector<std::uint32_t>& pixels, const State& state, int card, unsigned row) const
 {
     const bool choice = state.screen == Screen::Cards;
-    if (choice && state.selection == row && !state.blinkVisible) return;
     const int y = 146 + 11 * int(row);
     if (simplified()) {
         auto text = campaign_names::card(card).row();
@@ -458,71 +617,110 @@ void Renderer::cardRow(std::vector<std::uint32_t>& pixels, const State& state, i
         }
     }
     const char* prefix = !choice ? "Card " : state.replacing ? "Exchange with card " : "Use card ";
-    menuText(pixels, prefix + cardName(card), y, false);
+    menuText(pixels, prefix + cardName(card), y);
 }
 
 void Renderer::cards(std::vector<std::uint32_t>& pixels, const State& s) const
 {
     const auto& bank = inventoryBackdrop(pixels);
+    if (s.replacing && s.contents >= 0x3000 && s.contents < 0x6000) {
+        const auto incoming = s.contents - 0x3000;
+        const auto alias = simplified() ? campaign_names::card(incoming).row() : std::string{};
+        const auto title = label("locker.take") + " " + (alias.empty() ? cardName(incoming) : alias);
+        if (alias.empty()) {
+            smallText(pixels, title, 215 - localization::letters(title, 4).width() / 2, 20);
+        } else {
+            // The stock names fit up to three lines in the 69 x 23 title cell.
+            vortex::wrapCentered(title, 64, 215, 14, 7,
+                [](std::string_view text) { return float(localization::letters(text, 4).width()); },
+                [&](std::string_view text, float x, float y) {
+                    if (y > 28) return false;
+                    interface_font::draw(pixels, resources_.tinyFont, colors_[102], text, int(x), int(y));
+                    return true;
+                });
+        }
+    }
     unsigned count = 0;
     for (int card : s.cards) {
         if (card < 0) continue;
         cardIcon(pixels, bank, card, count);
         ++count;
     }
-    const auto clearMenu = [&] {
-        vortex::fillRect(pixels.data(), 320, 200, 320, {72,146,176,41}, colors_[254]);
-    };
-    clearMenu();
-    if (!count) menuText(pixels,s.elevator?"No elevator card":"No security card",146,false);
-    unsigned entry=0;
-    for (int card:s.cards) if (card>=0) {
-        cardRow(pixels, s, card, entry++);
-    }
-    menuText(pixels,"Exit",146+11*int(count?count:1),s.selection==count && !s.blinkVisible);
-    // Rejection owns the menu region until navigation or confirmation.
+    vortex::fillRect(pixels.data(),320,200,320,{72,146,176,41},colors_[254]);
     if (!s.notice.empty()) {
-        clearMenu();
-        menuText(pixels,s.notice,146,false);
-        if (!count) menuText(pixels,"Exit",157,s.selection==0 && !s.blinkVisible);
+        menuText(pixels,s.notice,146);
+        if (count) return; // Reader rejection owns the menu until navigation.
+    } else if (!count) {
+        menuText(pixels,s.elevator?"No elevator card":"No security card",146);
+    } else {
+        unsigned entry=0;
+        for (int card:s.cards) if (card>=0) cardRow(pixels, s, card, entry++);
     }
+    menuText(pixels, "Exit", 146 + 11 * int(count ? count : 1));
+    if (s.selection <= count) markRow(pixels, 146 + 11 * int(count ? s.selection : 1));
 }
 
 void Renderer::inventoryActions(std::vector<std::uint32_t>& pixels, const State& s, unsigned section) const
 {
     const auto action = [&](std::string_view text, unsigned index) {
-        const int row = int(index) + (section == 0 || section == 1 ? 1 : 0);
-        menuText(pixels, text, 146 + 11 * row, s.useSelection == index && !s.blinkVisible);
+        const int y = firstActionY + 11 * int(index);
+        menuText(pixels, text, y);
+        if (s.useSelection == index) markRow(pixels, y);
     };
     if (section == 0) {
         using Mode = player::BatteryMode;
-        menuText(pixels, batteryLevel(s.batteryCharge), 146, false);
+        menuText(pixels, batteryLevel(s.batteryCharge), 146);
         action(s.batteryMode == Mode::Off ? "Turn on radar" :
                s.batteryMode == Mode::Radar ? "Turn off radar" : "Turn off optics", 0);
         action(s.batteryMode == Mode::Optics ? "Turn on radar" : "Turn on optics", 1);
         action("No change", 2);
     } else if (section == 1) {
-        menuText(pixels, oxygenLevel(s.oxygenReserve), 146, false);
+        menuText(pixels, oxygenLevel(s.oxygenReserve), 146);
         action("Use oxygen bottle", 0);
         action("Do not use", 1);
-    } else if (section == 2 && s.injectors[0] > 0 && s.injectors[1] > 0) {
-        action("Use injector-1", 0);
-        action("Use injector-2", 1);
-        action("Exit", 2);
+    } else if (section == 2) {
+        unsigned option = 0;
+        if (s.injectors[0] > 0) action("Use injector-1", option++);
+        if (s.injectors[1] > 0) action("Use injector-2", option++);
+        action("Do not use", option);
     } else {
-        action(section == 4 ? "Use bomb" : "Use injector", 0);
+        action("Use bomb", 0);
         action("Do not use", 1);
     }
+}
+
+void Renderer::injectorStatus(std::vector<std::uint32_t>& pixels, const State& s,
+                              const std::vector<spr_format::Image>& bank) const
+{
+    unsigned doses = 0;
+    for (unsigned i = 0; i < s.injectors.size(); ++i) {
+        const int charge = s.injectors[i];
+        if (charge > 0) ++doses;
+        image(pixels, bank[charge < 0 ? 13 : 18], i ? 224 : 195, i ? 85 : 44);
+        smallText(pixels, std::to_string(i + 1), i ? 216 : 187, i ? 107 : 66);
+        if (s.inventoryUse) continue;
+        const auto status = charge < 0 ? label("inventory.absent") :
+                            charge == 0 ? label("inventory.empty") : std::to_string(charge) + "%";
+        const auto text = label("inventory.injector") + " " + std::to_string(i + 1) + "  " + status;
+        menuText(pixels, text, 157 + 11 * int(i));
+    }
+    menuText(pixels, "Doses " + std::to_string(doses), 146);
+    if (!s.inventoryUse && s.fullHealth && doses) menuText(pixels, "Full health", 179);
 }
 
 void Renderer::inventory(std::vector<std::uint32_t>& pixels, const State& s) const
 {
     const auto& bank = inventoryBackdrop(pixels);
     const unsigned section=std::min(s.selection,5u);
-    constexpr int rows[]{14,41,60,86,110,134}; // EXE file 0x1aafa.
     if (section<5) image(pixels,bank[6+section],180,11);
-    if (s.blinkVisible) image(pixels,bank[section==5?26:1+section],139,rows[section]);
+    image(pixels,bank[section==5?26:1+section],139,inventoryRows[section]);
     vortex::fillRect(pixels.data(),320,200,320,{72,146,176,41},colors_[254]);
+    if (section == 2) injectorStatus(pixels, s, bank);
+    if (section == 4) {
+        // EXE 0x1c849..0x1c8b6. The choice at 0x1bfcd keeps the object in view.
+        image(pixels, bank[s.mine < 0 ? 15 : 22], 198, 60, false);
+        menuText(pixels, s.mine < 0 ? "No bomb" : "Bomb operational", 146);
+    }
     if (s.inventoryUse) {
         inventoryActions(pixels, s, section);
         return;
@@ -530,18 +728,16 @@ void Renderer::inventory(std::vector<std::uint32_t>& pixels, const State& s) con
     switch(section) {
     case 0:
         image(pixels,bank[s.batteryCharge<0?11:16],199,66);
-        menuText(pixels, batteryStatus(s), 146, false);
-        if (s.batteryCharge > 0) menuText(pixels, batteryLevel(s.batteryCharge), 157, false);
+        menuText(pixels, batteryStatus(s), 146);
+        if (s.batteryCharge > 0) menuText(pixels, batteryLevel(s.batteryCharge), 157);
         break;
     case 1:
         image(pixels,bank[s.oxygenReserve<0?12:17],197,40);
-        if (s.oxygenReserve > 0) menuText(pixels, oxygenLevel(s.oxygenReserve), 146, false);
-        else menuText(pixels, s.oxygenReserve < 0 ? "No oxygen bottle" : "Empty oxygen bottle", 146, false);
-        break;
-    case 2:
-        for (unsigned i=0;i<2;++i) image(pixels,bank[s.injectors[i]<0?13:18],i?224:195,i?85:44);
-        menuText(pixels,s.injectors[0]<0 && s.injectors[1]<0?"No injector":
-                 (s.injectors[0]>0 || s.injectors[1]>0)?"Use injector":"Empty injector",146,false);
+        if (s.oxygenReserve > 0) menuText(pixels, oxygenLevel(s.oxygenReserve), 146);
+        else menuText(pixels, s.oxygenReserve < 0 ? "No oxygen bottle" : "Empty oxygen bottle", 146);
+        menuText(pixels, "Active tank " + percentage(s.activeOxygen, oxygenTicksPerPercent), 157);
+        if (s.oxygenReserve > 0 && !s.oxygenUsable) menuText(pixels, "Need a fuller reserve", 168);
+        menuText(pixels, chargeDifference(s.oxygenReserve, s.activeOxygen, oxygenTicksPerPercent), 179);
         break;
     case 3: {
         unsigned row=0;
@@ -549,12 +745,10 @@ void Renderer::inventory(std::vector<std::uint32_t>& pixels, const State& s) con
             cardIcon(pixels, bank, card, row);
             cardRow(pixels, s, card, row++);
         }
-        if (!row) menuText(pixels,"No cards",146,false);
+        if (!row) menuText(pixels,"No cards",146);
         break;
     }
-    case 4: image(pixels,bank[s.mine<0?15:22],198,60);
-        menuText(pixels,s.mine<0?"No mine":"Mine",146,false); break;
-    case 5: menuText(pixels,"Exit",146,false); break;
+    case 5: menuText(pixels,"Exit",146); break;
     }
 }
 bool Renderer::draw(std::vector<std::uint32_t>& pixels, const State& state) const
@@ -637,6 +831,7 @@ std::string cardName(int packed)
     if (packed<0) return {};
     const unsigned kind=unsigned(packed)>>12, value=unsigned(packed)&0xfff;
     std::string result(1, cardPrefix(kind));
+    if (value > 999) return result + std::to_string(value);
     vortex::visitDigits(value,3,[&](unsigned,unsigned digit){result+=char('0'+digit);});
     return result;
 }

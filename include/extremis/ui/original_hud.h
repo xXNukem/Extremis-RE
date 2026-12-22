@@ -31,6 +31,7 @@ struct State {
     int batteryCharge=-1;
     bool batteryInUse=false;
     bool oxygenBottle = false;
+    bool hasBomb = false;
     unsigned cards = 0, injectors = 0; // Occupied original slots, including empty injectors.
     std::string_view message; // Already visible text; no invented typewriter clock.
     std::array<std::string_view,5> messages{};

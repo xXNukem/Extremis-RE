@@ -162,8 +162,11 @@ The table follows `0x73e7–0x73ff` and `0x74e2–0x75a4` after the separate ent
 **Port implementation.** Inventory uses a single mode for off, radar or
 optics. The existing battery slot offers the three choices above. A cabinet
 with a charged battery in the inventory asks whether to take the cabinet's
-battery or keep the installed one. The confirmed transfer preserves the
-cabinet's unit precision and leaves the current mode in place. Travel keeps
+battery or keep the installed one. Since EXT-INV-001 the confirmed transfer
+keeps the [fractional ticks](consumables-and-suit.md#locker-transactions)
+alongside the DOS word in memory. A positive replacement preserves the mode.
+Removing or emptying a cell turns it off. The expiry notices say the device
+has switched off, an adaptation of the reversed DOS wording. Travel keeps
 the installed charge and current mode, and revisiting a cabinet keeps its
 exchanged contents. NEW GAME and password continuation reset both modes and
 start with the respective template's charge and pristine cabinets.
@@ -187,7 +190,7 @@ its object collision pass and uses its shared gameplay clock for charge.
 Blocking freezes drain, and the first resumed interval is discarded here.
 DOS writes a delta of 1 on ordinary inventory return.
 
-**Port-tested.** Debug and Release CTest passed 45/45 each. The original LAB
+**Historical port tests.** Debug and Release CTest passed 45/45 each. The original LAB
 verified all 12 battery cabinets and their 900-unit stock amounts. The
 original HUD and modal banks passed the software presentation tests.
 Composed output passed green-channel and restoration checks across all four

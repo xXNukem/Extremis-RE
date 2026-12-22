@@ -1,4 +1,6 @@
 #include "test_check.h"
+#include "panel_fixture.h"
+#include "extremis/gameplay/items/level_items.h"
 #include "extremis/gameplay/enemies/motion_detector.h"
 #include "extremis/gameplay/enemies/enemy_system.h"
 #include "extremis/gameplay/player/player_inventory.h"
@@ -86,10 +88,16 @@ void battery()
     std::uint16_t smaller=80;
     check(inv.takeSupply(smaller)==player::Transfer::Capacity && smaller==80 &&
           inv.batteryCharge()==143679,"Unconfirmed exchange changed inventory or cabinet");
-    check(inv.takeSupply(smaller,true)==player::Transfer::Exchanged && smaller==897 &&
-          inv.batteryCharge()==12800 && inv.batteryMode()==Mode::Optics,"Charged exchange did not conserve floored charge");
-    check(inv.takeSupply(smaller,true)==player::Transfer::Exchanged && smaller==80 &&
-          inv.batteryCharge()==143520,"Reverse exchange restored spent or rounded charge");
+    check(inv.takeSupply(smaller, true) == player::Transfer::Unsupported && smaller == 80 &&
+          inv.batteryCharge() == 143679, "Raw word silently lost fractional charge");
+    game_lab::Level level{};
+    level.sectors.push_back(extremis_test::panelSector(0x3205, smaller));
+    items::World world(level);
+    check(world.take(0, inv, true) == player::Transfer::Exchanged && world.panels()[0].contents == 897 &&
+          world.panels()[0].remainder == 159 && inv.batteryCharge() == 12800 &&
+          inv.batteryMode() == Mode::Optics, "Charged exchange did not conserve exact charge");
+    check(world.take(0, inv, true) == player::Transfer::Exchanged && world.panels()[0].contents == 80 &&
+          !world.panels()[0].remainder && inv.batteryCharge() == 143679, "Reverse exchange lost ticks");
 }
 void original(const char* path)
 {

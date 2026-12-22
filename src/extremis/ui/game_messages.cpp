@@ -30,9 +30,9 @@ std::string_view text(Id id)
     case Id::BombWarning: return "ATTENTION:\r\n  5 SECONDS BEFORE EXPLOSION!";
     case Id::Shock: return "ATTENTION: SHOCKS   ";
     case Id::PowerSurge: return "ATTENTION\r\n POWER IS SURGING!!!";
-    case Id::BatteryLow: return "ATTENTION:\r\n  NEW BATTERY HAS FAILED!!!!!!";
-    case Id::RadarExpired: return "ATTENTION: RADAR SENSOR WAS ACTIVATED";
-    case Id::OpticsExpired: return "ATTENTION: SENSORS ACTIVATED";
+    case Id::BatteryLow: return "ATTENTION: LOW BATTERY";
+    case Id::RadarExpired: return "BATTERY EMPTY: RADAR OFF";
+    case Id::OpticsExpired: return "BATTERY EMPTY: OPTICS OFF";
     case Id::EmptyPanel: return "THIS COMPARTMENT IS EMPTY!";
     }
     return {};

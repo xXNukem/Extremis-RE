@@ -84,13 +84,41 @@ The type word alone does not identify a nest. Level 30 sector 4 uses `0x5001` in
 
 **EXE-confirmed limits.** `0x1058b–0x105a5` skips incrementing `[0x60a5]` if the table count is zero. A nonempty table still accumulates time when all its entries are disabled or in the connected set. After reaching 800 it discards the excess even when no spawn succeeds. An already removed mode-4 slot is required. A living enemy or one still in its death state with health zero is not available. There is no separate spawn radius, per-nest timer, random choice, or spawn quota in this pass. A connected sector excludes spawning regardless of whether the sprite is within the camera frustum. The accumulator is common across levels and resumes from its previous value when a level with a nonempty table is loaded.
 
+## DAM10 equipment indicator
+
+**EXE-confirmed, 2026-12-22.** Directed static check of the [reference EXE and LAB](../exe-index.md) with `tools/inspect_original_code.py`. The HUD prologue at `0x14184–0x141ca` selects the destination at `[0x1728]`, the CASQUE bank from `[0x4ac8]` at `[0x172c]`, full clipping and no mirroring. At `0x141b8` it sets `[0x1734]=0xffff`. The call to `0x1d34` at the end of `0x141d3–0x14200` clears the inclusive rectangle (183,155)–(241,196) with index 0. The complete equipment sequence follows in draw order. Positions refer to the upper left on the 320×200 canvas.
+
+| EXE file range | Condition in DOS memory | DOS number → CASQUE index | X | Y |
+| --- | --- | --- | --- | --- |
+| `0x14205–0x1422d` | Reserve dword `[0x544f] != -1` | 37 → 36 | 184 | 157 |
+| `0x1422e–0x142a1` | Count occupied card words at `[0x5453,0x5455,0x5457]` | 38 → 37 | 205 | 171 or 161/181 or 157/171/185 |
+| `0x142a3–0x1430a` | Count words other than −1 at `[0x5459,0x545b]`, including spent injectors | 39 → 38 | 215 | 168 or 157/178 |
+| `0x1430c–0x14335` | Bomb word `[0x545d] != -1` | **40 → 39** | **224** | **177** |
+| `0x14336–0x14376` | Battery dword `[0x544b] != -1`. Active when `[0x5461] OR [0x545f]` is nonzero | 41/42 → 40/41 | 222 | 156 |
+
+The card and injector Y tables begin at `0x14379` and `0x14391`. The branch at `0x14314` skips directly to the battery if the bomb is absent. Otherwise `0x14316`, `0x1431f` and `0x14328` write X, Y and 40 to `[0x1718,0x171a,0x1736]`. The call at `0x14331` goes to `0x22ee`. The routine returns at `0x14377–0x14378` after the battery. This accounts for all six equipment records between the digits and the font beginning at index 42.
+
+**Copy mode.** `0x22ee–0x2314` uses one-based image numbers. `0x233f–0x2346` subtracts the anchors. The unmirrored path through `0x2471` and `0x24af` skips the eight-byte image header. At `0x24ce–0x24dd` the nonzero mode selects `0x25ce–0x25f5` with `rep movsb` at `0x25df`. This copies index zero too. Zero mode would take the transparent path at `0x256c–0x259b`.
+
+**DATA-confirmed.** `CASQUE.SPR` index 39 has its header at `0x879d`, anchors (0,0), 15×19 indices at `0x87a5–0x88c1` inclusive and 40 zeroes. It occupies X 224–238 and Y 177–195. The battery ends at Y 174 and the injectors end at X 219. The contact sheet from `tools/inspect_hud.py --equipment` visually matches the pointed housing and control panel to the locker and inventory bomb. The continuation table at `0x1d600 + 42*i + 0x16` contains 100 for level 5 `ZENDOR56` at `0x1d640` and `0xffff` for the other 15 codes and the new game at `0x1d8b6`.
+
+| Original input | SHA-256 |
+| --- | --- |
+| CASQUE.SPR | `c8670b466a97df1aec097a1d8780e5a712494be5867927c28b7fd5ceb4f25349` |
+| INVENT_A.SPR | `589b825f7928be5dfd140fdd12123d5a2c54f3cdeb5a9324f7e899c37c60db74` |
+| CH_OBJ4A.SPR | `dbde0ee0dba64150c26c22c1467948d4df62cb18c65839932c050827a2235621` |
+
+**Inventory.** `0x1c1b1–0x1c1d1` selects opaque mode. `0x1c270–0x1c274` dispatches section 4 to `0x1c837`. The slot read starts at `0x1c849` (correcting the earlier `0x1c848`). `0x1c84f–0x1c8b6` draws DOS 16 when absent or 23 when carried. These are `INVENT_A[15]` and `[22]` at file offsets `0xc6e6` and `0xeb1d`, both 34×60 with zero anchors at (198,60). The immediate string addresses `0x2338c` and `0x23399` correspond here to the verified EXE file offsets `0x2358c` and `0x23599`. The choice at `0x1bfbc` calls `0x1ce99` to clear the text area only, leaving the object visible. `0x1bfcd–0x1bfdf` passes the carried status and options at file offsets `0x235ae` and `0x235c4` to `0x1ccf7` for the three rows at `0x1cd01–0x1cd5f`. The text box starts at Y 146 (`0x1ceb5`) and `0x1ce68` advances the row by 11, placing the choices at Y 157 and 168. AX=1 cancels at `0x1bfe1–0x1bfe5`.
+
+**Port-tested.** `SurvivalSession::hudState()` derives the flag from `Inventory::mine()` for each presentation. `hud::Renderer::equipment()` follows the sequence above and `interaction::Renderer::inventory()` keeps the object and status during confirmation. Returning a bomb to a compatible empty supply locker and rejecting placement without a valid sector are port adaptations. See [capture and test coverage](../inventory-validation.md#ext-inv-002). Live DOS comparison remains open.
+
 ## Pickup, placement, and explosion
 
 **EXE-confirmed.** Interact with the supply cabinet and confirm the transfer. The cabinet dispatch at `0xa52f–0xa55d` checks for empty contents before opening the supply modal. It has no card or generator check. Inventory transfer `0x191a8–0x191db` tests mine slot word `[0x545d]` against `-1`. On pickup it sets the cabinet contents `[wall+6]` to `0xffff` and stores 100 in the slot. If already occupied it leaves the wall intact and sets inventory notice 4. The other write that can fill that slot is the template install at `0x1deca–0x1ded1`. The direct operands of `[0x545d]` resolve to these paths, inventory placement/inspection, and the HUD check at `0x1430c`. No separate floor pickup or drop was found.
 
 See the [campaign table](#campaign-inventory-of-generators-and-bombs) for cabinet locations.
 
-The inventory panel displays the slot through `0x1c848–0x1c8b6` (`Pas de bombe` or `Bombe opérationnelle`). Its bomb action at `0x1bfbc–0x1c027` checks availability, opens a choice with `Utiliser bombe` and `Ne pas utiliser`, then on acceptance clears the slot to `-1` and sets state word `[0x6097]=0`, timer dword `[0x6099]=0`, and position words `[0x609d,0x609f,0x60a1]` to player sector and local XY. There is no weapon equip action or geometry/nest proximity check in placement itself. Opening inventory is suppressed when `[0x5200]` indicates an enemy in the connected set (`0x6efd–0x6f17`, set by `0xe05e–0xe0c0`). Only one placed bomb state exists. This acceptance branch does not guard against overwriting it. Post-inventory continuation queues the explosion warning at file `0x21ac5` if state is zero.
+The inventory panel displays the slot through `0x1c849–0x1c8b6` (`Pas de bombe` or `Bombe opérationnelle`). Its bomb action at `0x1bfbc–0x1c027` checks availability, opens a choice with `Utiliser bombe` and `Ne pas utiliser`, then on acceptance clears the slot to `-1` and sets state word `[0x6097]=0`, timer dword `[0x6099]=0`, and position words `[0x609d,0x609f,0x60a1]` to player sector and local XY. There is no weapon equip action or geometry/nest proximity check in placement itself. Opening inventory is suppressed when `[0x5200]` indicates an enemy in the connected set (`0x6efd–0x6f17`, set by `0xe05e–0xe0c0`). Only one placed bomb state exists. This acceptance branch does not guard against overwriting it. Post-inventory continuation queues the explosion warning at file `0x21ac5` if state is zero.
 
 **EXE-confirmed arming presentation and fuse.** After the choice, the armed path at `0x1c029–0x1c124` closes the inventory presentation and jumps to the blocking `A_BOMB.SPR` sequence at `0x1d0cc–0x1d356`. It plays direct BANK[28] and BANK[14] at `0x1d226` and `0x1d23c`, then returns through the inventory cleanup. This sequence does not advance the live fuse. Main-loop return at `0x6f60–0x6f86` replaces queued text with the armed warning (file `0x21ac5`, **5 SECONDS BEFORE EXPLOSION!**) and resets the gameplay delta to 1. The actual live compare at `0x10217` is **800 units**, nominally five seconds using the roughly 160 Hz PIT. The manual's stated ten seconds differs from both the warning and the threshold in this EXE. No elapsed wall-clock measurement is implied. The separate shock warning is at file `0x21ab0`, requested at `0x167c7–0x167cc`.
 

@@ -23,6 +23,7 @@ public:
     hud::State hudState() const;
     std::string windowTitle(const std::string& base) const;
     player::Vitals& vitals();
+    const player::Vitals& vitals() const;
     player::Inventory& inventory();
     const player::Inventory& inventory() const;
     void postMessage(messages::Id id);

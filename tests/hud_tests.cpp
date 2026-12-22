@@ -15,6 +15,7 @@
 #include "extremis/gameplay/player/player_vitals.h"
 
 #include <SDL3/SDL.h>
+#include <vortex/core/graphics/indexed_palette.h>
 #include <vortex/platform/sdl_presentation.h>
 
 #include <algorithm>
@@ -53,6 +54,8 @@ hud::Resources fixture()
     r.casque[36] = {18,38,0,0,std::vector<std::uint8_t>(18*38,37)};
     r.casque[37] = {7,10,0,0,std::vector<std::uint8_t>(7*10,38)};
     r.casque[38] = {5,17,0,0,std::vector<std::uint8_t>(5*17,39)};
+    r.casque[39] = {15,19,0,0,std::vector<std::uint8_t>(15*19,40)};
+    r.casque[39].indices[0] = 0;
     for (int i = 0; i < 6; ++i)
         r.weaponIcons[i] = {57,30,0,0,std::vector<std::uint8_t>(57*30,std::uint8_t(100+i))};
     constexpr int views[6][2]{{25,28},{33,37},{26,34},{27,50},{46,33},{25,47}};
@@ -92,6 +95,38 @@ void radarComposition()
     check(pixels[156*320+222]==color(42) && pixels[188*320+24]==color(5),
           "Shared battery icon enabled a radar contact");
 }
+void bombComposition(const hud::Resources& resources)
+{
+    const hud::Renderer renderer(resources);
+    const auto palette = vortex::palette::pack(resources.palette);
+    const auto& bomb = resources.casque[39];
+    check(bomb.width == 15 && bomb.height == 19 && !bomb.anchorX && !bomb.anchorY, "Unexpected DAM10 record");
+    hud::State state;
+    state.cards = 3;
+    state.injectors = 2;
+    state.oxygenBottle = true;
+    state.batteryCharge = 72000;
+    for (bool powered : {false, true}) {
+        state.batteryInUse = powered;
+        std::vector<std::uint32_t> frame(320 * 200);
+        check(renderer.draw(frame, state), "Cannot draw full equipment");
+        const auto without = frame;
+        auto expected = without;
+        for (int y = 0; y < 19; ++y) {
+            for (int x = 0; x < 15; ++x) {
+                const auto pixel = (177 + y) * 320 + 224 + x;
+                check(without[pixel] == palette[0], "Another equipment icon overlaps DAM10");
+                expected[pixel] = palette[bomb.indices[y * 15 + x]];
+            }
+        }
+        state.hasBomb = true;
+        check(renderer.draw(frame, state) && frame == expected && expected != without,
+              "DAM10 missing or changed another instrument");
+        state.hasBomb = false;
+        check(renderer.draw(frame, state) && frame == without, "Stale DAM10 after removal");
+    }
+}
+
 void slimeComposition()
 {
     auto resources=fixture();
@@ -252,13 +287,14 @@ void composition()
 
 void validation()
 {
-    for (int kind = 0; kind < 5; ++kind) {
+    for (int kind = 0; kind < 6; ++kind) {
         auto r = fixture();
         if (kind == 0) r.casque.pop_back();
         if (kind == 1) r.casque[1].width = 319;
         if (kind == 2) r.casque[42].indices.pop_back();
         if (kind == 3) r.weaponIcons[0].height = 31;
         if (kind == 4) r.casque[36].height = 37;
+        if (kind == 5) std::swap(r.casque[39].width, r.casque[39].height);
         extremis_test::expectRejection([&] { hud::Renderer invalid(std::move(r)); },
                                        "Malformed HUD assets accepted");
     }
@@ -493,6 +529,7 @@ void localizedHud(const hud::Renderer& hudRenderer)
 void originals(const std::filesystem::path& directory)
 {
     const auto resources = hud::load(directory);
+    bombComposition(resources);
     const auto raw = bytes(directory/"CASQUE.SPR");
     check(raw.size() >= 4 && resources.casque.size() <= (raw.size() - 4) / 4,
           "Incomplete original HUD directory");
@@ -638,6 +675,7 @@ int main(int argc, char* argv[])
         validation();
         composition();
         radarComposition();
+        bombComposition(fixture());
         slimeComposition();
         suitLayers();
         weaponViews();

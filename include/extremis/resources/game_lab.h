@@ -82,6 +82,9 @@ struct Level {
     std::vector<std::uint16_t> generatorSectors;
     // Bounded DOS directory reads after sector count for a bomb carried across levels.
     std::vector<Vertex> trailingOrigins;
+    // Runtime companion to wall.extra, indexed by interactive panel in sector/wall order.
+    // Saved only in the current campaign's level snapshots. The LAB format stays unchanged.
+    std::vector<std::uint8_t> panelTickRemainders;
 };
 
 

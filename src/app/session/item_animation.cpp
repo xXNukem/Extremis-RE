@@ -75,7 +75,9 @@ void ItemSession::finishPhase(SurvivalSession& player, GameAudio& audio, DoorCon
         startPhase(Phase::Shutters); s.transfer=100; planClock_={};
         audio.interfaceShutters(); break;
     case Phase::Shutters:
-        startPhase(s.screen==interaction::Screen::Plan?Phase::Ready:Phase::ContentExpand); break;
+        startPhase(s.screen == interaction::Screen::Plan || s.contents == player::emptyPanel
+                       ? Phase::Ready : Phase::ContentExpand);
+        break;
     case Phase::ContentExpand: startPhase(Phase::ContentMove); break;
     case Phase::ContentMove: startPhase(Phase::ContentReveal); break;
     case Phase::ContentReveal: startPhase(Phase::Ready); break;

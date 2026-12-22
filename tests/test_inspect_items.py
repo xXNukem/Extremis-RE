@@ -26,6 +26,28 @@ class ItemCatalogueTests(unittest.TestCase):
                          ('0x3205','0x2064',[1100,2200],[1100,2000]))
         self.assertEqual((wall['kind'],wall['amount']),(2,100))
 
+    def test_last_zone_and_level_limits(self):
+        data = self.fixture()
+        struct.pack_into('<II', data, 2+29*4, 126, 200)
+        self.assertEqual(inspect_items.catalogue(data, 29)['level'], 30)
+        for invalid in (-1, 30):
+            with self.assertRaises(ValueError):
+                inspect_items.catalogue(data, invalid)
+        struct.pack_into('<I', data, 6, 166)
+        with self.assertRaises(ValueError):
+            inspect_items.catalogue(data)
+
+    def test_panel_context_determines_word_meaning(self):
+        describe = inspect_items.describe_panel
+        self.assertEqual(describe('supply', 0x1708, 'ABCDEF', '')[2:5],
+                         ('reserve oxygen', 1, '1800 units = 288000 ticks'))
+        self.assertEqual(describe('weapon', 0x1708, 'ABCDEF', '')[2:5],
+                         ('weapon', 1, '1800 rounds'))
+        self.assertEqual(describe('supply', 0x5005, 'ABCDEF', '')[1:4],
+                         ('N005', 'N card', '0x2005'))
+        self.assertEqual(describe('security', 0x0510, 'ABCDEF', '')[:2],
+                         ('N005', 'security 16'))
+
     def test_malformed_data_rejected(self):
         for data in (b'',self.fixture()[:170]):
             with self.assertRaises(ValueError):
