@@ -60,6 +60,10 @@ The project has now entered its **public testing phase**. Community feedback wil
 
 Future development will also explore **gameplay improvements**, including more advanced enemy AI and many other potential enhancements. These features are not yet defined or scheduled and will be planned separately from beta bug fixes.
 
+### New in v0.5.3
+
+Automatic weapons keep their cadence as frame times vary. This update also fixes light leaking through obstacles onto sprites on Windows and incorrect floor and ceiling texels on the GPU. See the [release notes](.github/release-notes/v0.5.3.md) for testing and HDR display limitations.
+
 ### New in v0.5.2
 
 - **Vortex lighting** — Select Off, Original or Vortex under Graphics. Ceiling lights, animated displays, weapon flashes, projectiles and explosions illuminate nearby surfaces. Blackouts affect electrical lights while night vision remains available.
@@ -183,12 +187,13 @@ Select **LOAD GAME** in the main menu and enter one of the following **eight-cha
 - Your own legally obtained copy of *In Extremis*
 
 ```sh
-cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DVORTEX_ENABLE_GPU=ON
+git submodule update --init --recursive
+cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DVORTEX_ENABLE_GPU=ON -DEXTREMIS_VORTEX_SOURCE_DIR=external/Vortex-Engine
 cmake --build build/release -j4
 ctest --test-dir build/release --output-on-failure
 ```
 
-Use the canonical sibling `../VortexEngine` with ARCH-022 and `vortex/render/first_person/ray_lighting.h`, or an installed package built from that source (ABI 4). Run `build/release/extremis_levels /path/to/GAME.LAB all` with the matching `DATA` directory next to the file.
+Release builds use the pinned Vortex submodule. The default development path is `../VortexEngine`. If using an installed SDK, build it from the matching revision (API 2, ABI 5) and configure with `-DEXTREMIS_USE_INSTALLED_VORTEX=ON`. Run `build/release/extremis_levels /path/to/GAME.LAB all` with the matching `DATA` directory next to the file.
 
 For a CPU-only build, configure CMake with `-DVORTEX_ENABLE_GPU=OFF`.
 
@@ -207,7 +212,7 @@ For development, an explicit path is still supported:
 
 The original `DATA` directory must be alongside `GAME.LAB`. Original game assets are **not** included in this repository.
 
-CPU and GPU rendering have been validated on macOS, including live backend switching and automatic fallback. Native Windows GPU validation and complete campaign testing remain outstanding.
+Earlier macOS testing covered CPU, Metal, live backend switching and automatic fallback. The [Windows regression checks](docs/systems/lighting-campaign.md#windows-regression-checks) cover CPU, Direct3D 12 and Vulkan. Complete campaign testing remains outstanding.
 
 ### Level tool integration
 

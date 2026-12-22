@@ -146,11 +146,18 @@ FireResult WeaponFire::update(const Camera& camera, const collision::World& wall
     if (weapon_!=inventory.weapon()) {
         weapon_=inventory.weapon();
         action_.cancelDelay();
+        // A held automatic trigger can still have a pending press in ButtonRepeat.
+        if (!weaponDefinitions[weapon_].automatic) action_.suspend();
+        repeatSeconds_=0;
         phase_=0;
         flashTime_=0;
     }
     const double elapsed=intervals_.beginFrame(true) ? seconds : 0;
     if (const auto count=updates_.record(elapsed)) rate_=std::max(9u,*count*2);
+    // Keep trigger gating in ButtonRepeat. Automatic delays use active seconds,
+    // including the fractional overshoot of a continuous, on-time burst.
+    const double previousDelay=repeatSeconds_;
+    repeatSeconds_=std::max(0.,previousDelay-elapsed);
     const double shotElapsed=std::min(elapsed,maxShotElapsed);
     flashTime_=std::max(0.0,flashTime_-shotElapsed);
     // EXE 0x17d1d..0x17d5c: signed-word domain and offscreen retirement.
@@ -163,9 +170,23 @@ FireResult WeaponFire::update(const Camera& camera, const collision::World& wall
         const auto& d=weaponDefinitions[weapon_];
         using vortex::input::RepeatMode;
         action_.submit(trigger,d.automatic ? RepeatMode::held : RepeatMode::press,[&]() -> std::optional<unsigned> {
+            if (repeatSeconds_>timeEpsilon) return {};
             result=attempt(camera,inventory);
             if (result==FireResult::Full) return {};
-            return result==FireResult::Fired ? d.wait*rate_/18+1 : 0u;
+            if (result!=FireResult::Fired) return 0u;
+            if (!d.automatic) return d.wait*rate_/18+1;
+            // Port calibration from the high-rate limit of the DOS expression.
+            // Never queue missed shots after a stall or credit time spent idle.
+            const double period=d.wait/18.;
+            const bool continuous=previousDelay>timeEpsilon && trigger.held && !trigger.pressed;
+            // A 30 Hz frame can span 34 whole SDL milliseconds, more than
+            // half a period at 18 shots/s. Preserve that quantization error
+            // even across alternating short and long updates.
+            constexpr double frameAt30Hz=34./1000;
+            const double late=std::max(0.,elapsed-previousDelay);
+            const bool onTime=elapsed<period && late<std::max(period*.5,frameAt30Hz);
+            repeatSeconds_=period-(continuous && onTime ? late : 0.);
+            return 0u;
         });
     });
     return result;

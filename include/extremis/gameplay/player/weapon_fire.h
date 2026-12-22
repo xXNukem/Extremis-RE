@@ -29,7 +29,7 @@ public:
     bool firing() const;
     unsigned barrelPhase() const;
     unsigned estimatedRate() const;
-    unsigned cooldown() const;
+    unsigned cooldown() const; // Remaining iteration delay for single-shot weapons.
     std::size_t activeProjectiles() const;
     const sprites::Scene& scene() const;
 private:
@@ -40,6 +40,7 @@ private:
     vortex::input::ButtonRepeat action_;
     unsigned rate_=9, phase_=0, weapon_=0;
     double flashTime_=0;
+    double repeatSeconds_=0;
     FireResult attempt(const Camera& camera, Inventory& inventory);
 };
 }

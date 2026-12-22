@@ -121,7 +121,30 @@ Unweighted mean cold preparation fell from 30.12 to 18.79 ms on CPU and 50.00 to
 | Incremental field | `Field::update`, `RenderWorkers`, stable layout | Same layers and source IDs | Private refresh of mask dependencies and row storage to avoid rebuilding unchanged receiver relations | Paired campaign, CENTRAL7, serial versus parallel, Vortex and Wrath tests |
 | Surface effects and display | `SpanLight`, `SurfaceEffects`, `SceneRenderer` and CPU presentation | Same paint, actor, particle and instrument layers | None | Blood, combat, night vision, fisheye, wide and flat captures |
 
-**ARCH-013 and ARCH-014 self-review verdict — COMPLIANT** under the [versioned review](../README.md#architecture-review) and [contract](../../../VortexEngine/docs/architecture-contract.md). The path is `AppSession` → `FirstPersonRenderer::draw` → `WorldLights::prepare` → `RayLighting::update` → `Field::update` → existing workers, map and display. The [Wrath VDL integration](../../../WrathOfEarthRE/docs/lighting/) shares the field and scheduling. Its grid placement is specific to that consumer. The game supplies resource and world semantics. Vortex owns containment queries, spatial work, occlusion, response, workers and publication. The local architecture, safe refactoring and regression skills plus the engine and Wrath integration guidance were used. There was no independent reviewer.
+**ARCH-013 and ARCH-014 self-review verdict — COMPLIANT** under the [versioned review](../README.md#architecture-review) and [contract](../../../VortexEngine/docs/architecture-contract.md). The path is `AppSession` → `FirstPersonRenderer::draw` → `WorldLights::prepare` → `RayLighting::update` → `Field::update` → existing workers, map and display. The Wrath of Earth RE lighting integration shares the field and scheduling. Its grid placement is specific to that consumer. The game supplies resource and world semantics. Vortex owns containment queries, spatial work, occlusion, response, workers and publication. The local architecture, safe refactoring and regression skills plus the engine and Wrath integration guidance were used. There was no independent reviewer.
+
+## Windows regression checks
+
+EXT-WIN-053, 2026-12-22. The original MSVC Release CPU run stopped at view 74, `actor-lamp`, with `actor-lamp changed after switching lighting`. It had written 222 images. The second Vortex pass in the sequence Off, Original, Vortex, Original, Off, Vortex changed 18 pixels by one code. This reproduced with one and eight workers. The actor-red view had not started. Correcting visibility segment bounds in Vortex alone restored repeatability. See `docs/lighting.md` in the engine checkout. The validator, HUD checks, source settings and field cache policy are unchanged.
+
+The rebuilt Windows x64 Release produced 306 captures per backend on CPU, Direct3D 12 and Vulkan. CPU hashes matched between one and eight threads. Against the previous Windows run, Off and Original matched for all 74 available CPU views and all 102 Direct3D 12 views. The two GPU APIs matched each other in Off and Original. In Vortex mode the greatest full-frame mean absolute RGB error against CPU was 0.000180 codes on either API. Individual edge pixels can differ. The strict engine fixtures still require exact equality. See [SDR presentation and historical luminance](lighting-atmosphere.md#windows-sdr-presentation).
+
+Vulkan process private memory peaked near 2.1 GiB over the capture sequence with both engine versions. The six-scene timing run with 250 frames per mode peaked at 348 MiB. Check longer sessions with repeated scene and resource changes. The Windows run used an RTX 4080 and SDL 3.4.22. The macOS results below describe the earlier campaign audit.
+
+### Windows frame times
+
+The first correct segment bounds added about 0.22 ms to the CENTRAL7 median. Swapping the field and shader libraries independently traced this to the field. Once transmission is zero in all channels, the point query can stop visiting the remaining obstacles. All 306 images per backend matched the corrected exhaustive traversal byte for byte.
+
+Release, Ryzen 9 3900X, eight render threads, 1280 × 720 selector, 960 × 540 output, Vortex lighting and sync off. The table shows median total frame times including presentation, in ms. Four alternating pairs per API used the same two views, 12 warm-up frames and 210 measured frames each. The baseline uses the previous engine and the same SDL3 build.
+
+| Backend and view | p50 before | p50 after | p95 before | p95 after |
+|---|---:|---:|---:|---:|
+| D3D12 CENTRAL7 | 3.351 | 3.360 | 5.424 | 5.641 |
+| Vulkan CENTRAL7 | 3.136 | 3.130 | 4.497 | 4.494 |
+| D3D12 moving door | 4.005 | 4.140 | 5.593 | 5.835 |
+| Vulkan moving door | 3.794 | 3.912 | 4.774 | 4.619 |
+
+The moving door retained a small median cost on both paths. A separate three-pair run of 80 frames per mode measured 4.667 → 4.676 ms CPU p50 in CENTRAL7. The fixed poses do not cover the full movement tour or sustained interactive play.
 
 ## Reproduction and limits
 

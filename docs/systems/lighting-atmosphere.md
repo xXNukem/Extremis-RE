@@ -8,7 +8,7 @@ This revision changes Vortex lighting only. [Selector and catalogue](lighting.md
 
 The previous build applied the lamp DAC blend to the assembled picture, even with spatial sources installed. SOL used small omnidirectional sources below the ceiling. Most of the visible energy stayed high. Luminous supports were represented by full-height cores, so the conservative floor guard could reject an entire neighbourhood. Other sprites had no shadow geometry. A single sample at an actor's anchor could lie at floor or ceiling height. The paint pass blended cached colours over already shaded surfaces. Dim surroundings made that error particularly visible.
 
-The [Wrath of Earth RE lighting adapter](../../../WrathOfEarthRE/src/render/lighting/scene.cpp) and [VDL records](../../../WrathOfEarthRE/docs/lighting/) for v0.5.0 use stable sources, surface emitters and indexed billboard gains at three heights. Extremis has directed segments, free XY placement, moving leaves and RGB receivers. The shared Vortex field accepts both. Reusing the indexed game's cell topology would introduce fictitious blockers at open connections.
+The Wrath of Earth RE lighting adapter (`src/render/lighting/scene.cpp`) and VDL records (`docs/lighting/`) for v0.5.0 use stable sources, surface emitters and indexed billboard gains at three heights. Extremis has directed segments, free XY placement, moving leaves and RGB receivers. The shared Vortex field accepts both. Reusing the indexed game's cell topology would introduce fictitious blockers at open connections.
 
 ### Capability matrix
 
@@ -48,7 +48,7 @@ The [layout table](../../src/extremis/render/first_person/scene/world_lights.cpp
 
 ## Receivers and shadows
 
-[WorldLights](../../src/extremis/render/first_person/scene/world_lights.cpp) submits all placed objects and posed enemies to [RayLighting](../../../VortexEngine/docs/lighting.md#sprite-masks-and-lit-receivers). The adapter uses two intersecting finite planes with the instance dimensions, anchors, flips and world yaw. Each plane is two-sided. The visibility atlas follows nonzero image indices. Animated decorative patches can retain the base support silhouette so an electrical arc does not become opaque. Actual sprite substitutions change the mask. No sprite ID selects shadow geometry. The camera still determines how billboards are displayed. Turning the camera alone leaves their shadow geometry unchanged.
+[WorldLights](../../src/extremis/render/first_person/scene/world_lights.cpp) submits all placed objects and posed enemies to `RayLighting` (see `docs/lighting.md` in Vortex). The adapter uses two intersecting finite planes with the instance dimensions, anchors, flips and world yaw. Each plane is two-sided. The visibility atlas follows nonzero image indices. Animated decorative patches can retain the base support silhouette so an electrical arc does not become opaque. Actual sprite substitutions change the mask. No sprite ID selects shadow geometry. The camera still determines how billboards are displayed. Turning the camera alone leaves their shadow geometry unchanged.
 
 This is an approximation of volume. Thin details can soften or disappear at the 25-unit light sample spacing. Very oblique views can expose the crossed planes' approximation. The original geometry, ray hits, collision, actor logic and timing remain unchanged. Particle effects and projected impacts receive light without introducing solid obstacles.
 
@@ -89,6 +89,24 @@ Crop coordinates below use an exclusive upper bound. Turning off only the ceilin
 | Blood area (320,340)–(570,401) | 24.540 | 31.632 | 31.561 |
 
 Removing only red and green lamp energy drops mean luma in `actor-red` from 41.756 to 34.371 and in `actor-lamp` from 40.219 to 35.689. A wall view inside the old green tint box now stays dark. The instrument strip stays untinted. In the monitor case the adjacent wall (730,40)–(906,355) changes from 39.752 to 52.430 between phases 0 and 21. The level 3 electrical post changes its floor patch from 11.610 to 42.352.
+
+### Windows SDR presentation
+
+The Windows output is SDR. On the tested 10-bit HDR display Windows had an SDR white level of 276 nits. The user confirmed that disabling HDR on the same display restored the expected appearance. The second monitor was 8-bit SDR. Captures measure the rendered signal before desktop presentation. They cannot establish the brightness of either display. A future investigation should compare the same SDR signal and white level through the Windows compositor on both displays.
+
+The following CPU references use 8-bit luminance, Vortex lighting and the same fixed cameras. The scene means exclude the HUD (rows 0–404 at 960 × 540). The corridor floor and wall use the historical crops.
+
+| View | macOS reference | Windows before | Windows v0.5.3 |
+|---|---:|---:|---:|
+| Level 1 green corridor | 36.671 | 36.671 | 36.671 |
+| Level 1 arrival | 65.416 | 68.917 | 68.917 |
+| Level 12 room | 35.073 | 35.073 | 35.073 |
+| Level 22 room | 20.526 | 22.485 | 21.965 |
+| Corridor floor | 50.488 | 50.488 | 50.488 |
+| Corridor wall | 48.137 | 48.137 | 48.137 |
+| Power outage | 5.343 | 5.343 | 5.343 |
+
+All three corridor references contain 11,103 pixels with G ≥ 225 in the first 107 rows. Correcting segment bounds changed 16,036 pixels inside x = 409–553, y = 227–404 in the level 22 room. It left the entire level 1 arrival frame unchanged. The remaining cross-platform differences need matched captures and source isolation on macOS. No changes were made to ambient light, emitters, exposure, gamma, contrast, palettes, blackout or night vision.
 
 ### Projection on receivers
 
@@ -158,8 +176,10 @@ With presentation included, the six-actor sequence measured 8.10 → 9.53 ms on 
 
 ### Regression record
 
+These are the earlier macOS results. See the [subsequent Windows regression checks](lighting-campaign.md#windows-regression-checks) for native Direct3D 12 and Vulkan coverage.
+
 - Extremis CTest passed 148/148 Release, 149/149 Debug and 149/149 Debug with AddressSanitizer and UndefinedBehaviorSanitizer. Leak detection was disabled. The sanitized capture harness also completed both backends. Vortex passed 67/67 including the installed client and Metal residency. Wrath of Earth RE passed 111/111 with the same engine source. Only Extremis and Vortex source trees changed here.
 - The 320 legacy comparisons match the preceding implementation byte for byte per backend. All 240 serial CPU files match the eight-thread CPU files. The largest mean absolute full-frame CPU versus Metal channel difference over 80 Vortex states was 1.323/255. The habitual Release matched all 480 candidate images. Returning to the first level reproduced the initial frame.
 - The warning-enabled builds used `-Wall -Wextra -Wpedantic`. Clang-tidy ran on the 21 affected translation units including tests and the example. Visible diagnostics were confined to SDL headers. The 32 HLSL stage and define combinations compiled with glslang and passed SPIR-V validation. glslang warns about the DXC combined sampler attribute. This is a shader check only. Native Vulkan and Direct3D 12 requests returned `Requested renderer unavailable` on this host. Neither backend is verified.
 - Workspace baselines were Extremis `465b43de4cc5891bc62a7447a33f496b2c972123` and Vortex `a84b1a3226d55921e0c0d722ff9718138e2528cb` with pre-existing local changes. Wrath was `2e05ee06dccdf8fcbd8e4520dfc026fa313ba751`. GAME.LAB matches the [installation hash](lighting.md#reproduction). The previous engine fingerprint was `bc9a22499a2cf3864c923d05f1f116325ce4500e9a4b8bdcffc05ba168c3ea99`. The current GPU-enabled engine source fingerprint is `f6f36c853f7b17ee5b974a8dabd364216cbf2d499fe421879e311ee7ec13c8c0`.
-- The local manual binary is `build/release/EXTREMIS-RE`, SHA-256 `cf3df760670b15b61a892e6084c1173a50712d37696cec9115ac0cb03dcef400`. The local launcher `build/vdl4/Validar.command` supplies the original installation path. It leaves the saved graphics selection intact. Manual art acceptance, longer sessions and native backend checks remain on the [backlog](../reference/known-differences.md#lighting-backlog-2026-12-21).
+- The local manual binary is `build/release/EXTREMIS-RE`, SHA-256 `cf3df760670b15b61a892e6084c1173a50712d37696cec9115ac0cb03dcef400`. The local launcher `build/vdl4/Validar.command` supplies the original installation path. It leaves the saved graphics selection intact. See the [current backlog](../reference/known-differences.md#windows-and-lighting-backlog-2026-12-22) for manual acceptance and longer sessions.

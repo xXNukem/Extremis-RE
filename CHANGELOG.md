@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.5.3
+
+- Keep automatic fire on active simulation time. Preserve the first shot and normal frame-to-frame timing without replaying missed shots after a stall. Switching to a semi-automatic weapon requires a fresh press.
+- Fix a Windows Vortex lighting error that could let a lamp shine through a blocker onto a sprite. Repeated lighting changes now reproduce the same actor shadows.
+- Correct GPU texture wrapping on floors and ceilings, including negative coordinates and odd tile sizes. Enable Vulkan alongside Direct3D 12 in the Windows SDL3 package.
+- Document [SDR presentation on HDR displays](docs/systems/lighting-atmosphere.md#windows-sdr-presentation) and [Windows validation](docs/systems/lighting-campaign.md#windows-regression-checks).
+
 ## v0.5.2
 
 - Fix MSVC C3493 in the sprite wall-impact depth test by giving the dimensions static storage. The depth calculation and assertions are unchanged.
@@ -19,4 +26,4 @@
 - X and inventory use now require a fuller oxygen reserve. The previous tank keeps its remaining oxygen. The inventory shows its charge as a percentage.
 - The suit silhouette now flashes after damage. Enemy attacks use the original sequence of six graphical layers. Healing, level changes and fresh or continued games clear transient marks.
 
-See the [next release draft](.github/release-notes/next.md) and [technical validation](docs/reference/exe/consumables-and-suit.md).
+See the [v0.5.0 release notes](.github/release-notes/v0.5.0.md) and [technical validation](docs/reference/exe/consumables-and-suit.md).

@@ -48,7 +48,7 @@ void triggersAndAmmo()
         check(weaponDefinitions[id].automatic?count>1:count==1,"Semi/automatic held-button rule differs");
         check(inventory.ammunition()==100-int(count),"Held fire duplicated or skipped ammo consumption");
         fire.update({0,0,3.141592653589793},{},inventory,{},true,1./60); // Retire prior shots, not a full-pool re-press.
-        for (int i=0;i<100;++i) fire.update(camera,{},inventory,{},true,0);
+        for (int i=0;i<100;++i) fire.update(camera,{},inventory,{},true,1./60);
         check(fire.update(camera,{},inventory,{true,true},true,0)==FireResult::Fired,"Release/repress failed");
     }
     Inventory empty;
@@ -58,21 +58,21 @@ void triggersAndAmmo()
           empty.ammunition()==0 && fire.activeProjectiles()==0 && !fire.firing(),"Empty weapon emitted/charged/animated a shot");
 }
 
-void clockAndCooldown()
+void singleShotCooldown()
 {
-    for (int fps:{30,60,144}) {
+    for (unsigned id : {0u,4u}) for (int fps:{30,60,144}) {
         Inventory inventory;
-        equip(inventory,1,100);
+        equip(inventory,id,100);
         WeaponFire fire;
         for (int i=0;i<fps+1;++i) fire.update({}, {},inventory,{},true,1./fps);
         check(fire.estimatedRate()>=unsigned(fps-2) && fire.estimatedRate()<=unsigned(fps+4),
               "Half-second frame estimator is not tracking game iterations");
         check(fire.update({}, {},inventory,{true,true},true,0)==FireResult::Fired,"Clock test shot failed");
-        const auto wait=weaponDefinitions[1].wait*fire.estimatedRate()/18+1;
+        const auto wait=weaponDefinitions[id].wait*fire.estimatedRate()/18+1;
         check(fire.cooldown()==wait,"EXE floor(k*FPS/18)+1 formula differs");
         for (unsigned i=0;i<wait;++i)
-            check(fire.update({}, {},inventory,{true,false},true,0)==FireResult::None,"Cooldown expired one iteration early");
-        check(fire.update({}, {},inventory,{true,false},true,0)==FireResult::Fired,"Cooldown did not expire at original iteration");
+            check(fire.update({}, {},inventory,{true,true},true,0)==FireResult::None,"Cooldown expired one iteration early");
+        check(fire.update({}, {},inventory,{true,true},true,0)==FireResult::Fired,"Cooldown did not expire at original iteration");
         const auto ammo=inventory.ammunition();
         const auto rate=fire.estimatedRate();
         fire.update({}, {},inventory,{true,true},false,100);
@@ -86,18 +86,163 @@ void clockAndCooldown()
     }
 }
 
+void automaticCadence()
+{
+    const collision::World wall{{{200,-1000},{200,1000}}};
+    for (unsigned id : {1u,2u,3u,5u}) {
+        for (int fps : {30,60,90,100,120,144,165,240,2400}) {
+            Inventory ammo;
+            equip(ammo,id,100);
+            WeaponFire fire;
+            const auto period=weaponDefinitions[id].wait/18.;
+            unsigned count=0;
+            for (int i=0; i<=3*fps; ++i) {
+                const auto result=fire.update({},wall,ammo,{true,i==0},true,1./fps);
+                if (result==FireResult::Fired) {
+                    const double lateness=double(i)/fps-count*period;
+                    check(lateness>=-1e-9 && lateness<1./fps+1e-9,"Automatic shot missed its deadline");
+                    ++count;
+                }
+                check(fire.update({},wall,ammo,{true,false},true,0)==FireResult::None,
+                      "Repeated timestamp produced another automatic shot");
+            }
+            check(count==1+54/weaponDefinitions[id].wait && ammo.ammunition()==100-int(count),
+                  "Frame rate changed automatic fire or ammo consumption");
+        }
+    }
+
+    // First interval of a real Windows burst. The old counter took 37 frames
+    // after a fast period. Check the same input after two different warm-ups.
+    for (int fps : {60,210}) {
+        Inventory ammo;
+        equip(ammo,1,100);
+        WeaponFire fire;
+        for (int i=0;i<fps;++i) fire.update({},wall,ammo,{},true,1./fps);
+        check(fire.update({},wall,ammo,{true,true},true,0)==FireResult::Fired,"Automatic press delayed");
+        int elapsed=0;
+        unsigned shots=1;
+        for (int ms : {16,15,29,17,18,19,17,16,21,15,15,20,14,14,22,18,15,22,17,14,
+                       18,12,5,4,5,6,4,5,12,5,4,5,8,6,7,6,20}) {
+            elapsed+=ms;
+            if (fire.update({},wall,ammo,{true,false},true,ms*.001)==FireResult::Fired) ++shots;
+            check(shots==1u+unsigned(elapsed*6/1000),"Automatic fire depends on previous FPS");
+        }
+        check(elapsed==486 && shots==3,"Unexpected Windows replay length");
+    }
+}
+
+void millisecondCadence(const collision::World& wall)
+{
+    // AppSession subtracts integer SDL timestamps. At 30 Hz, 166 ms
+    // precedes the third repeat of weapon 5 by a fraction of a millisecond.
+    for (unsigned id : {1u,2u,3u,5u}) {
+        const int rate=id==5 ? 18 : id==2 ? 9 : 6;
+        for (int fps : {30,36,60,90,120,144,165,240,2400}) {
+            Inventory ammo;
+            equip(ammo,id,200);
+            WeaponFire fire;
+            int previous=0;
+            for (int frame=0;frame<=fps*10;++frame) {
+                const int now=frame*1000/fps;
+                const auto result=fire.update({},wall,ammo,{true,frame==0},true,(now-previous)*.001);
+                const int shots=1+now*rate/1000;
+                const bool due=frame==0 || shots>1+previous*rate/1000;
+                check(result==(due ? FireResult::Fired : FireResult::None) &&
+                      ammo.ammunition()==200-shots,"Millisecond timestamps changed automatic cadence");
+                check(fire.barrelPhase()==unsigned(shots%4) && (!due || fire.firing()),
+                      "Automatic barrel phase or muzzle flash lost a shot");
+                previous=now;
+            }
+        }
+
+        Inventory ammo;
+        equip(ammo,id,100);
+        WeaponFire fire;
+        check(fire.update({},wall,ammo,{true,true},true,0)==FireResult::Fired,"Missing initial shot");
+        int elapsed=0;
+        for (int cycle=0;cycle<30;++cycle) {
+            for (int ms : {0,17,6,24,1,13,9,26,4}) {
+                elapsed+=ms;
+                fire.update({},wall,ammo,{true,false},true,ms*.001);
+                check(ammo.ammunition()==99-elapsed*rate/1000,"Irregular frames changed automatic cadence");
+            }
+        }
+        const auto held=player::FireTrigger{true,false};
+        const int before=ammo.ammunition();
+        check(fire.update({},wall,ammo,held,true,2.)==FireResult::Fired &&
+              fire.update({},wall,ammo,held,true,.99/rate)==FireResult::None &&
+              fire.update({},wall,ammo,held,true,.01/rate)==FireResult::Fired &&
+              ammo.ammunition()==before-2,"Stalled automatic weapon retained shot debt");
+    }
+
+    // Alternating frames can require a second shot less than half a
+    // period after the last presentation, even above 30 updates per second.
+    Inventory unevenAmmo;
+    equip(unevenAmmo,5,200);
+    WeaponFire uneven;
+    uneven.update({},wall,unevenAmmo,{true,true},true,0);
+    int now=0;
+    for (int i=0;i<100;++i) {
+        for (int ms : {27,33}) {
+            now+=ms;
+            uneven.update({},wall,unevenAmmo,{true,false},true,ms*.001);
+            check(unevenAmmo.ammunition()==199-now*18/1000,"Alternating frames lost automatic phase");
+        }
+    }
+
+    // Larger overruns must not queue a burst on recovery.
+    Inventory ammo;
+    equip(ammo,5,100);
+    WeaponFire fire;
+    fire.update({},wall,ammo,{true,true},true,0);
+    for (int i=0;i<50;++i) {
+        check(fire.update({},wall,ammo,{true,false},true,.027)==FireResult::None &&
+              fire.update({},wall,ammo,{true,false},true,.054)==FireResult::Fired,
+              "Repeated near-stalls retained excessive timing credit");
+    }
+    for (int i=0;i<1000;++i) fire.update({},wall,ammo,{true,false},true,.001);
+    check(ammo.ammunition()==31,"Uneven frames queued extra shots on recovery");
+}
+
+void automaticInterruptions()
+{
+    Inventory ammo;
+    equip(ammo,1,50);
+    WeaponFire fire;
+    auto update=[&](player::FireTrigger trigger,double dt,bool active=true) {
+        return fire.update({}, {},ammo,trigger,active,dt);
+    };
+    check(update({true,true},0)==FireResult::Fired,"Missing initial shot");
+    check(update({},.05)==FireResult::None && update({true,true},.02)==FireResult::None,
+          "Repress bypassed automatic cooldown");
+    update({},10,false);
+    check(update({true,false},10)==FireResult::None && update({},.01)==FireResult::None &&
+          update({true,true},.01)==FireResult::None,"Pause consumed the remaining delay");
+    check(update({true,false},.08)==FireResult::Fired,"Automatic shot did not resume");
+    check(update({true,false},2)==FireResult::Fired && update({true,false},0)==FireResult::None &&
+          update({true,false},.15)==FireResult::None,"Stall left a backlog");
+    check(update({true,false},.16)==FireResult::Fired && update({true,false},.03)==FireResult::None,
+          "Late frame compressed the next shot");
+    update({},.5);
+    check(update({false,true},0)==FireResult::Fired && update({},.5)==FireResult::None,
+          "Short click or release mishandled");
+    check(ammo.ammunition()==45,"Unexpected ammo consumption after interruptions");
+    equip(ammo,1,0);
+    check(update({true,true},1)==FireResult::Empty && ammo.ammunition()==0,"Empty automatic weapon fired");
+}
+
 void projectileLifecycle()
 {
     Inventory inventory;
     equip(inventory,5,100);
     WeaponFire fire;
     for (unsigned frame = 0; frame < 1000 && fire.activeProjectiles() < 20; ++frame)
-        fire.update({}, {}, inventory, {true,true}, true, 0);
+        fire.update({}, {}, inventory, {true,frame==0}, true, 1./60);
     check(fire.activeProjectiles() == 20, "Pool did not fill within the test frame budget");
     check(inventory.ammunition()==80,"Twenty slots did not cost twenty units");
     FireResult result=FireResult::None;
     for(int i=0;i<4 && result!=FireResult::Full;++i)
-        result=fire.update({}, {},inventory,{true,false},true,0);
+        result=fire.update({}, {},inventory,{true,false},true,1./60);
     check(result==FireResult::Full && inventory.ammunition()==80,"Full pool consumed ammo or admitted a 21st projectile");
     fire.update({0,0,3.141592653589793}, {},inventory,{},true,1./60);
     check(fire.activeProjectiles()==0,"Turning away did not release offscreen/behind projectiles");
@@ -195,15 +340,14 @@ void sharedTick()
     Inventory burstAmmo;
     equip(burstAmmo,5,10);
     burst.update({}, {},burstAmmo,{true,true},true,0);
-    const auto wait = burst.cooldown();
-    for (unsigned frame = 0; frame < wait && burst.cooldown(); ++frame)
-        burst.update({}, {}, burstAmmo, {true,false}, true, 0);
-    check(!burst.cooldown(), "Cooldown did not reach zero within its initial frame count");
-    check(burst.update({}, {},burstAmmo,{true,false},true,0)==FireResult::Fired &&
+    for (int frame=0; frame<3; ++frame)
+        check(burst.update({}, {},burstAmmo,{true,false},true,1./60)==FireResult::None,
+              "Second shot fired too soon");
+    check(burst.update({}, {},burstAmmo,{true,false},true,1./180)==FireResult::Fired &&
           burst.activeProjectiles()==2 && burst.scene().objects.size()==1,
           "A concurrent shot advanced before the next simulation tick");
     burst.update({}, {},burstAmmo,{},true,1./60);
-    check(burst.scene().objects.size()==2 && burst.scene().objects[0].x==200 &&
+    check(burst.scene().objects.size()==2 && burst.scene().objects[0].x==500 &&
           burst.scene().objects[1].x==100,"Shared tick did not advance each projectile once");
 }
 
@@ -228,6 +372,20 @@ void exchangeAndBlocking()
     fire.update({}, {},inventory,{},true,0);
     fire.update({}, {},inventory,{true,true},true,0);
     check(inventory.ammunition()==499,"Equipped weapon did not own shot ammunition");
+
+    // Hotkeys can switch slots without opening a panel or releasing fire.
+    inventory.setMultipleWeaponSlots(true);
+    inventory.populatePreviousWeaponSlots();
+    check(inventory.selectWeapon(0),"Missing previous weapon slot");
+    check(fire.update({}, {},inventory,{true,false},true,0)==FireResult::None &&
+          !fire.firing() && !fire.barrelPhase() && inventory.ammunition()==150,
+          "Automatic hold leaked a press to the single-shot slot");
+    check(fire.update({}, {},inventory,{true,true},true,0)==FireResult::Fired &&
+          fire.cooldown() && inventory.ammunition()==149,"New slot retained automatic cooldown");
+    check(inventory.selectWeapon(1) &&
+          fire.update({}, {},inventory,{true,true},true,0)==FireResult::Fired &&
+          !fire.cooldown() && inventory.ammunition()==498 && inventory.weaponSlotAmmunition(0)==149,
+          "Returning to automatic lost ammo or retained single-shot cooldown");
 }
 
 void checkProjection(const sprites::Image& image, double height, unsigned id, double angle, double focal)
@@ -319,11 +477,14 @@ int main(int argc,char** argv)
         catchUpLimit();
         sharedTick();
         triggersAndAmmo();
-        clockAndCooldown();
+        automaticCadence();
+        millisecondCadence(wall);
+        automaticInterruptions();
+        singleShotCooldown();
         projectileLifecycle();
         exchangeAndBlocking();
         muzzleAndImpactProjection();
         if(argc==2) originals(argv[1]);
-        std::cout<<"Equipped weapon fire, original clock, 20-slot lifecycle, gating and exchange passed.\n";
+        std::cout<<"Equipped weapon fire, active-time repeat, 20-slot lifecycle, gating and exchange passed.\n";
     } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

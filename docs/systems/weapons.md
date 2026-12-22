@@ -4,7 +4,7 @@ Forget a modern weapon wheel. The original *In Extremis* inventory revolves arou
 
 ## Six weapon descriptors
 
-The executable contains **six 112-byte descriptors** (starting at file `0x56d7`). The port preserves a typed version in [`include/extremis/gameplay/player/weapon_fire.h`](../../include/extremis/gameplay/player/weapon_fire.h).
+The executable contains **six 112-byte descriptors** (starting at file `0x56d7`). The port preserves a typed version in [`include/extremis/gameplay/player/weapon_definitions.h`](../../include/extremis/gameplay/player/weapon_definitions.h).
 
 | Weapon index | Fire input | Original `wait` field | Notes |
 | --- | --- | ---: | --- |
@@ -15,7 +15,11 @@ The executable contains **six 112-byte descriptors** (starting at file `0x56d7`)
 | 4 | Single press | 6 | A new trigger press is required |
 | 5 | Hold to repeat | 1 | Longer visual stage sequence |
 
-These numbers are **descriptor fields**, not universal milliseconds or measured rounds per second. The DOS uses its iteration/FPS estimator when interpreting waits. Converting them straight into wall-clock delay would be inventing a new mechanic.
+DOS interprets the descriptor fields through an iteration-rate estimator. The port keeps that estimator for single-press weapons. For held fire it uses an explicit gameplay adaptation. The interval in active seconds is `wait / 18`, the high-frame-rate limit of the reconstructed iteration rule. This gives 6, 9, 6 and 18 shots per second for indices 1, 2, 3 and 5 respectively when updates are frequent enough. Absolute DOS firing rates remain unverified.
+
+An eligible press fires immediately. Each update admits at most one shot. A continuous burst carries fractional timing error forward. A frame lasting at least one period restarts the full delay on a successful shot. So does lateness reaching half a period or 34 ms, whichever is greater. The 34 ms allowance covers one frame at 30 Hz on the millisecond clock. It also keeps the fastest weapon on schedule across alternating 27/33 ms frames. Idle time, a blocked launch or a new press cannot build up a burst. Releasing the trigger leaves the pending cooldown in place. Switching weapon families resets the delay and a newly selected single-press weapon needs its own press. Pauses freeze the cooldown and the first reactivation delta is ignored.
+
+The distinction matters at 30 updates per second. With integer SDL timestamps, a 33/33/34 ms pattern can sample the third repeat of weapon 5 at 200 ms because 166 ms falls just short of its 166.667 ms deadline. Discarding the entire fraction at that point reduced the count from 181 to 151 shots in ten seconds, including the initial press. [`equipped_weapon_fire`](../../tests/weapon_fire_tests.cpp) checks the expected count and shot frames with integer timestamps at 30, 36, 60, 90, 120, 144, 165, 240 and 2400 updates per second. It also checks uneven deltas, isolated stalls and switching from held fire to single press.
 
 Each descriptor also gives firing geometry and projectile frame data: speed, aiming reference, muzzle offsets, lateral position and animation stages. That explains why the visible gun, the projectile sprite and the actual hit test need to be treated as related but distinct things.
 
@@ -136,7 +140,7 @@ The 144 FPS request did not reach a steady 144 FPS in this Metal run. These meas
 
 **Adapted.** Extremis uses 60 projectile steps per active second as a reference. One step matches an iteration at the previously tested 60 FPS pacing and gives the five recovered impact phases a total of 83.333 ms. The EXE evidence above supplies the phase order and the distance per step. Absolute DOS elapsed time remains unknown.
 
-`AppSession::run` supplies its existing monotonic SDL delta to `WeaponFire`. On an idle launch, the first sweep and flash are immediate. The next sweeps run every 16.667 ms. The ARME firing composition lasts 16.667 ms of active elapsed time from each accepted shot and uses the original barrel phase. Additional shots join the next projectile tick. The existing frame-rate estimator and cooldown formula still govern admission once per gameplay update. Admission follows the elapsed sweeps and can use a slot just freed by them. Paused time, including the first delta on reactivation, is excluded while the accumulated fraction is held.
+`AppSession::run` supplies its existing monotonic SDL delta to `WeaponFire`. On an idle launch, the first sweep and flash are immediate. The next sweeps run every 16.667 ms. The ARME firing composition lasts 16.667 ms of active elapsed time from each accepted shot and uses the original barrel phase. Additional shots join the next projectile tick. Single-shot weapons retain the iteration delay. Automatic weapons use the active-time interval above. Admission follows the elapsed sweeps and can use a slot just freed by them. Paused time, including the first delta on reactivation, is excluded while the accumulated fraction is held.
 
 Each update accepts up to eight steps' worth of elapsed time (133.333 ms). During longer stalls the excess time is discarded. Every due sweep calls the existing collision and damage code in order, using the camera, door leaves and enemies available to that gameplay update. Moving targets or leaves can therefore be in different poses on different replays. The renderer presents the most recent completed state, including the fifth impact image until the next tick. Faster presentations can repeat a phase and slow or uneven presentations can skip phases. These choices preserve step distance and collision order through catch-up and impose no global FPS limit.
 

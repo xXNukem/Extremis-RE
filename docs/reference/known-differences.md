@@ -7,13 +7,16 @@ This page is the anti-hype section. Extremis RE is already able to do a lot, but
 - [x] **Simplified names implemented.** The [campaign mapping](exe/code-terminals.md#nomenclatura-simplificada) covers 30 levels and 28 cards. The default retains DOS identifiers.
 - [ ] **Manual acceptance.** Try switching names in a paused inventory, read the destination of a multi-page code terminal, use a multi-stop elevator in both directions and check persistence after relaunch.
 
-## Lighting backlog (2026-12-21)
+## Windows and lighting backlog (2026-12-22)
 
+- [x] **EXT-WIN-053.** [Automatic fire](../systems/weapons.md), strict GPU tile sampling and CPU sprite occlusion. [Windows fixed views](../systems/lighting-campaign.md#windows-regression-checks) complete on CPU, Direct3D 12 and Vulkan.
+- [ ] **Presentation.** Investigate [Windows SDR output on HDR displays](../systems/lighting-atmosphere.md#windows-sdr-presentation) with matched SDR white levels. Compare the remaining level 1 and 22 differences with fresh macOS captures.
+- [ ] **Manual acceptance.** Hold each automatic weapon during combat, pause, open inventory, change weapons and inspect actor shadows and blackouts. Check sustained play in CENTRAL7.
 - [x] **EXT-LIGHT-001.** [Spatial lamps, SOL emission, painted surfaces and masked moving shadows](../systems/lighting-atmosphere.md) integrated for Vortex. Off and Original keep their existing rendering.
 - [x] **EXT-LIGHT-005.** [Campaign audit](../systems/lighting-campaign.md), closed ceiling footprints, SOL4/5/8 placement, moving mask reuse and paired CPU/Metal diagnostics. The EXT-LIGHT-004 appearance was accepted during play.
 - [ ] **Manual acceptance.** Check the entrance and suspended object at ATILAHUN, the clipped groups in CENTRAL7 and sustained combat from that code. Confirm the restored ceiling coverage in levels 6, 16 and 18.
 - [ ] **Performance follow-up.** Investigate dense first-frame work in level 16 and camera-dependent leaf submissions. Keep full sampling density and compare with cold reconstruction. Check long sessions with accumulated paint and moving actors.
-- [ ] **Backend coverage.** Repeat the captures and timings on native Vulkan and Direct3D 12. Check fine silhouettes against the current 25-unit spacing before increasing sampling cost.
+- [ ] **Backend coverage.** Check fine silhouettes against the current 25-unit spacing. Profile Vulkan memory across repeated scene changes and long sessions. Repeat the Windows checks on other drivers and the current build on Metal.
 
 ## HUD backlog (2026-12-21)
 

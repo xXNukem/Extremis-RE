@@ -1,10 +1,14 @@
 IDI_ICON1 ICON "extremis-re.ico"
 
 1 VERSIONINFO
- FILEVERSION 0,5,2,0
- PRODUCTVERSION 0,5,2,0
+ FILEVERSION 0,5,3,0
+ PRODUCTVERSION 0,5,3,0
  FILEFLAGSMASK 0x3fL
- FILEFLAGS 0x2L
+#ifdef _DEBUG
+ FILEFLAGS 0x1L
+#else
+ FILEFLAGS 0x0L
+#endif
  FILEOS 0x40004L
  FILETYPE 0x1L
 BEGIN
@@ -13,9 +17,9 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "FileDescription", "Extremis RE\0"
-      VALUE "FileVersion", "0.5.2.0\0"
+      VALUE "FileVersion", "0.5.3.0\0"
       VALUE "ProductName", "Extremis RE\0"
-      VALUE "ProductVersion", "0.5.2\0"
+      VALUE "ProductVersion", "0.5.3\0"
     END
   END
   BLOCK "VarFileInfo"

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(InExtremisPort VERSION 0.5.2 LANGUAGES CXX)
+project(InExtremisPort VERSION 0.5.3 LANGUAGES CXX)
 if(WIN32)
     enable_language(RC)
 endif()

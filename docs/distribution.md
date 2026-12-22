@@ -1,4 +1,4 @@
-Extremis RE v0.5.2 — instalación de los archivos originales
+Extremis RE v0.5.3 — instalación de los archivos originales
 ====================================================
 
 Extremis RE requiere una copia propia y legítima de In Extremis (1993).
@@ -12,6 +12,10 @@ EXTREMIS-RE.app, o dentro de una subcarpeta (por ejemplo,
 Windows: extrae el ZIP. Copia esos mismos archivos junto a
 EXTREMIS-RE.exe, o dentro de una subcarpeta del paquete. Abre el .exe
 con doble clic. Mantén SDL3.dll junto al .exe.
+
+El juego presenta imagen SDR. Con HDR activo en Windows, el ajuste
+de brillo del contenido SDR puede hacer que se vea más clara. Para
+comparar la iluminación, utiliza la misma pantalla en modo SDR.
 
 También se admite una instalación anidada hasta cuatro subcarpetas bajo
 el ejecutable, por ejemplo "Juegos/DOS/InExtremis/GAME.LAB". En macOS
@@ -41,9 +45,14 @@ con Direct3D 12.
 Construcción de paquetes desde el código fuente
 -----------------------------------------------
 
+Desde la raíz de una copia limpia de la versión elegida, inicializa
+el submódulo del motor que utiliza el empaquetado oficial.
+
+    git submodule update --init --recursive
+
 macOS requiere CMake 3.21 o posterior, SDL 3.4 o posterior y las herramientas de desarrollo de Apple.
 
-    cmake -S . -B build/package-macos -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DEXTREMIS_MACOS_BUNDLE=ON -DVORTEX_ENABLE_GPU=ON
+    cmake -S . -B build/package-macos -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DEXTREMIS_MACOS_BUNDLE=ON -DVORTEX_ENABLE_GPU=ON -DEXTREMIS_VORTEX_SOURCE_DIR=external/Vortex-Engine
     cmake --build build/package-macos --target InExtremisPort
     cpack --config build/package-macos/CPackConfig.cmake -B build/package-macos
 
@@ -53,9 +62,9 @@ local (ad hoc); falta la firma de distribución y notarización de Apple.
 
 En Windows, usa PowerShell, Visual Studio 2022 con C++, CMake 3.21 o posterior y vcpkg inicializado. Estos comandos usan VCPKG_ROOT para localizar vcpkg, SDL 3.4 o posterior y el compilador DXC x64.
 
-    & "$env:VCPKG_ROOT/vcpkg.exe" install sdl3:x64-windows directx-dxc:x64-windows
+    & "$env:VCPKG_ROOT/vcpkg.exe" install 'sdl3[vulkan]:x64-windows' directx-dxc:x64-windows
 
-    cmake -S . -B build/package-windows -G "Visual Studio 17 2022" -A x64 -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVORTEX_DXC="$env:VCPKG_ROOT/installed/x64-windows/tools/directx-dxc/dxc.exe" -DBUILD_TESTING=OFF -DVORTEX_ENABLE_GPU=ON
+    cmake -S . -B build/package-windows -G "Visual Studio 17 2022" -A x64 -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVORTEX_DXC="$env:VCPKG_ROOT/installed/x64-windows/tools/directx-dxc/dxc.exe" -DBUILD_TESTING=OFF -DVORTEX_ENABLE_GPU=ON -DEXTREMIS_VORTEX_SOURCE_DIR=external/Vortex-Engine
     cmake --build build/package-windows --config Release --target InExtremisPort
     cpack --config build/package-windows/CPackConfig.cmake -C Release -B build/package-windows
 
